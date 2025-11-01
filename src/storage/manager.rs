@@ -102,4 +102,16 @@ impl StorageManager {
         let wal_path = self.base_path.join("store.wal");
         Self::resize_mmap(&mut self.wal_mmap, &wal_path, new_size)
     }
+
+    pub fn compact(&mut self) -> Result<()> {
+        println!("Starting basic compaction...");
+
+        // For prototype: just clear the WAL for now.
+        // In a real implementation, this would involve reading WAL, applying changes,
+        // rewriting nodes.dat/edges.csr, and then clearing WAL.
+        self.resize_wal(0)?; // Clear WAL by resizing to 0
+
+        println!("Basic compaction finished: WAL cleared.");
+        Ok(())
+    }
 }

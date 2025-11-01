@@ -39,9 +39,9 @@
   - [x] 4.2 Implement `EdgeStore::append` to add edges to `edges.csr`.
   - [ ] 4.3 Implement `EdgeStore::read_adjacency` to retrieve all edges for a given node ID efficiently (zero-copy slice).
 - [ ] 5.0 Implement Durability and Recovery
-  - [ ] 5.1 Implement `WAL::append` to write `WalEntry` records (e.g., NodeCreate, EdgeCreate) to `store.wal`.
-  - [ ] 5.2 Implement `WAL::replay` for crash recovery, reconstructing the in-memory state or applying changes to data files.
-  - [ ] 5.3 Implement `CheckpointManager::create_checkpoint` to snapshot the current state of data files.
+  - [x] 5.1 Implement `WAL::append` to write `WalEntry` records (e.g., NodeCreate, EdgeCreate) to `store.wal`.
+  - [x] 5.2 Implement `WAL::replay` for crash recovery, reconstructing the in-memory state or applying changes to data files.
+  - [x] 5.3 Implement `CheckpointManager::create_checkpoint` to snapshot the current state of data files.
   - [ ] 5.4 Implement a basic background compaction mechanism to merge append-only deltas and reclaim space.
 - [ ] 6.0 Integrate Storage Layer with Existing Algorithms
   - [ ] 6.1 Refactor `Store` struct to use `StorageManager` and new `NodeStore`, `EdgeStore` components.
