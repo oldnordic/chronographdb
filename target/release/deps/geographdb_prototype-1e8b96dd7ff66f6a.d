@@ -1,7 +1,8 @@
-/home/feanor/Projects/geometric_db_concept/target/release/deps/geographdb_prototype-1e8b96dd7ff66f6a.d: src/main.rs src/storage/mod.rs src/storage/data_structures.rs
+/home/feanor/Projects/geometric_db_concept/target/release/deps/geographdb_prototype-1e8b96dd7ff66f6a.d: src/main.rs src/storage/mod.rs src/storage/data_structures.rs src/storage/manager.rs
 
-/home/feanor/Projects/geometric_db_concept/target/release/deps/geographdb_prototype-1e8b96dd7ff66f6a: src/main.rs src/storage/mod.rs src/storage/data_structures.rs
+/home/feanor/Projects/geometric_db_concept/target/release/deps/geographdb_prototype-1e8b96dd7ff66f6a: src/main.rs src/storage/mod.rs src/storage/data_structures.rs src/storage/manager.rs
 
 src/main.rs:
 src/storage/mod.rs:
 src/storage/data_structures.rs:
+src/storage/manager.rs:

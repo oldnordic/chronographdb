@@ -23,11 +23,11 @@
   - [x] 1.2 Define `EdgeRec` for on-disk storage, ensuring `zerocopy` compatibility.
   - [x] 1.3 Define `OctreeNode` or similar structure for on-disk octree index, ensuring `zerocopy` compatibility.
   - [x] 1.4 Define `WalEntry` struct for WAL records.
-- [ ] 2.0 Implement Memory-Mapped File Management
-  - [ ] 2.1 Create a `StorageManager` struct to encapsulate file paths and `memmap2` instances.
-  - [ ] 2.2 Implement `StorageManager::open` to open existing files or create new ones with initial capacity.
-  - [ ] 2.3 Implement `StorageManager::sync_all` to flush changes to disk.
-  - [ ] 2.4 Implement `StorageManager::resize` for dynamic file resizing.
+- [x] 2.0 Implement Memory-Mapped File Management
+  - [x] 2.1 Create a `StorageManager` struct to encapsulate file paths and `memmap2` instances.
+  - [x] 2.2 Implement `StorageManager::open` to open existing files or create new ones with initial capacity.
+  - [x] 2.3 Implement `StorageManager::sync_all` to flush changes to disk.
+  - [x] 2.4 Implement `StorageManager::resize` for dynamic file resizing.
 - [ ] 3.0 Implement Node Storage and Indexing
   - [ ] 3.1 Modify `NodeRec` to include `morton_code` for sorting.
   - [ ] 3.2 Implement `NodeStore::append` to write `NodeRec` to `nodes.dat` (append-only).
