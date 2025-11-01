@@ -29,11 +29,11 @@
   - [x] 2.3 Implement `StorageManager::sync_all` to flush changes to disk.
   - [x] 2.4 Implement `StorageManager::resize` for dynamic file resizing.
 - [ ] 3.0 Implement Node Storage and Indexing
-  - [ ] 3.1 Modify `NodeRec` to include `morton_code` for sorting.
-  - [ ] 3.2 Implement `NodeStore::append` to write `NodeRec` to `nodes.dat` (append-only).
-  - [ ] 3.3 Implement `NodeStore::read_by_id` for `O(1)` lookup.
-  - [ ] 3.4 Implement `NodeStore::read_by_morton_range` for spatial queries.
-  - [ ] 3.5 Adapt `rstar` or implement a basic Octree to index `NodeRec`s based on their spatial position, storing offsets into `nodes.dat`.
+  - [x] 3.1 Modify `NodeRec` to include `morton_code` for sorting.
+  - [x] 3.2 Implement `NodeStore::append` to write `NodeRec` to `nodes.dat` (append-only).
+  - [x] 3.3 Implement `NodeStore::read_by_id` for `O(1)` lookup.
+  - [x] 3.4 Implement `NodeStore::read_by_morton_range` for spatial queries.
+  - [x] 3.5 Adapt `rstar` or implement a basic Octree to index `NodeRec`s based on their spatial position, storing offsets into `nodes.dat`.
 - [ ] 4.0 Implement Edge Storage and Adjacency
   - [ ] 4.1 Design `edges.csr` format: store edges grouped by source node, potentially sharded by voxel/Morton range.
   - [ ] 4.2 Implement `EdgeStore::append` to add edges to `edges.csr`.

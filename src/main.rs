@@ -6,47 +6,11 @@ use priority_queue::PriorityQueue;
 use rstar::{Point, RTree};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::cmp::Ordering;
-use crate::storage::data_structures::NodeRec;
-use crate::storage::data_structures::EdgeRec;
+use crate::storage::data_structures::{NodeRec, EdgeRec, NodePoint};
 
 mod storage;
 
-// A wrapper struct for rstar, containing the node's ID and its 3D position.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NodePoint {
-    id: u64,
-    x: f32,
-    y: f32,
-    z: f32,
-}
 
-// R-Tree needs to know how to get a 3D point from our struct.
-impl Point for NodePoint {
-    type Scalar = f32;
-    const DIMENSIONS: usize = 3;
-
-    fn generate(mut generator: impl FnMut(usize) -> Self::Scalar) -> Self {
-        NodePoint { id: 0, x: generator(0), y: generator(1), z: generator(2) }
-    }
-
-    fn nth(&self, index: usize) -> Self::Scalar {
-        match index {
-            0 => self.x,
-            1 => self.y,
-            2 => self.z,
-            _ => unreachable!(),
-        }
-    }
-
-    fn nth_mut(&mut self, index: usize) -> &mut Self::Scalar {
-        match index {
-            0 => &mut self.x,
-            1 => &mut self.y,
-            2 => &mut self.z,
-            _ => unreachable!(),
-        }
-    }
-}
 
 
 
@@ -400,7 +364,8 @@ fn build_store() -> anyhow::Result<Store> {
             x: positions[i].0, y: positions[i].1, z: positions[i].2,
             edge_off: edge_offset,
             edge_len: node_edges.len() as u32,
-            _padding: 0,
+            morton_code: 0, // Temporary value, will be calculated later
+            _padding: [0; 4],
         };
         nodes.push(node);
         rtree_points.push(NodePoint { id: node.id, x: node.x, y: node.y, z: node.z });

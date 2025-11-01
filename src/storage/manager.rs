@@ -5,10 +5,10 @@ use memmap2::MmapMut;
 
 pub struct StorageManager {
     base_path: PathBuf,
-    nodes_mmap: MmapMut,
-    edges_mmap: MmapMut,
-    octree_mmap: MmapMut,
-    wal_mmap: MmapMut,
+    pub nodes_mmap: MmapMut,
+    pub edges_mmap: MmapMut,
+    pub octree_mmap: MmapMut,
+    pub wal_mmap: MmapMut,
 }
 
 impl StorageManager {

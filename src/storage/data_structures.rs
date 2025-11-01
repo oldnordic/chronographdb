@@ -1,17 +1,54 @@
 use bytemuck::{Pod, Zeroable};
+use rstar::Point;
+
+// A wrapper struct for rstar, containing the node's ID and its 3D position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodePoint {
+    pub id: u64,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+// R-Tree needs to know how to get a 3D point from our struct.
+impl Point for NodePoint {
+    type Scalar = f32;
+    const DIMENSIONS: usize = 3;
+
+    fn generate(mut generator: impl FnMut(usize) -> Self::Scalar) -> Self {
+        NodePoint { id: 0, x: generator(0), y: generator(1), z: generator(2) }
+    }
+
+    fn nth(&self, index: usize) -> Self::Scalar {
+        match index {
+            0 => self.x,
+            1 => self.y,
+            2 => self.z,
+            _ => unreachable!(),
+        }
+    }
+
+    fn nth_mut(&mut self, index: usize) -> &mut Self::Scalar {
+        match index {
+            0 => &mut self.x,
+            1 => &mut self.y,
+            2 => &mut self.z,
+            _ => unreachable!(),
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct NodeRec {
     pub id: u64,
+    pub morton_code: u64, // Changed back to u64 for alignment
     pub x: f32,
     pub y: f32,
     pub z: f32,
     pub edge_off: u32,
     pub edge_len: u32,
-    pub _padding: u32, // Added for Pod compatibility (28 + 4 = 32 bytes)
-    // Add morton_code here later in sub-task 3.1
-    // pub morton_code: u64,
+    pub _padding: [u8; 4], // Adjusted for Pod compatibility (36 + 4 = 40 bytes)
 }
 
 #[repr(C)]
