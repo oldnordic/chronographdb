@@ -1,0 +1,1 @@
+{"rustc":11410426090777951712,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[11082282709338087849,"build_script_build",false,18289526384731868582]],"local":[{"RerunIfChanged":{"output":"release/build/quote-6d65b3720f8b67d5/output","paths":["build.rs"]}}],"rustflags":["-L","/home/feanor/.local/lib"],"config":0,"compile_kind":0}

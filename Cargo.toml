@@ -1,0 +1,32 @@
+[package]
+name = "geographdb_prototype"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# For memory-mapped file I/O
+memmap2 = "0.9"
+
+# A priority queue implementation for the A* algorithm
+priority-queue = "2.0"
+
+# A fast hash map for tracking costs and parent pointers in A*
+fxhash = "0.2.1"
+
+# For robust error handling
+anyhow = "1.0"
+
+# For the R-Tree spatial index
+rstar = "0.11"
+
+# For 3D vector types
+glam = "0.27"
+
+# For Morton encoding (Z-order curve)
+morton-encoding = "2.0.1"
+
+# For zerocopy structs
+bytemuck = { version = "1.13", features = ["derive"] }
+
+[dev-dependencies]
+float-cmp = "0.9"
