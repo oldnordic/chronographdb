@@ -35,8 +35,8 @@
   - [x] 3.4 Implement `NodeStore::read_by_morton_range` for spatial queries.
   - [x] 3.5 Adapt `rstar` or implement a basic Octree to index `NodeRec`s based on their spatial position, storing offsets into `nodes.dat`.
 - [ ] 4.0 Implement Edge Storage and Adjacency
-  - [ ] 4.1 Design `edges.csr` format: store edges grouped by source node, potentially sharded by voxel/Morton range.
-  - [ ] 4.2 Implement `EdgeStore::append` to add edges to `edges.csr`.
+  - [x] 4.1 Design `edges.csr` format: store edges grouped by source node, potentially sharded by voxel/Morton range.
+  - [x] 4.2 Implement `EdgeStore::append` to add edges to `edges.csr`.
   - [ ] 4.3 Implement `EdgeStore::read_adjacency` to retrieve all edges for a given node ID efficiently (zero-copy slice).
 - [ ] 5.0 Implement Durability and Recovery
   - [ ] 5.1 Implement `WAL::append` to write `WalEntry` records (e.g., NodeCreate, EdgeCreate) to `store.wal`.
