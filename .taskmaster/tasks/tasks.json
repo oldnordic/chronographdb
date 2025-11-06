@@ -1,0 +1,661 @@
+{
+  "master": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Design RCU-SI Generation Structure",
+        "description": "Design the generation-based octree structure with unique gen_id for each subtree. Define the Generation struct with gen_id, root pointer, and timestamp. Create API for generation creation and tracking.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [],
+        "estimatedHours": 4,
+        "tags": [
+          "rcu-si",
+          "design",
+          "architecture"
+        ]
+      },
+      {
+        "id": 2,
+        "title": "Implement Off-Path Subtree Construction",
+        "description": "Build copy-on-write semantics for off-path subtree construction. Writers must be able to build new octree subtrees without blocking readers. Implement delta consolidation logic before publish.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [
+          1
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "rcu-si",
+          "implementation",
+          "copy-on-write"
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Implement Atomic Pointer Swap with Epoch Barrier",
+        "description": "Create atomic pointer swap mechanism using AtomicPtr with SeqCst ordering. Implement global epoch barrier to guard swaps. Ensure all readers see consistent view before/after swap with no intermediate states.",
+        "status": "done",
+        "priority": "critical",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [
+          1,
+          2
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "rcu-si",
+          "implementation",
+          "concurrency"
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Implement Lock-Free Reader Pinning",
+        "description": "Create lock-free reader pinning mechanism for generation access. Implement pin/unpin operations that never block. Use crossbeam-epoch pattern for hazard pointers. Ensure readers access consistent snapshot until explicit unpin.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [
+          1,
+          3
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "rcu-si",
+          "implementation",
+          "lock-free"
+        ]
+      },
+      {
+        "id": 5,
+        "title": "Implement Quiescent State GC Protocol",
+        "description": "Build garbage collection system that tracks active reader generations. Implement quiescent state detection for safe memory reclamation. Ensure obsolete generations are only GC'd after all readers have unpinned.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [
+          4
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "rcu-si",
+          "implementation",
+          "gc"
+        ]
+      },
+      {
+        "id": 6,
+        "title": "Implement Hot/Cold Placement Policy",
+        "description": "Create placement policy heuristics for hot/cold tile classification. Hot voxels should use A+D-MVCC, cold tiles should use RCU-SI. Implement thermal property tracking (read/write ratio, mutation frequency).",
+        "status": "done",
+        "priority": "medium",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [
+          5
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "rcu-si",
+          "placement",
+          "optimization"
+        ]
+      },
+      {
+        "id": 7,
+        "title": "Add RCU-SI Verification (Loom/Lean)",
+        "description": "Create Loom tests for atomic swap vs. read pinning races. Implement Lean proofs for monotone generation visibility. Verify lock-free properties and memory ordering guarantees.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [
+          3,
+          4
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "rcu-si",
+          "verification",
+          "testing"
+        ]
+      },
+      {
+        "id": 8,
+        "title": "RCU-SI Integration Tests with Spatial Algorithms",
+        "description": "Test RCU-SI with existing algorithms (G3-A*, VFBFS, OAKN). Verify 10x+ read throughput improvement for cold data. Benchmark concurrent reader performance. Validate seamless coexistence with A+D-MVCC.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.1: RCU-SI",
+        "dependencies": [
+          6,
+          7
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "rcu-si",
+          "integration",
+          "testing"
+        ]
+      },
+      {
+        "id": 9,
+        "title": "Design LSTS Immutable Slice Format",
+        "description": "Design immutable slice structure representing consistent snapshots at specific timestamps. Define Slice struct with slice_id, timestamp, octree_root, and metadata. Ensure octree nodes within slice are immutable.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.2: LSTS-MVCC",
+        "dependencies": [
+          8
+        ],
+        "estimatedHours": 4,
+        "tags": [
+          "lsts",
+          "design",
+          "architecture"
+        ]
+      },
+      {
+        "id": 10,
+        "title": "Implement Append-Only Log Structure",
+        "description": "Create append-only log format for mutations between slices. Define LogEntry struct with tx_id, timestamp, operation, and spatial_key. Implement efficient append operations without blocking readers.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.2: LSTS-MVCC",
+        "dependencies": [
+          9
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "lsts",
+          "implementation",
+          "logging"
+        ]
+      },
+      {
+        "id": 11,
+        "title": "Implement Background Merge Process",
+        "description": "Build background merge system that consolidates logs into new slices. Merge should run periodically (configurable: every 10K mutations or 1 hour). Log truncation only after successful merge. Writers continue appending during merge (non-blocking).",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.2: LSTS-MVCC",
+        "dependencies": [
+          10
+        ],
+        "estimatedHours": 10,
+        "tags": [
+          "lsts",
+          "implementation",
+          "background-processing"
+        ]
+      },
+      {
+        "id": 12,
+        "title": "Implement Time-Travel Query Processing",
+        "description": "Create query processing logic for 'as-of' temporal queries. Implement binary search on slice timeline to find nearest slice ≤ snap_ts. Build sequential log replay from slice to snap_ts. Ensure reconstruction: Slice_k ⊕ Log_k..ts = State@ts.",
+        "status": "done",
+        "priority": "critical",
+        "phase": "Phase 2.2: LSTS-MVCC",
+        "dependencies": [
+          11
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "lsts",
+          "implementation",
+          "queries"
+        ]
+      },
+      {
+        "id": 13,
+        "title": "Implement Cold/Hot Storage Tiering",
+        "description": "Build tiering system where immutable slices migrate to cold/historical storage. Active logs remain in hot/fast storage. Implement transparent storage migration. Use memory-mapped files for slices, append-only files for logs.",
+        "status": "pending",
+        "priority": "medium",
+        "phase": "Phase 2.2: LSTS-MVCC",
+        "dependencies": [
+          11
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "lsts",
+          "implementation",
+          "storage"
+        ]
+      },
+      {
+        "id": 14,
+        "title": "Add LSTS Verification (Lean/Dafny)",
+        "description": "Create Lean proofs for slice ⊕ roll-forward equivalence. Implement Dafny specifications for log monotonicity and termination. Verify temporal reconstruction guarantees.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.2: LSTS-MVCC",
+        "dependencies": [
+          12
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "lsts",
+          "verification",
+          "testing"
+        ]
+      },
+      {
+        "id": 15,
+        "title": "LSTS Integration Tests (Historical Queries)",
+        "description": "Test time-travel queries across various timestamps. Validate reproducible simulation runs. Benchmark query latency (<10ms for recent history target). Test long-running reads with GC pressure.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.2: LSTS-MVCC",
+        "dependencies": [
+          13,
+          14
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "lsts",
+          "integration",
+          "testing"
+        ]
+      },
+      {
+        "id": 16,
+        "title": "Design Spatial CRDT Types",
+        "description": "Design CRDT types for spatial operations: LWWElementSet for occupancy, ORMap for labels. Implement causal clock tracking with vector clocks or dotted version vectors. Ensure CRDT operations are commutative and convergent.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.3: sCRDT-MVCC",
+        "dependencies": [
+          15
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "scrdt",
+          "design",
+          "crdt"
+        ]
+      },
+      {
+        "id": 17,
+        "title": "Implement Edge Partition Management",
+        "description": "Build edge partition system supporting federated sites with independent CRDT state. Implement EdgePartition struct with partition_id, crdt_state, and last_merge_ts. Support intermittently connected agents and massive multi-writer regions.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.3: sCRDT-MVCC",
+        "dependencies": [
+          16
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "scrdt",
+          "implementation",
+          "distributed"
+        ]
+      },
+      {
+        "id": 18,
+        "title": "Implement Fenced Merge with Global Timestamps",
+        "description": "Create fenced merge system with configurable intervals. Merge assigns global merge_ts from unified timestamp service. Transform CRDT state into core transactions atomically. Produce consistent snapshot visible to all MVCC modes.",
+        "status": "done",
+        "priority": "critical",
+        "phase": "Phase 2.3: sCRDT-MVCC",
+        "dependencies": [
+          17
+        ],
+        "estimatedHours": 10,
+        "tags": [
+          "scrdt",
+          "implementation",
+          "coordination"
+        ]
+      },
+      {
+        "id": 19,
+        "title": "Implement CRDT Conflict Resolution",
+        "description": "Build conflict resolution using CRDT rules (LWW, OR, causal precedence). Implement geometric conflict escalation to domain rules for spatial overlaps. Ensure deterministic resolution across all replicas.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.3: sCRDT-MVCC",
+        "dependencies": [
+          18
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "scrdt",
+          "implementation",
+          "conflict-resolution"
+        ]
+      },
+      {
+        "id": 20,
+        "title": "Implement Edge-Core Sync Protocol",
+        "description": "Build sync protocol for federated sites (anti-entropy gossip or explicit sync). Enable OAKN/SSRS3D/VFBFS to run at edge on CRDT state. Ensure seamless federation with core database through merge points.",
+        "status": "done",
+        "priority": "medium",
+        "phase": "Phase 2.3: sCRDT-MVCC",
+        "dependencies": [
+          19
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "scrdt",
+          "implementation",
+          "sync"
+        ]
+      },
+      {
+        "id": 21,
+        "title": "Add sCRDT Verification (Lean/Shuttle)",
+        "description": "Create Lean proofs for CRDT convergence properties. Implement Shuttle tests for merge storms and concurrent updates. Verify eventual→strong semantics at fences.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.3: sCRDT-MVCC",
+        "dependencies": [
+          19
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "scrdt",
+          "verification",
+          "testing"
+        ]
+      },
+      {
+        "id": 22,
+        "title": "sCRDT Integration Tests (Edge/Distributed)",
+        "description": "Test edge partitions with autonomous operation. Validate deterministic reconciliation at fenced merges. Test intermittent connectivity scenarios. Benchmark merge overhead (<100ms target).",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.3: sCRDT-MVCC",
+        "dependencies": [
+          20,
+          21
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "scrdt",
+          "integration",
+          "testing"
+        ]
+      },
+      {
+        "id": 23,
+        "title": "Implement Unified Timestamp Service",
+        "description": "Create single timestamp/epoch service using AtomicU64 with monotonic increment. All five modes must consume timestamps from coordinator. Implement transaction ID assignment with epoch-based sequencing. Add reader registration for safe GC.",
+        "status": "done",
+        "priority": "critical",
+        "phase": "Phase 2.4: MVCC Coordinator",
+        "dependencies": [
+          22
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "coordinator",
+          "implementation",
+          "timestamps"
+        ]
+      },
+      {
+        "id": 24,
+        "title": "Implement Cross-Mode Snapshot Composition",
+        "description": "Build snapshot composition system that reads consistently across all five MVCC modes at snap_ts. Create Snapshot struct with tuple_view, spatial_view, historical_view, and federated_view. Enforce visibility: begin_ts ≤ snap_ts < end_ts.",
+        "status": "done",
+        "priority": "critical",
+        "phase": "Phase 2.4: MVCC Coordinator",
+        "dependencies": [
+          23
+        ],
+        "estimatedHours": 10,
+        "tags": [
+          "coordinator",
+          "implementation",
+          "snapshots"
+        ]
+      },
+      {
+        "id": 25,
+        "title": "Implement Placement Policy Engine",
+        "description": "Create placement policy based on workload patterns: Hot churning voxels→A+D, Mostly static tiles→RCU-SI, Historical/time-travel→LSTS, Attributes/metadata→Tuple, Edge/federated→sCRDT. Implement heuristics for hot/cold classification.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.4: MVCC Coordinator",
+        "dependencies": [
+          24
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "coordinator",
+          "implementation",
+          "placement"
+        ]
+      },
+      {
+        "id": 26,
+        "title": "Implement Mode Migration Logic",
+        "description": "Build mode migration system: A+D→LSTS when cooling (compact to slice), RCU-SI→A+D when heating (switch on publish), sCRDT→Tuple+A+D at fence. Ensure transparent migration with no data loss.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.4: MVCC Coordinator",
+        "dependencies": [
+          25
+        ],
+        "estimatedHours": 10,
+        "tags": [
+          "coordinator",
+          "implementation",
+          "migration"
+        ]
+      },
+      {
+        "id": 27,
+        "title": "Implement Global Invariant Enforcement",
+        "description": "Enforce global invariants: Visibility (begin_ts ≤ snap_ts < end_ts), Monotonic publish (atomic and ordered), Bounded reconstruction (upper bounds for A+D/LSTS), Convergence at fences (idempotent/deterministic sCRDT merges).",
+        "status": "done",
+        "priority": "critical",
+        "phase": "Phase 2.4: MVCC Coordinator",
+        "dependencies": [
+          26
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "coordinator",
+          "implementation",
+          "invariants"
+        ]
+      },
+      {
+        "id": 28,
+        "title": "Implement Minimal Cross-Mode API",
+        "description": "Create unified API: begin_tx()→(tx_id, begin_ts), read_snapshot(snap_ts)→View, write(delta), commit(tx_id)→end_ts, gc_epoch()→u64. Ensure single coherent interface regardless of mode mix.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.4: MVCC Coordinator",
+        "dependencies": [
+          27
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "coordinator",
+          "implementation",
+          "api"
+        ]
+      },
+      {
+        "id": 29,
+        "title": "Add Coordinator Verification (Kani/Loom)",
+        "description": "Create Kani tests for timestamp arithmetic overflow/underflow. Implement Loom/Shuttle tests for cross-mode coordination races. Verify happens-before ordering across all modes.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.4: MVCC Coordinator",
+        "dependencies": [
+          28
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "coordinator",
+          "verification",
+          "testing"
+        ]
+      },
+      {
+        "id": 30,
+        "title": "End-to-End Integration Tests (All Five Modes)",
+        "description": "Test cross-mode transactions reading/writing across all five MVCC modes. Validate automatic placement and migration. Test all spatial algorithms with mixed mode configurations. Verify zero compilation errors.",
+        "status": "pending",
+        "priority": "critical",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          29
+        ],
+        "estimatedHours": 12,
+        "tags": [
+          "integration",
+          "testing",
+          "e2e"
+        ]
+      },
+      {
+        "id": 31,
+        "title": "Performance Benchmarking Suite",
+        "description": "Benchmark RCU-SI read throughput (10x+ target), LSTS time-travel latency (<10ms target), sCRDT merge overhead (<100ms target), cross-mode snapshot overhead (<5% target). Compare against Phase 1 baseline.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          30
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "integration",
+          "benchmarking",
+          "performance"
+        ]
+      },
+      {
+        "id": 32,
+        "title": "Memory Profiling and Leak Detection",
+        "description": "Run valgrind/heaptrack on all modes. Check for memory leaks in GC systems (RCU-SI, LSTS, coordinator). Verify epoch-based reclamation correctness. Profile allocation patterns under high load.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          30
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "integration",
+          "profiling",
+          "memory"
+        ]
+      },
+      {
+        "id": 33,
+        "title": "Crash Recovery Testing (All Modes)",
+        "description": "Test crash recovery for RCU-SI (generation recovery), LSTS (slice/log recovery), sCRDT (merge state recovery). Verify WAL and checkpointing work across all modes. Test recovery from various failure points.",
+        "status": "pending",
+        "priority": "critical",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          30
+        ],
+        "estimatedHours": 10,
+        "tags": [
+          "integration",
+          "testing",
+          "recovery"
+        ]
+      },
+      {
+        "id": 34,
+        "title": "Verification Coverage Analysis",
+        "description": "Analyze Kani verification coverage (arithmetic, bounds, clock math). Review Loom/Shuttle concurrency test coverage. Check Dafny behavioral specs completeness. Validate Lean mathematical proof coverage. Aim for 90%+ critical path coverage.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          29
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "integration",
+          "verification",
+          "coverage"
+        ]
+      },
+      {
+        "id": 35,
+        "title": "Documentation Updates (Architecture/API)",
+        "description": "Update architecture documentation with five-mode MVCC design. Create API reference for coordinator and cross-mode operations. Document placement policies and migration triggers. Update algorithm integration guides.",
+        "status": "pending",
+        "priority": "medium",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          30
+        ],
+        "estimatedHours": 8,
+        "tags": [
+          "integration",
+          "documentation"
+        ]
+      },
+      {
+        "id": 36,
+        "title": "Migration Guide (Phase 1 to Phase 2)",
+        "description": "Create migration guide for existing Phase 1 users. Document API changes and new features. Provide code examples for each MVCC mode. Include performance tuning recommendations.",
+        "status": "pending",
+        "priority": "medium",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          35
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "integration",
+          "documentation",
+          "migration"
+        ]
+      },
+      {
+        "id": 37,
+        "title": "Production Readiness Checklist Validation",
+        "description": "Validate all production criteria: Zero compilation errors, All tests passing (unit/integration/e2e), Memory safety guaranteed, Thread safety verified, Performance targets met/exceeded, Documentation complete, Migration guide ready.",
+        "status": "pending",
+        "priority": "critical",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          31,
+          32,
+          33,
+          34,
+          36
+        ],
+        "estimatedHours": 4,
+        "tags": [
+          "integration",
+          "validation",
+          "production"
+        ]
+      }
+    ],
+    "metadata": {
+      "projectName": "GeoGraphDB Phase 2: Advanced MVCC Architecture",
+      "totalTasks": 37,
+      "prdLocation": ".taskmaster/docs/prd.txt",
+      "phases": [
+        "Phase 2.1: RCU-SI Implementation (Tasks 1-8)",
+        "Phase 2.2: LSTS-MVCC Implementation (Tasks 9-15)",
+        "Phase 2.3: sCRDT-MVCC Implementation (Tasks 16-22)",
+        "Phase 2.4: MVCC Coordinator Implementation (Tasks 23-29)",
+        "Phase 2.5: Integration and Production Readiness (Tasks 30-37)"
+      ],
+      "estimatedTotalHours": 271,
+      "estimatedWeeks": "10 weeks (based on 8-hour days, 5 days/week)",
+      "createdDate": "2025-11-06",
+      "version": "1.0.0",
+      "created": "2025-11-06T22:24:07.507Z",
+      "description": "Tasks for master context",
+      "updated": "2025-11-06T22:57:29.378Z"
+    }
+  }
+}

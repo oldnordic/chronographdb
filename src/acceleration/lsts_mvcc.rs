@@ -15,6 +15,7 @@ use crate::spatial::octree::{Octree, BoundingBox};
 use crate::storage::data_structures::{NodeRec, EdgeRec, NodePoint, WalEntry, WAL_ENTRY_NODE_CREATE};
 use crate::storage::manager::StorageManager;
 use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
 
 /// A temporal slice containing data from a specific epoch range
 #[derive(Debug)]
@@ -844,6 +845,88 @@ impl MaterializedView {
     /// Get the epoch of this view
     pub fn epoch(&self) -> Epoch {
         self.epoch
+    }
+}
+
+// ========== MVCC Mode Coordinator Implementation ==========
+
+/// Snapshot wrapper for LSTS-MVCC that implements ModeSnapshot trait
+pub struct LstsModeSnapshot {
+    snapshot_epoch: Epoch,
+    materialized_view: MaterializedView,
+}
+
+impl ModeSnapshot for LstsModeSnapshot {
+    fn epoch(&self) -> Epoch {
+        self.snapshot_epoch
+    }
+
+    fn read_node(&self, node_id: u64) -> Result<NodeRec> {
+        // Read node from materialized view at snapshot epoch
+        self.materialized_view.get_node(node_id)
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("Node {} not found in LSTS snapshot at epoch {}", node_id, self.snapshot_epoch.0))
+    }
+
+    fn read_edges(&self, node: &NodeRec) -> Result<Vec<EdgeRec>> {
+        // Read edges from materialized view
+        let edges = self.materialized_view.edges();
+        let node_edges: Vec<EdgeRec> = edges.iter()
+            .filter(|((src, _), _)| *src == node.id)
+            .map(|(_, edge)| *edge)
+            .collect();
+        Ok(node_edges)
+    }
+
+    fn is_valid(&self) -> bool {
+        // LSTS snapshots are always valid (immutable slices + log)
+        true
+    }
+}
+
+impl MvccModeCoordinator for LstsMvcc {
+    fn create_snapshot(&self, epoch: Epoch) -> Result<Box<dyn ModeSnapshot>> {
+        // Create temporal view at the snapshot epoch and materialize it
+        let temporal_view = self.query_at_epoch(epoch)?;
+        let materialized_view = temporal_view.materialize()?;
+
+        Ok(Box::new(LstsModeSnapshot {
+            snapshot_epoch: epoch,
+            materialized_view,
+        }))
+    }
+
+    fn apply_deltas(&self, _epoch: Epoch) -> Result<()> {
+        // LSTS applies deltas via roll-forward log replay
+        Ok(())
+    }
+
+    fn perform_gc(&self, min_active_epoch: Option<Epoch>) -> Result<()> {
+        if let Some(min_epoch) = min_active_epoch {
+            // Compact old slices before min_epoch
+            self.slice_manager.compact_old_slices(min_epoch)?;
+        }
+        Ok(())
+    }
+
+    fn get_statistics(&self) -> u64 {
+        // Return number of slices as statistic
+        self.slice_manager.get_all_slices().len() as u64
+    }
+
+    fn begin_tx(&self) -> Result<Epoch> {
+        Ok(self.epoch_manager.next_timestamp())
+    }
+
+    fn commit_tx(&self, _epoch: Epoch) -> Result<()> {
+        // Commits happen via slice finalization
+        Ok(())
+    }
+
+    fn gc_epoch(&self, min_epoch: Epoch) -> Result<()> {
+        // Compact old slices before min_epoch
+        self.slice_manager.compact_old_slices(min_epoch)?;
+        Ok(())
     }
 }
 

@@ -1,0 +1,508 @@
+# GeoGraphDB Phase 2: Advanced MVCC Architecture - Master PRD
+
+## Executive Summary
+
+GeoGraphDB is implementing a five-mode MVCC (Multi-Version Concurrency Control) architecture to support diverse workload patterns in a 3D-native graph database. Phase 1 completed the foundation with Tuple-MVCC and A+D-MVCC (2/5 modes). Phase 2 will implement the remaining three specialized MVCC modes (RCU-SI, LSTS-MVCC, sCRDT-MVCC) and the MVCC Coordinator that unifies all five modes.
+
+## Project Context
+
+### Foundation Complete (Phase 1)
+✅ **Tuple-MVCC**: Classic MVCC with non-versioned spatial index - stable spatial anchors
+✅ **A+D-MVCC**: Anchor+Delta with versioned properties on stable octree - hot write-heavy data
+✅ **Storage Layer**: Memory-mapped files with WAL recovery and checkpointing
+✅ **Spatial Indexing**: Octree with 80-95% pruning efficiency
+✅ **Algorithms**: G3-A*, VFBFS, OAKN, D3-kNN, SSRS-3D all integrated
+✅ **Concurrency**: Zero reader-writer blocking with atomic operations
+✅ **Verification**: Kani, Dafny, Lean proof infrastructure established
+
+### Phase 2 Goals
+Implement three additional MVCC modes, each optimized for specific workload patterns:
+1. **RCU-SI** - Read-Copy-Update for extreme read throughput on cold data
+2. **LSTS-MVCC** - Log-Structured Temporal Slices for time-travel analytics
+3. **sCRDT-MVCC** - Spatial CRDTs for distributed edge computing
+4. **MVCC Coordinator** - Unified timestamp service coordinating all five modes
+
+## Overall System Goals
+
+### Primary Objectives
+✅ Complete the five-mode MVCC architecture with full mode coverage
+✅ Enable workload-specific optimizations through specialized MVCC modes
+✅ Provide seamless cross-mode transactions with unified snapshots
+✅ Support intelligent placement and migration between modes
+✅ Maintain production-grade quality with comprehensive verification
+✅ Preserve zero reader-writer blocking across all modes
+✅ Enable distributed operation with eventual→strong semantics
+
+### Non-Functional Requirements
+- **Performance**: Maintain/exceed current benchmarks (80-95% spatial pruning, zero blocking)
+- **Correctness**: Formal verification with Kani, Loom/Shuttle, Dafny, Lean
+- **Scalability**: Support federated edge deployment and massive multi-writer regions
+- **Reliability**: Crash recovery, checkpointing, and garbage collection for all modes
+- **Usability**: Transparent mode selection with automatic placement policies
+
+## User Stories (Consolidated)
+
+### UC-1: Read-Heavy Cold Data (RCU-SI)
+**As a** GeoGraphDB application developer
+**I want** extreme read throughput on large static spatial tiles
+**So that** precomputed navigation meshes and read-heavy zones perform optimally
+**Acceptance**: 10x+ read throughput improvement over A+D-MVCC for cold data
+
+### UC-2: Time-Travel Analytics (LSTS-MVCC)
+**As a** data analyst
+**I want** to query historical states with "as-of" reporting
+**So that** I can perform reproducible simulation runs and time-travel analytics
+**Acceptance**: Query any historical timestamp with slice + roll-forward delta replay
+
+### UC-3: Distributed Edge Computing (sCRDT-MVCC)
+**As a** distributed systems engineer
+**I want** edge partitions to sync eventually and merge deterministically
+**So that** federated sites and intermittently connected agents can operate autonomously
+**Acceptance**: Eventual consistency with deterministic reconciliation at fenced merges
+
+### UC-4: Unified Cross-Mode Transactions (Coordinator)
+**As a** database user
+**I want** a single transaction to read/write across all MVCC modes transparently
+**So that** I don't need to understand mode boundaries
+**Acceptance**: Cross-mode snapshot @ snap_ts reads consistently across all five modes
+
+### UC-5: Automatic Mode Optimization (Coordinator)
+**As a** database administrator
+**I want** automatic placement and migration between modes based on workload patterns
+**So that** the system self-optimizes without manual tuning
+**Acceptance**: Hot→A+D, Cold→RCU-SI, Historical→LSTS, Edge→sCRDT with automatic migration
+
+## Component 1: RCU-SI (Read-Copy-Update Snapshot Isolation)
+
+### Overview
+Generation-based octree copy approach where writers build new subtrees off-path, then publish via atomic pointer swap guarded by a global epoch barrier. Readers pin a generation and never block.
+
+### Functional Requirements
+
+#### FR-RCU-1: Generation-Based Copying
+- Each octree subtree MUST have a unique generation identifier (gen_id)
+- Writers MUST build new subtrees off-path without blocking readers
+- Subtree updates MUST consolidate deltas before publish to minimize overhead
+- Generation increments MUST be atomic and monotonic
+
+#### FR-RCU-2: Atomic Pointer Swap
+- New subtree publication MUST occur via single atomic pointer swap
+- Swap MUST be guarded by global epoch barrier for consistency
+- All readers MUST see consistent view before or after swap (no intermediate states)
+- Swap operation MUST be wait-free for readers
+
+#### FR-RCU-3: Reader Pinning
+- Readers MUST pin a generation before accessing octree
+- Pinning MUST never block (lock-free operation)
+- Pinned readers MUST access consistent snapshot until explicit unpin
+- Reader code path MUST be maximally simple for extreme throughput
+
+#### FR-RCU-4: Quiescent State Protocol
+- System MUST track active reader generations for safe garbage collection
+- Obsolete generations MUST be garbage collected only after quiescence
+- GC MUST never affect active readers
+- Epoch barrier MUST ensure visibility of generation transitions
+
+#### FR-RCU-5: Mode Coexistence
+- Hot voxels MUST use A+D-MVCC for precise snapshot geometry
+- Cold tiles MUST use RCU-SI for blazing reads
+- Placement policy MUST determine hot/cold classification automatically
+- Migration MUST occur seamlessly when thermal properties change
+
+### Technical Considerations
+- Generation format: `struct Generation { gen_id: u64, root: Arc<OctreeNode>, timestamp: u64 }`
+- Off-path building: Copy-on-write semantics for subtree construction
+- Atomic swap: `AtomicPtr` with `Ordering::SeqCst` for root publication
+- Reader pinning: Epoch-based reference counting (crossbeam-epoch pattern)
+- Memory reclamation: Hazard pointers or epoch-based garbage collection
+- Verification: Loom for swap/read concurrency, Lean for monotone generation visibility
+
+### Success Metrics
+- ✅ 10x+ read throughput improvement over A+D-MVCC for cold data
+- ✅ Zero reader blocking (lock-free reads verified)
+- ✅ Atomic generation publication with visibility guarantees
+- ✅ Safe garbage collection with quiescent state protocol
+- ✅ Seamless coexistence with A+D-MVCC on same spatial data
+
+## Component 2: LSTS-MVCC (Log-Structured Temporal Slices)
+
+### Overview
+Append-only temporal slicing where the system periodically cuts immutable slices (checkpoints) and maintains roll-forward logs of changes between slices. Enables time-travel queries and reproducible simulation runs.
+
+### Functional Requirements
+
+#### FR-LSTS-1: Temporal Slicing
+- System MUST maintain immutable slices as checkpoints (Slice_k)
+- Each slice MUST represent consistent snapshot at specific timestamp
+- Octree nodes within a slice MUST be immutable (no in-place modification)
+- Slices MUST be stored in cold/historical tier for efficient archival
+
+#### FR-LSTS-2: Roll-Forward Logs
+- System MUST maintain append-only change logs between slices (Log_k..k+1)
+- Writers MUST append changes to current log without blocking readers
+- Logs MUST record all mutations with timestamp and transaction ID
+- Logs MUST be stored in hot tier for fast append operations
+
+#### FR-LSTS-3: Background Merging
+- System MUST periodically merge logs into new slices
+- Merge MUST consolidate changes and create Slice_{k+1}
+- Log truncation MUST occur only after successful merge completion
+- Writers MUST continue appending during merge (non-blocking)
+
+#### FR-LSTS-4: Time-Travel Queries
+- Queries MUST support "as-of" temporal specification (snap_ts)
+- System MUST select nearest slice ≤ snap_ts for query base
+- System MUST replay forward deltas from slice to snap_ts
+- Reconstruction MUST guarantee equivalence: Slice_k ⊕ Log_k..ts = State@ts
+
+#### FR-LSTS-5: Cold/Hot Tiering
+- Immutable slices MUST migrate to historical/cold storage
+- Active logs MUST remain in hot/fast storage
+- Tiering MUST be transparent to query layer
+- GC complexity MUST be reduced for long-running reads
+
+### Technical Considerations
+- Slice format: `struct Slice { slice_id: u64, timestamp: u64, octree_root: Arc<OctreeNode>, metadata: SliceMetadata }`
+- Log format: `struct LogEntry { tx_id: u64, timestamp: u64, operation: Operation, spatial_key: u64 }`
+- Background merge: Separate thread with configurable interval (e.g., every 10K mutations or 1 hour)
+- Query processing: Binary search on slice timeline + sequential log replay
+- Storage tiering: Memory-mapped files for slices, append-only file for logs
+- Verification: Lean for slice ⊕ roll-forward equivalence, Dafny for log monotonicity
+
+### Success Metrics
+- ✅ Time-travel queries work for any historical timestamp
+- ✅ Reproducible simulation runs with exact state reconstruction
+- ✅ Natural cold/hot tiering reduces GC complexity
+- ✅ "As-of" reporting with efficient slice + delta replay
+- ✅ Long-running reads never blocked by writers
+
+## Component 3: sCRDT-MVCC (Spatial CRDTs with Fenced Merges)
+
+### Overview
+Conflict-free Replicated Data Types for spatial occupancy/tags in edge partitions that sync eventually, then merge into the strong core at fences (barriers with global timestamps). Enables distributed operation with eventual→strong semantics.
+
+### Functional Requirements
+
+#### FR-sCRDT-1: Spatial CRDTs
+- System MUST implement CRDTs for spatial occupancy (LWW-element-set)
+- System MUST implement CRDTs for spatial tags/labels (OR-maps)
+- CRDTs MUST capture edits with causal clocks (vector clocks or dotted version vectors)
+- CRDT operations MUST be commutative and convergent
+
+#### FR-sCRDT-2: Edge Partitions
+- System MUST support federated sites with independent CRDT state
+- Edge partitions MUST tolerate brief divergence with eventual sync
+- Intermittently connected agents MUST operate autonomously
+- Massive multi-writer regions MUST support concurrent CRDT updates
+
+#### FR-sCRDT-3: Fenced Merges
+- System MUST perform periodic fenced merges at configurable intervals
+- Merge MUST assign global merge_ts from unified timestamp service
+- Merge MUST transform CRDT state into core transactions atomically
+- Merge MUST produce consistent snapshot visible to all other MVCC modes
+
+#### FR-sCRDT-4: Conflict Resolution
+- Conflicts MUST be resolved by CRDT rules (LWW, OR, causal precedence)
+- Geometric conflicts (spatial overlaps) MUST escalate to domain rules
+- Resolution MUST be deterministic across all replicas
+- System MUST preserve eventual→strong semantics (eventual consistency → strong consistency at fence)
+
+#### FR-sCRDT-5: Integration Points
+- System MUST integrate OAKN/SSRS3D/VFBFS running at edge partitions
+- Federation MUST work seamlessly with core database
+- Edge algorithms MUST operate on CRDT state before merge
+- Core algorithms MUST operate on merged strong state after fence
+
+### Technical Considerations
+- CRDT types: `LWWElementSet` for occupancy, `ORMap` for labels, `VersionVector` for causality
+- Edge partition: `struct EdgePartition { partition_id: u64, crdt_state: CRDTState, last_merge_ts: u64 }`
+- Fenced merge: Barrier synchronization + atomic commit of consolidated changes
+- Conflict resolution: Configurable domain rules for geometric conflicts
+- Sync protocol: Anti-entropy with gossip or explicit sync requests
+- Verification: Lean for CRDT convergence, Dafny for merge fence invariants, Shuttle for merge storms
+
+### Success Metrics
+- ✅ Edge partitions operate autonomously with eventual sync
+- ✅ Fenced merges produce deterministic reconciliation
+- ✅ Platform scales beyond single consistent box
+- ✅ Geometric conflicts handled by domain rules
+- ✅ OAKN/SSRS3D/VFBFS work at edge before merge
+
+## Component 4: MVCC Coordinator
+
+### Overview
+Unified timestamp/epoch service that coordinates all five MVCC modes, enabling cross-mode snapshots, automatic placement policies, and mode migration. The glue that makes five modes work as one coherent system.
+
+### Functional Requirements
+
+#### FR-COORD-1: Unified Timestamp Service
+- Coordinator MUST provide single source of truth for timestamps (begin_ts, end_ts)
+- All five modes MUST consume timestamps from coordinator (no local clocks)
+- Timestamp generation MUST be atomic and monotonically increasing
+- Generation identifiers (gen_id) for RCU-SI MUST come from same sequence
+
+#### FR-COORD-2: Cross-Mode Snapshots
+- Transaction @ snap_ts MUST read consistently across all MVCC modes
+- Snapshot composition: Tuple-MVCC for attributes, A+D/RCU-SI for spatial, LSTS for historical, sCRDT for federated
+- Visibility MUST be enforced: begin_ts ≤ snap_ts < end_ts across all records/nodes/slices
+- Cross-mode reads MUST appear atomic to application layer
+
+#### FR-COORD-3: Placement Policy
+- Coordinator MUST implement policy: Hot churning voxels → A+D-MVCC
+- Coordinator MUST implement policy: Mostly static tiles → RCU-SI
+- Coordinator MUST implement policy: Historical/time-travel → LSTS-MVCC
+- Coordinator MUST implement policy: Attributes/metadata → Tuple-MVCC
+- Coordinator MUST implement policy: Edge/federated edits → sCRDT-MVCC
+
+#### FR-COORD-4: Mode Migration
+- System MUST support A+D → LSTS when subtree cools (compact into slice)
+- System MUST support RCU-SI → A+D when subtree heats up (switch on next publish)
+- System MUST support sCRDT → Tuple-MVCC+A+D at fenced merge
+- Migration MUST be transparent to ongoing transactions
+- Migration MUST preserve all data and consistency guarantees
+
+#### FR-COORD-5: Shared Invariants
+- **Visibility**: begin_ts ≤ snap_ts < end_ts for all versions
+- **Monotonic Publish**: Generation/anchor publication MUST be atomic and ordered
+- **Bounded Reconstruction**: A+D delta chains and LSTS log windows MUST have upper bounds
+- **Convergence at Fences**: sCRDT merges MUST be idempotent and deterministic
+
+#### FR-COORD-6: Minimal API
+- `begin_tx() → (tx_id, begin_ts)` - Start transaction
+- `read_snapshot(snap_ts) → View` - Get cross-mode consistent view
+- `write(delta) → ()` - Stage write in appropriate mode
+- `commit(tx_id) → end_ts` - Commit with happens-before enforcement
+- `gc_epoch() → u64` - Get safe garbage collection watermark
+
+### Technical Considerations
+- Timestamp service: `AtomicU64` with monotonic increment (fetch_add)
+- Cross-mode snapshot: `struct Snapshot { snap_ts: u64, tuple_view: TupleView, spatial_view: SpatialView, historical_view: LSTSView, federated_view: CRDTView }`
+- Placement policy: Heuristics based on access patterns (read/write ratio, mutation frequency, spatial locality)
+- Mode migration: Background task monitoring thermal properties and triggering migration
+- Invariant enforcement: Runtime assertions and verification harnesses
+- Verification: Kani for timestamp arithmetic, Loom/Shuttle for cross-mode coordination
+
+### Success Metrics
+- ✅ All five modes use unified timestamp service
+- ✅ Cross-mode transactions work transparently
+- ✅ Automatic placement based on workload patterns
+- ✅ Seamless migration between modes
+- ✅ Global invariants maintained across all modes
+- ✅ Single coherent API regardless of mode mix
+
+## Implementation Strategy
+
+### Phase 2.1: RCU-SI Implementation (Weeks 1-2)
+**Priority**: HIGH (foundational for cold data optimization)
+**Dependencies**: Tuple-MVCC, A+D-MVCC (already complete)
+
+1. Implement generation-based octree structure with gen_id
+2. Build off-path subtree construction with copy-on-write semantics
+3. Implement atomic pointer swap with epoch barrier
+4. Add reader pinning with lock-free generation access
+5. Implement quiescent state protocol for garbage collection
+6. Add placement policy integration (hot/cold detection)
+7. Verification: Loom tests for swap/read races, Lean proofs for monotone visibility
+8. Integration tests with existing spatial algorithms
+
+### Phase 2.2: LSTS-MVCC Implementation (Weeks 3-4)
+**Priority**: HIGH (required for time-travel and historical queries)
+**Dependencies**: RCU-SI (for slice structure ideas)
+
+1. Design immutable slice format with octree snapshots
+2. Implement append-only log structure for mutations
+3. Build background merge process (log → slice consolidation)
+4. Implement time-travel query processing (slice selection + delta replay)
+5. Add cold/hot tiering with storage migration
+6. Implement log truncation after successful merge
+7. Verification: Lean proofs for slice ⊕ log equivalence, Dafny for log monotonicity
+8. Integration tests for historical queries and reproducible simulation
+
+### Phase 2.3: sCRDT-MVCC Implementation (Weeks 5-6)
+**Priority**: MEDIUM (enables distributed operation, less critical for core functionality)
+**Dependencies**: Coordinator (for fenced merge coordination)
+
+1. Implement spatial CRDT types (LWW-element-set, OR-map)
+2. Build causal clock tracking (vector clocks)
+3. Implement edge partition management
+4. Build fenced merge with global timestamp assignment
+5. Add conflict resolution (CRDT rules + domain escalation)
+6. Implement sync protocol for federated sites
+7. Verification: Lean proofs for CRDT convergence, Shuttle for merge storms
+8. Integration tests with OAKN/SSRS3D/VFBFS at edge
+
+### Phase 2.4: MVCC Coordinator Implementation (Weeks 7-8)
+**Priority**: CRITICAL (ties everything together)
+**Dependencies**: All three modes (RCU-SI, LSTS, sCRDT)
+
+1. Implement unified timestamp service (atomic counter)
+2. Build cross-mode snapshot composition
+3. Implement placement policy (hot/cold/historical/edge classification)
+4. Add mode migration logic (A+D⇄LSTS, RCU-SI⇄A+D, sCRDT→core)
+5. Enforce global invariants (visibility, monotonic publish, bounded reconstruction, convergence)
+6. Implement minimal cross-mode API
+7. Verification: Kani for timestamp arithmetic, Loom/Shuttle for cross-mode coordination
+8. End-to-end integration tests with all five modes
+
+### Phase 2.5: Integration and Optimization (Weeks 9-10)
+**Priority**: HIGH (production readiness)
+**Dependencies**: All components
+
+1. Integration testing across all five MVCC modes
+2. Performance benchmarking and optimization
+3. Memory profiling and leak detection
+4. Crash recovery testing for all modes
+5. Verification coverage analysis (Kani, Loom, Dafny, Lean)
+6. Documentation updates (architecture docs, API reference)
+7. Migration guide from Phase 1 to Phase 2 architecture
+8. Production readiness checklist validation
+
+## Verification Strategy
+
+### Correctness Properties (Formal Verification)
+
+#### Kani (Model Checking)
+- Timestamp arithmetic overflow/underflow checks
+- Generation ID uniqueness and monotonicity
+- Clock math for causal ordering in sCRDT
+- Bounded delta chain length in A+D-MVCC
+- Bounded log window in LSTS-MVCC
+
+#### Loom/Shuttle (Concurrency Testing)
+- RCU-SI atomic swap vs. read pinning races
+- Cross-mode snapshot composition races
+- sCRDT fenced merge concurrency
+- Coordinator timestamp service races
+- Long replay schedules in LSTS-MVCC
+
+#### Dafny (Behavioral Specification)
+- LSTS log monotonicity and termination
+- sCRDT merge fence invariants (idempotence, determinism)
+- Coordinator quiescent state protocol
+- Cross-mode visibility guarantees
+
+#### Lean (Mathematical Proofs)
+- RCU-SI monotone generation visibility
+- LSTS slice ⊕ roll-forward equivalence
+- sCRDT convergence proofs
+- Cross-mode snapshot serializability
+
+### Testing Strategy
+
+#### Unit Tests
+- Individual MVCC mode operations (read, write, commit, GC)
+- CRDT operations (merge, causality tracking)
+- Slice/log operations (cut, merge, replay)
+- Generation operations (create, swap, pin, unpin)
+
+#### Integration Tests
+- Cross-mode transactions (read from multiple modes)
+- Mode migration (A+D→LSTS, RCU-SI⇄A+D)
+- Placement policy (automatic mode selection)
+- Crash recovery for all modes
+
+#### Performance Tests
+- RCU-SI read throughput (10x+ improvement target)
+- LSTS time-travel query latency
+- sCRDT fenced merge overhead
+- Cross-mode snapshot composition overhead
+
+#### Stress Tests
+- Concurrent readers/writers across all modes
+- Long-running transactions with GC pressure
+- Massive multi-writer scenarios (sCRDT)
+- Large historical queries (LSTS with deep replay)
+
+## Success Criteria
+
+### Functional Completeness
+- ✅ All three new MVCC modes (RCU-SI, LSTS, sCRDT) fully implemented
+- ✅ MVCC Coordinator provides unified timestamp service
+- ✅ Cross-mode snapshots work transparently
+- ✅ Placement policy automatically selects appropriate mode
+- ✅ Mode migration works seamlessly
+
+### Performance Targets
+- ✅ RCU-SI: 10x+ read throughput improvement over A+D for cold data
+- ✅ LSTS: Time-travel queries complete in <10ms for recent history
+- ✅ sCRDT: Fenced merge completes in <100ms for typical partition sizes
+- ✅ Coordinator: Cross-mode snapshot overhead <5% vs. single-mode snapshot
+
+### Correctness Guarantees
+- ✅ Zero compilation errors across entire codebase
+- ✅ All unit tests pass (100% coverage of critical paths)
+- ✅ All integration tests pass (cross-mode scenarios)
+- ✅ Kani verification passes (arithmetic safety, bounds checking)
+- ✅ Loom/Shuttle tests pass (concurrency safety)
+- ✅ Memory safety guaranteed (Rust ownership + manual review)
+- ✅ Thread safety verified (atomic operations + formal verification)
+
+### Production Readiness
+- ✅ Comprehensive documentation (architecture, API reference, migration guide)
+- ✅ Crash recovery tested for all modes
+- ✅ Garbage collection working correctly across all modes
+- ✅ Performance benchmarks meet/exceed targets
+- ✅ Memory profiling shows no leaks
+- ✅ All existing algorithms (G3-A*, VFBFS, OAKN, etc.) work with new modes
+
+## Risk Mitigation
+
+### Technical Risks
+
+**Risk**: Cross-mode snapshot composition introduces performance overhead
+**Mitigation**: Lazy composition (only compose modes actually accessed in transaction)
+
+**Risk**: Mode migration may introduce transient inconsistencies
+**Mitigation**: Atomic migration with quiescent state (pause writes during mode switch)
+
+**Risk**: sCRDT merge storms could cause latency spikes
+**Mitigation**: Rate limiting on fenced merges, backpressure on edge partitions
+
+**Risk**: LSTS log replay could be slow for deep historical queries
+**Mitigation**: Slice frequency tuning, log compaction, incremental replay
+
+**Risk**: RCU-SI garbage collection could leak memory with long-running readers
+**Mitigation**: Reader timeout warnings, forced GC with safe abort
+
+### Schedule Risks
+
+**Risk**: Implementation takes longer than 10-week estimate
+**Mitigation**: Prioritize RCU-SI and Coordinator (defer sCRDT if needed)
+
+**Risk**: Verification uncovers deep bugs requiring redesign
+**Mitigation**: Early verification integration (start in week 1, not week 9)
+
+**Risk**: Integration issues between modes discovered late
+**Mitigation**: Continuous integration testing from Phase 2.1 onwards
+
+## Open Questions (To Be Resolved During Implementation)
+
+### RCU-SI
+- Optimal generation ID format (sequential u64 vs. timestamp-based)?
+- Delta consolidation threshold before publish?
+- Reader timeout for GC safety (configurable or fixed)?
+
+### LSTS-MVCC
+- Slice cutting frequency (time-based vs. mutation-count-based)?
+- Log compaction strategy (eager vs. lazy)?
+- Cold storage backend (local filesystem vs. object storage)?
+
+### sCRDT-MVCC
+- CRDT type selection for different spatial properties (LWW vs. OR vs. PN)?
+- Fenced merge frequency (periodic vs. triggered)?
+- Sync protocol choice (anti-entropy gossip vs. explicit push)?
+
+### MVCC Coordinator
+- Placement policy heuristics (thresholds for hot/cold classification)?
+- Migration triggers (immediate vs. deferred with hysteresis)?
+- Cross-mode snapshot caching (per-transaction vs. global)?
+
+## Conclusion
+
+Phase 2 will complete the five-mode MVCC architecture, transforming GeoGraphDB from a dual-mode system (Tuple + A+D) into a comprehensive platform supporting:
+- **Extreme read throughput** (RCU-SI for cold data)
+- **Time-travel analytics** (LSTS for historical queries)
+- **Distributed operation** (sCRDT for edge computing)
+- **Unified cross-mode transactions** (Coordinator for seamless integration)
+
+This PRD provides the complete blueprint for implementing all three remaining modes and the coordinator that ties them together. Task Master will decompose this into structured implementation tasks with proper dependencies and milestones.

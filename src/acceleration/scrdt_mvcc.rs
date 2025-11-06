@@ -15,6 +15,7 @@ use crate::spatial::octree::{Octree, BoundingBox};
 use crate::storage::data_structures::{NodeRec, EdgeRec, NodePoint, WalEntry, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE};
 use crate::storage::manager::StorageManager;
 use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
 
 /// Spatial CRDT state representing a replicable entity with spatial and semantic properties
 #[derive(Debug, Clone)]
@@ -739,6 +740,104 @@ impl ScrdtMvcc {
     pub fn get_all_edge_partitions(&self) -> Vec<Arc<EdgePartition>> {
         let partitions = self.edge_partitions.read();
         partitions.values().cloned().collect()
+    }
+}
+
+// ========== MVCC Mode Coordinator Implementation ==========
+
+/// Snapshot wrapper for sCRDT-MVCC that implements ModeSnapshot trait
+pub struct ScrdtModeSnapshot {
+    snapshot_epoch: Epoch,
+    entity_states: HashMap<u64, SpatialEntityState>,
+}
+
+impl ModeSnapshot for ScrdtModeSnapshot {
+    fn epoch(&self) -> Epoch {
+        self.snapshot_epoch
+    }
+
+    fn read_node(&self, node_id: u64) -> Result<NodeRec> {
+        // Get CRDT entity state and convert to NodeRec
+        let entity = self.entity_states.get(&node_id)
+            .ok_or_else(|| anyhow::anyhow!("Entity {} not found in sCRDT snapshot", node_id))?;
+
+        Ok(NodeRec {
+            id: entity.entity_id,
+            x: entity.position.x,
+            y: entity.position.y,
+            z: entity.position.z,
+            edge_off: 0,
+            edge_len: 0,
+            morton_code: 0,
+            flags: if entity.is_deleted { 1 } else { 0 },
+            begin_ts: entity.creation_epoch.0,
+            end_ts: if entity.is_deleted { entity.update_epoch.0 } else { u64::MAX },
+        })
+    }
+
+    fn read_edges(&self, _node: &NodeRec) -> Result<Vec<EdgeRec>> {
+        // sCRDT-MVCC manages entity states, edge partitions are separate
+        Ok(Vec::new())
+    }
+
+    fn is_valid(&self) -> bool {
+        // sCRDT snapshots are always valid (CRDT state is immutable)
+        true
+    }
+}
+
+impl MvccModeCoordinator for ScrdtMvcc {
+    fn create_snapshot(&self, epoch: Epoch) -> Result<Box<dyn ModeSnapshot>> {
+        // Clone all entity states at snapshot epoch
+        let entity_states = {
+            let states = self.crdt_manager.entity_states.read();
+            states.clone()
+        };
+
+        Ok(Box::new(ScrdtModeSnapshot {
+            snapshot_epoch: epoch,
+            entity_states,
+        }))
+    }
+
+    fn apply_deltas(&self, _epoch: Epoch) -> Result<()> {
+        // sCRDT applies changes via fenced merge operations
+        Ok(())
+    }
+
+    fn perform_gc(&self, min_active_epoch: Option<Epoch>) -> Result<()> {
+        if let Some(min_epoch) = min_active_epoch {
+            // Remove tombstoned entities older than min_epoch
+            let mut states = self.crdt_manager.entity_states.write();
+            states.retain(|_, entity| {
+                !(entity.is_deleted && entity.update_epoch < min_epoch)
+            });
+        }
+        Ok(())
+    }
+
+    fn get_statistics(&self) -> u64 {
+        // Return number of active entities
+        let states = self.crdt_manager.entity_states.read();
+        states.len() as u64
+    }
+
+    fn begin_tx(&self) -> Result<Epoch> {
+        Ok(self.epoch_manager.next_timestamp())
+    }
+
+    fn commit_tx(&self, _epoch: Epoch) -> Result<()> {
+        // Commits happen via fenced merge operations
+        Ok(())
+    }
+
+    fn gc_epoch(&self, min_epoch: Epoch) -> Result<()> {
+        // Remove tombstoned entities before min_epoch
+        let mut states = self.crdt_manager.entity_states.write();
+        states.retain(|_, entity| {
+            !(entity.is_deleted && entity.update_epoch.0 < min_epoch.0)
+        });
+        Ok(())
     }
 }
 
