@@ -438,18 +438,23 @@ impl ModeCoordinator for TupleMvccCoordinator {
         // Scan all nodes in storage
         let node_count = self.storage.node_count();
         for idx in 0..node_count as u64 {
-            if let Ok(node) = self.storage.get_node_record_by_index(idx) {
+            if let Ok(mut node) = self.storage.get_node_record_by_index(idx) {
                 // Check if this is an old version that can be collected
                 if node.end_ts > 0 && node.end_ts < min_visible_epoch.as_u64() {
                     // This version is superseded and invisible to all active snapshots
                     // Mark it for collection by setting tombstone flag
                     if (node.flags & crate::storage::data_structures::NODE_FLAG_TOMBSTONE) == 0 {
+                        // ACTUALLY mark tombstone (not just count)
+                        node.flags |= crate::storage::data_structures::NODE_FLAG_TOMBSTONE;
+
+                        // Write the tombstone-marked node back to storage
+                        if let Err(e) = self.storage.write_node_at(&node) {
+                            eprintln!("GC warning: Failed to mark tombstone for node {}: {}", node.id, e);
+                            continue;
+                        }
+
                         versions_collected += 1;
                         bytes_reclaimed += std::mem::size_of::<crate::storage::data_structures::NodeRec>();
-
-                        // Note: Actual tombstone marking would require mutable access to storage
-                        // For now, we just count what would be collected
-                        // To actually reclaim space, use storage.checkpoint() which compacts
                     }
                 }
             }
@@ -458,10 +463,21 @@ impl ModeCoordinator for TupleMvccCoordinator {
         // Log GC results if any versions were found
         if versions_collected > 0 {
             println!(
-                "Tuple-MVCC GC: {} versions eligible for collection ({} bytes)",
+                "Tuple-MVCC GC: {} versions marked for collection ({} bytes)",
                 versions_collected, bytes_reclaimed
             );
-            println!("Run storage.checkpoint() to physically reclaim space");
+
+            // Trigger checkpoint for physical reclamation of tombstoned nodes
+            // This compacts the storage by removing tombstoned entries
+            match self.storage.checkpoint() {
+                Ok(_) => {
+                    println!("Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed", bytes_reclaimed);
+                }
+                Err(e) => {
+                    eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {}", e);
+                    // Not fatal - tombstones are marked, will be compacted on next successful checkpoint
+                }
+            }
         }
 
         Ok(GcStats {
