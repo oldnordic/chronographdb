@@ -11,6 +11,7 @@ use crate::storage::data_structures::{NodePoint, NodeRec, EdgeRec, WalEntry, NOD
 use crate::storage::manager::StorageManager;
 use crate::spatial::octree::{Octree, BoundingBox};
 use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
 use anyhow::Result;
 use crossbeam::queue::SegQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -192,6 +193,98 @@ impl AdMvcc {
             };
             storage_manager.append_wal_entry(&wal_entry)?;
         }
+        Ok(())
+    }
+}
+
+// ========== MVCC Mode Coordinator Implementation ==========
+
+/// Snapshot wrapper for A+D-MVCC that implements ModeSnapshot trait
+pub struct AdModeSnapshot {
+    snapshot_epoch: Epoch,
+    anchors: HashMap<u64, Anchor>,
+    property_deltas: HashMap<u64, Vec<PropertyDelta>>,
+}
+
+impl ModeSnapshot for AdModeSnapshot {
+    fn epoch(&self) -> Epoch {
+        self.snapshot_epoch
+    }
+
+    fn read_node(&self, node_id: u64) -> Result<NodeRec> {
+        // Get anchor (stable structure)
+        let anchor = self.anchors.get(&node_id)
+            .ok_or_else(|| anyhow::anyhow!("Node {} not found in A+D snapshot", node_id))?;
+
+        // Get current properties at snapshot epoch
+        let props = self.property_deltas.get(&node_id)
+            .and_then(|deltas| {
+                deltas.iter()
+                    .filter(|d| d.begin_ts.0 <= self.snapshot_epoch.0 &&
+                               (d.end_ts.0 == 0 || d.end_ts.0 > self.snapshot_epoch.0))
+                    .last()
+            });
+
+        Ok(NodeRec {
+            id: anchor.id,
+            x: anchor.position[0],
+            y: anchor.position[1],
+            z: anchor.position[2],
+            edge_off: anchor.edge_off,
+            edge_len: anchor.edge_len,
+            morton_code: anchor.morton_code,
+            flags: props.map(|p| p.flags).unwrap_or(0),
+            begin_ts: anchor.anchor_epoch.0,
+            end_ts: props.map(|p| p.end_ts.0).unwrap_or(u64::MAX),
+        })
+    }
+
+    fn read_edges(&self, _node: &NodeRec) -> Result<Vec<EdgeRec>> {
+        // A+D-MVCC doesn't manage edges - return empty
+        Ok(Vec::new())
+    }
+
+    fn is_valid(&self) -> bool {
+        // Snapshot is always valid (anchors and deltas are immutable)
+        true
+    }
+}
+
+impl MvccModeCoordinator for AdMvcc {
+    fn create_snapshot(&self, epoch: Epoch) -> Result<Box<dyn ModeSnapshot>> {
+        Ok(Box::new(AdModeSnapshot {
+            snapshot_epoch: epoch,
+            anchors: self.anchors.clone(),
+            property_deltas: self.property_deltas.clone(),
+        }))
+    }
+
+    fn apply_deltas(&self, _epoch: Epoch) -> Result<()> {
+        // Deltas are applied via commit_pending() in A+D-MVCC
+        Ok(())
+    }
+
+    fn perform_gc(&self, _min_active_epoch: Option<Epoch>) -> Result<()> {
+        // TODO: Implement GC to remove old property deltas
+        Ok(())
+    }
+
+    fn get_statistics(&self) -> u64 {
+        // Return total number of anchors as statistic
+        self.anchors.len() as u64
+    }
+
+    fn begin_tx(&self) -> Result<Epoch> {
+        Ok(self.epoch_manager.next_timestamp())
+    }
+
+    fn commit_tx(&self, _epoch: Epoch) -> Result<()> {
+        // Commit happens via commit_pending()
+        Ok(())
+    }
+
+    fn gc_epoch(&self, _min_epoch: Epoch) -> Result<()> {
+        // TODO: GC old deltas before min_epoch
         Ok(())
     }
 }

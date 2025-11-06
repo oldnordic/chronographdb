@@ -15,6 +15,7 @@ use crate::spatial::octree::{Octree, BoundingBox};
 use crate::storage::data_structures::{NodePoint, NodeRec, EdgeRec, WalEntry, WAL_ENTRY_NODE_CREATE};
 use crate::storage::manager::StorageManager;
 use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
 
 /// Thermal state of a generation (for hot/cold classification)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -605,6 +606,99 @@ impl SpatialUpdater {
         ));
 
         self.gen_manager.commit_new_generation(new_gen)
+    }
+}
+
+// ========== MVCC Mode Coordinator Implementation ==========
+
+/// Snapshot wrapper that implements the coordinator's ModeSnapshot trait
+pub struct RcuModeSnapshot {
+    spatial_snapshot: SpatialSnapshot,
+    creation_epoch: Epoch,
+}
+
+impl ModeSnapshot for RcuModeSnapshot {
+    fn epoch(&self) -> Epoch {
+        self.creation_epoch
+    }
+
+    fn read_node(&self, node_id: u64) -> Result<NodeRec> {
+        // Find node in spatial snapshot
+        if let Some(node_point) = self.spatial_snapshot.find_node_by_id(node_id) {
+            Ok(NodeRec {
+                id: node_point.id,
+                x: node_point.x,
+                y: node_point.y,
+                z: node_point.z,
+                edge_off: 0,
+                edge_len: 0,
+                morton_code: 0,
+                flags: 0,
+                begin_ts: self.creation_epoch.0,
+                end_ts: u64::MAX,
+            })
+        } else {
+            Err(anyhow::anyhow!("Node {} not found in RCU-SI snapshot", node_id))
+        }
+    }
+
+    fn read_edges(&self, _node: &NodeRec) -> Result<Vec<EdgeRec>> {
+        // RCU-SI focuses on spatial structure, not edge storage
+        // Return empty edge list (edges managed by other MVCC modes)
+        Ok(Vec::new())
+    }
+
+    fn is_valid(&self) -> bool {
+        // Snapshot remains valid as long as generation hasn't been GC'd
+        // This is guaranteed by the Drop impl on SpatialSnapshot
+        true
+    }
+}
+
+impl MvccModeCoordinator for RcusiMvcc {
+    fn create_snapshot(&self, epoch: Epoch) -> Result<Box<dyn ModeSnapshot>> {
+        let spatial_snapshot = self.get_spatial_snapshot();
+        Ok(Box::new(RcuModeSnapshot {
+            spatial_snapshot,
+            creation_epoch: epoch,
+        }))
+    }
+
+    fn apply_deltas(&self, _epoch: Epoch) -> Result<()> {
+        // RCU-SI doesn't use delta buffering - writes create new generations directly
+        Ok(())
+    }
+
+    fn perform_gc(&self, min_active_epoch: Option<Epoch>) -> Result<()> {
+        // Perform generation garbage collection
+        self.gc_generations();
+        Ok(())
+    }
+
+    fn get_statistics(&self) -> u64 {
+        // Return access count as primary statistic
+        if let Some(stats) = self.get_thermal_stats() {
+            stats.access_count
+        } else {
+            0
+        }
+    }
+
+    fn begin_tx(&self) -> Result<Epoch> {
+        // Begin transaction by getting next timestamp
+        Ok(self.epoch_manager.next_timestamp())
+    }
+
+    fn commit_tx(&self, _epoch: Epoch) -> Result<()> {
+        // RCU-SI commits happen via SpatialUpdater::commit()
+        // This is called after generation has been committed
+        Ok(())
+    }
+
+    fn gc_epoch(&self, _min_epoch: Epoch) -> Result<()> {
+        // Perform generation GC based on min_epoch
+        self.gc_generations();
+        Ok(())
     }
 }
 
