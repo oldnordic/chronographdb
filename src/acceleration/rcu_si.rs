@@ -404,14 +404,33 @@ impl RcusiMvcc {
     /// Create a new RCU-SI instance
     pub fn new(octree: Octree, epoch_manager: Arc<EpochManager>) -> Self {
         let gen_manager = Arc::new(GenerationManager::new(octree, epoch_manager.clone()));
-        
+
         Self {
             gen_manager,
             epoch_manager,
             read_heavy_optimized: true,
         }
     }
-    
+
+    /// Create a new RCU-SI instance with custom thermal policy
+    pub fn new_with_thermal_policy(
+        octree: Octree,
+        epoch_manager: Arc<EpochManager>,
+        thermal_policy: ThermalPolicy,
+    ) -> Self {
+        let gen_manager = Arc::new(GenerationManager::new_with_thermal_policy(
+            octree,
+            epoch_manager.clone(),
+            thermal_policy,
+        ));
+
+        Self {
+            gen_manager,
+            epoch_manager,
+            read_heavy_optimized: true,
+        }
+    }
+
     /// Get a spatial snapshot using the current octree generation
     pub fn get_spatial_snapshot(&self) -> SpatialSnapshot {
         // Record access for thermal tracking
