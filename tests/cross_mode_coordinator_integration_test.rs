@@ -13,6 +13,7 @@ use geographdb_prototype::storage::data_structures::NodeRec;
 use geographdb_prototype::storage::manager::StorageManager;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::collections::HashMap;
 use anyhow::Result;
 use glam::Vec3;
 
@@ -68,6 +69,16 @@ impl ModeSnapshot for MockSnapshot {
             end_ts: u64::MAX,
         })
     }
+
+    fn read_edges(&self, _node: &NodeRec) -> Result<Vec<geographdb_prototype::storage::data_structures::EdgeRec>> {
+        // Mock implementation - returns empty edges
+        Ok(Vec::new())
+    }
+
+    fn is_valid(&self) -> bool {
+        // Mock snapshots are always valid
+        true
+    }
 }
 
 impl MvccModeCoordinator for MockModeCoordinator {
@@ -117,14 +128,18 @@ fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMo
     let _ = std::fs::remove_dir_all(&base_path);
     std::fs::create_dir_all(&base_path).unwrap();
 
-    let storage = Arc::new(StorageManager::open(&base_path).unwrap());
-    let epoch_manager = Arc::new(EpochManager::new());
+    // StorageManager::open() requires 5 arguments (base_path + 4 file sizes)
+    let initial_size = 4096;
+    let storage = Arc::new(StorageManager::open(
+        &base_path,
+        initial_size,
+        initial_size,
+        initial_size,
+        initial_size,
+    ).unwrap());
 
-    let coordinator = Arc::new(MvccCoordinator::new(
-        storage,
-        epoch_manager,
-        PlacementPolicy::new(),
-    ));
+    // MvccCoordinator::new() only takes storage argument
+    let coordinator = Arc::new(MvccCoordinator::new(storage).unwrap());
 
     // Create mock coordinators for each mode
     let mut mocks = HashMap::new();
@@ -136,7 +151,7 @@ fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMo
         MvccMode::SpatialCRDT,
     ] {
         let mock = Arc::new(MockModeCoordinator::new(mode));
-        coordinator.register_mode(mode, mock.clone());
+        coordinator.register_mode(mode, mock.clone()).unwrap();  // Unwrap the Result
         mocks.insert(mode, mock);
     }
 
@@ -180,8 +195,7 @@ fn test_coordinator_mode_selection_distributed() {
     let (coordinator, _mocks) = create_test_coordinator_with_mocks();
 
     let characteristics = QueryCharacteristics::Distributed {
-        partition_id: 1,
-        replica_count: 3,
+        replicas: vec!["replica1".to_string(), "replica2".to_string(), "replica3".to_string()],
     };
 
     let mode = coordinator.select_mode(&characteristics);
@@ -235,8 +249,7 @@ fn test_coordinator_cross_mode_transactions() {
 
     // Transaction 3: Distributed (SpatialCRDT)
     let distributed_char = QueryCharacteristics::Distributed {
-        partition_id: 1,
-        replica_count: 3,
+        replicas: vec!["replica1".to_string(), "replica2".to_string(), "replica3".to_string()],
     };
     let epoch3 = coordinator.begin_tx(&distributed_char).unwrap();
     coordinator.commit_tx(epoch3, MvccMode::SpatialCRDT).unwrap();
@@ -349,9 +362,11 @@ fn test_coordinator_statistics_tracking() {
     // Perform GC
     coordinator.gc_epoch(Epoch::new(10)).unwrap();
 
-    let stats = coordinator.get_stats();
-    assert_eq!(stats.transaction_count, 5, "Should track 5 transactions");
-    assert_eq!(stats.gc_operation_count, 1, "Should track 1 GC operation");
+    let stats = coordinator.stats();
+    assert_eq!(stats.transactions_coordinated.load(std::sync::atomic::Ordering::Relaxed), 5, "Should track 5 transactions");
+    assert_eq!(stats.gc_operations.load(std::sync::atomic::Ordering::Relaxed), 1, "Should track 1 GC operation");
 
-    println!("Stats: {} transactions, {} GC operations", stats.transaction_count, stats.gc_operation_count);
+    println!("Stats: {} transactions, {} GC operations",
+             stats.transactions_coordinated.load(std::sync::atomic::Ordering::Relaxed),
+             stats.gc_operations.load(std::sync::atomic::Ordering::Relaxed));
 }

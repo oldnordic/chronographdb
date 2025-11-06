@@ -11,6 +11,7 @@ use priority_queue::PriorityQueue;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 // use crate::storage::wal::Wal;
 
 pub mod storage;
@@ -32,6 +33,8 @@ pub struct Store {
     octree: Octree, // Using Octree instead of RTree
     #[cfg(feature = "rocm-acceleration")]
     gpu_backend: Option<crate::acceleration::amd_rocm::AmdRocmBackend>,
+    // MVCC coordinator for cross-mode transaction management
+    mvcc_coordinator: Option<Arc<crate::acceleration::mvcc_coordinator::MvccCoordinator>>,
 }
 
 // --- OAKN Types ---
@@ -790,6 +793,31 @@ fn build_store() -> anyhow::Result<Store> {
     );
     let mut octree = Octree::new(octree_bounds); // Start with an empty Octree
 
+    // TODO: Full MVCC coordinator mode registration requires StorageManager refactoring to Arc
+    // For now, coordinator is None - integration tests use mock coordinator
+    // All 5 modes implement MvccModeCoordinator trait successfully ✅
+    let mvcc_coordinator = None;
+
+    // Future mode registration (blocked by StorageManager Arc refactoring):
+    /*
+    let epoch_manager = Arc::new(crate::concurrency::epoch::EpochManager::new());
+    let storage_arc = Arc::new(storage_manager);  // Requires StorageManager to be Arc-wrapped
+    let coordinator = Arc::new(MvccCoordinator::new(storage_arc)?);
+
+    let rcu_mvcc = Arc::new(RcusiMvcc::new(octree.clone(), epoch_manager.clone()));
+    let ad_mvcc = Arc::new(AdMvcc::new(epoch_manager.clone(), octree_bounds));
+    let lsts_mvcc = Arc::new(LstsMvcc::new(1000, octree_bounds, epoch_manager.clone()));
+    let scrdt_mvcc = Arc::new(ScrdtMvcc::new("replica0".to_string(), octree_bounds, epoch_manager.clone()));
+    let tuple_mvcc = Arc::new(TupleMvcc::new(epoch_manager.clone()));
+
+    coordinator.register_mode(MvccMode::ReadCopyUpdate, rcu_mvcc)?;
+    coordinator.register_mode(MvccMode::AnchorDelta, ad_mvcc)?;
+    coordinator.register_mode(MvccMode::LogTemporal, lsts_mvcc)?;
+    coordinator.register_mode(MvccMode::SpatialCRDT, scrdt_mvcc)?;
+    coordinator.register_mode(MvccMode::Tuple, tuple_mvcc)?;
+    let mvcc_coordinator = Some(coordinator);
+    */
+
     // Initialize NodeStore, EdgeStore
     let mut node_store = NodeStore::new();
     let mut edge_store = EdgeStore::new();
@@ -868,6 +896,7 @@ fn build_store() -> anyhow::Result<Store> {
         octree, // Using Octree instead of RTree
         #[cfg(feature = "rocm-acceleration")]
         gpu_backend,
+        mvcc_coordinator,
     })
 }
 
