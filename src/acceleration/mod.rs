@@ -23,7 +23,7 @@ pub mod vulkan_compute;
 pub mod vulkan_backend;
 pub mod vulkan_impl;
 pub mod compute_pipeline;
-pub mod amd_cpu_fallback;
+pub mod amd_rocm;  // Real ROCm implementation (to be implemented)
 pub mod ad_mvcc;
 pub mod rcu_si;
 pub mod lsts_mvcc;

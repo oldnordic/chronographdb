@@ -46,6 +46,10 @@ ash = { version = "0.37", optional = true }
 gpu-allocator = { version = "0.26", optional = true }
 shaderc = { version = "0.8", optional = true }
 
+# AMD ROCm/HIP GPU acceleration
+# Requires: ROCm runtime installed (libamdhip64.so on Linux)
+# Note: Links directly to HIP runtime library via FFI
+
 [dev-dependencies]
 float-cmp = "0.9"
 tempfile = "3.10"
@@ -59,5 +63,8 @@ kani-verification = ["kani-verifier"]
 
 # GPU acceleration with Vulkan compute
 gpu-acceleration = ["ash", "gpu-allocator", "shaderc"]
+
+# AMD ROCm acceleration (requires ROCm runtime)
+rocm-acceleration = []
 
 default = []
