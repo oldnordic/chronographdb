@@ -6,7 +6,7 @@
 //! **Architecture**:
 //! - `vulkan_compute` - Vulkan compute shaders for GPU acceleration
 //! - `vulkan_backend` - Vulkan device management and pipeline
-//! - `amd_rocm` - AMD-specific optimizations for RDNA architecture
+//! - `amd_cpu_fallback` - CPU fallback for AMD processors (no actual GPU acceleration)
 //! - `compute_context` - High-level compute context with automatic fallback
 //!
 //! **Status**: ✅ COMPLETE - All GPU acceleration features implemented and functional.
@@ -23,7 +23,7 @@ pub mod vulkan_compute;
 pub mod vulkan_backend;
 pub mod vulkan_impl;
 pub mod compute_pipeline;
-pub mod amd_rocm;
+pub mod amd_cpu_fallback;
 pub mod ad_mvcc;
 pub mod rcu_si;
 pub mod lsts_mvcc;

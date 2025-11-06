@@ -2,29 +2,29 @@ use anyhow::Result;
 use glam::Vec3;
 use crate::storage::data_structures::{NodeRec, EdgeRec};
 
-/// AMD ROCm backend for GPU-accelerated graph operations
+/// AMD CPU fallback backend for graph operations
 ///
-/// Provides GPU-accelerated graph algorithms using AMD ROCm/HIP.
-/// Falls back to CPU when AMD GPU is not available.
-pub struct AmdRocmBackend {
-    /// ROCm runtime handle
+/// Provides CPU-based implementations of graph algorithms optimized for AMD processors.
+/// This is a fallback implementation - for actual GPU acceleration, use VulkanComputeContext.
+pub struct AmdCpuFallback {
+    /// CPU runtime optimization flags
     runtime: Option<RocmRuntime>,
 
-    /// Device handle
+    /// Device handle (unused, CPU only)
     device: Option<RocmDevice>,
 
-    /// Stream for async operations
+    /// Stream for async operations (unused, CPU only)
     stream: Option<RocmStream>,
 
-    /// Device properties
+    /// Device properties (unused, CPU only)
     device_props: Option<AmdDeviceProps>,
 
-    /// Flag indicating if ROCm is available
+    /// Flag indicating ROCm availability (always false for CPU fallback)
     rocm_available: bool,
 }
 
-impl AmdRocmBackend {
-    /// Create a new AMD ROCm backend
+impl AmdCpuFallback {
+    /// Create a new AMD CPU fallback backend
     pub fn new() -> Self {
         Self {
             runtime: None,
@@ -35,21 +35,22 @@ impl AmdRocmBackend {
         }
     }
 
-    /// Initialize ROCm backend
+    /// Initialize CPU fallback backend
     pub fn initialize(&mut self) -> Result<()> {
         match self.try_initialize_rocm() {
             Ok(_) => {
                 self.rocm_available = true;
-                println!("AMD ROCm initialized - GPU acceleration active");
+                println!("AMD CPU fallback initialized - CPU mode active");
                 if let Some(ref props) = self.device_props {
                     println!("Device: {} with {} CUs", props.name, props.compute_units);
                 }
                 Ok(())
             }
-            Err(e) => {
-                eprintln!("Failed to initialize ROCm: {}. Using CPU fallback.", e);
+            Err(_e) => {
+                // Expected behavior - this is CPU fallback, not actual ROCm
+                println!("AMD CPU fallback mode active (no GPU acceleration)");
                 self.rocm_available = false;
-                Ok(()) // Not an error, just no GPU
+                Ok(())
             }
         }
     }
@@ -197,7 +198,7 @@ impl AmdRocmBackend {
     }
 }
 
-impl Default for AmdRocmBackend {
+impl Default for AmdCpuFallback {
     fn default() -> Self {
         Self::new()
     }
@@ -244,8 +245,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_rocm_backend_creation() {
-        let mut backend = AmdRocmBackend::new();
+    fn test_cpu_fallback_creation() {
+        let mut backend = AmdCpuFallback::new();
         assert!(!backend.is_initialized());
 
         // Try to initialize (will fail without ROCm, but shouldn't crash)
@@ -254,7 +255,7 @@ mod tests {
 
     #[test]
     fn test_cpu_fallback_geometric() {
-        let backend = AmdRocmBackend::new();
+        let backend = AmdCpuFallback::new();
         let data = vec![4.0, 9.0, 16.0];
         let result = backend.execute_geometric_kernel("sqrt", &data).unwrap();
         assert_eq!(result, vec![2.0, 3.0, 4.0]);
@@ -262,7 +263,7 @@ mod tests {
 
     #[test]
     fn test_optimization_hints() {
-        let backend = AmdRocmBackend::new();
+        let backend = AmdCpuFallback::new();
         let hints = backend.get_optimization_hints();
         assert!(hints.compute_units > 0);
         assert_eq!(hints.wavefront_size, 64); // RDNA3
@@ -270,7 +271,7 @@ mod tests {
 
     #[test]
     fn test_batch_size() {
-        let backend = AmdRocmBackend::new();
+        let backend = AmdCpuFallback::new();
         assert_eq!(backend.optimal_batch_size(), 7680);
     }
 }
