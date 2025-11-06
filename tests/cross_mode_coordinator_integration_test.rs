@@ -35,6 +35,17 @@ impl MockModeCoordinator {
         }
     }
 
+    /// Create a new mock coordinator with a shared epoch counter
+    /// This ensures all mocks use the same epoch sequence, satisfying global monotonicity invariants
+    fn new_with_shared_epoch(mode: MvccMode, shared_epoch: Arc<Mutex<u64>>) -> Self {
+        Self {
+            mode,
+            next_epoch: shared_epoch,
+            committed_epochs: Arc::new(Mutex::new(Vec::new())),
+            gc_calls: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
     fn committed_count(&self) -> usize {
         self.committed_epochs.lock().unwrap().len()
     }
@@ -119,11 +130,16 @@ impl MvccModeCoordinator for MockModeCoordinator {
 /// Helper to create coordinator with mock mode coordinators
 fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMode, Arc<MockModeCoordinator>>) {
     use std::collections::HashMap;
-    use std::path::PathBuf;
     use std::env;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    // Create unique test directory
-    let test_name = "cross_mode_coord_test";
+    // Create unique test directory using timestamp and thread ID to avoid parallel test conflicts
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let thread_id = std::thread::current().id();
+    let test_name = format!("cross_mode_coord_test_{}_{:?}", timestamp, thread_id);
     let base_path = env::temp_dir().join(format!("geodb_test_{}", test_name));
     let _ = std::fs::remove_dir_all(&base_path);
     std::fs::create_dir_all(&base_path).unwrap();
@@ -141,7 +157,11 @@ fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMo
     // MvccCoordinator::new() only takes storage argument
     let coordinator = Arc::new(MvccCoordinator::new(storage).unwrap());
 
-    // Create mock coordinators for each mode
+    // Create SHARED epoch counter for all mocks (solves monotonicity issue)
+    // All mode coordinators must use the same epoch sequence to satisfy global invariants
+    let shared_epoch = Arc::new(Mutex::new(1u64));
+
+    // Create mock coordinators for each mode with shared epoch counter
     let mut mocks = HashMap::new();
     for mode in [
         MvccMode::Tuple,
@@ -150,7 +170,7 @@ fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMo
         MvccMode::LogTemporal,
         MvccMode::SpatialCRDT,
     ] {
-        let mock = Arc::new(MockModeCoordinator::new(mode));
+        let mock = Arc::new(MockModeCoordinator::new_with_shared_epoch(mode, shared_epoch.clone()));
         coordinator.register_mode(mode, mock.clone()).unwrap();  // Unwrap the Result
         mocks.insert(mode, mock);
     }
