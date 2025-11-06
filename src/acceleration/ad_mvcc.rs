@@ -1,0 +1,269 @@
+//! A+D-MVCC Implementation (Anchor+Delta Versioned Octree)
+//!
+//! This module implements the A+D-MVCC mode where spatial anchors (position, octree membership)
+//! remain stable across versions, but properties (weights, flags, metadata) are versioned separately.
+//! This allows for efficient spatial queries against stable octree structure while enabling
+//! temporal versioning of property data.
+
+use std::sync::Arc;
+use std::collections::HashMap;
+use crate::storage::data_structures::{NodePoint, NodeRec, EdgeRec, WalEntry, NODE_FLAG_TOMBSTONE, EDGE_FLAG_TOMBSTONE, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_PROPERTY_UPDATE};
+use crate::storage::manager::StorageManager;
+use crate::spatial::octree::{Octree, BoundingBox};
+use crate::concurrency::epoch::{Epoch, EpochManager};
+use anyhow::Result;
+use crossbeam::queue::SegQueue;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use glam::Vec3;
+
+/// Anchor structure that remains stable across versions.
+/// Contains immutable spatial properties (position, octree membership).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    /// Unique stable identifier that never changes
+    pub id: u64,
+    /// 3D spatial position (immutable anchor property)
+    pub position: [f32; 3],
+    /// Morton code for octree positioning (derived from position)
+    pub morton_code: u64,
+    /// Offset into edges array (stable reference)
+    pub edge_off: u32,
+    /// Length of edges array (can change through deltas)
+    pub edge_len: u32,
+    /// Creation epoch of this anchor
+    pub anchor_epoch: Epoch,
+}
+
+/// Delta record that contains versioned properties only.
+/// These can change over time without affecting spatial structure.
+#[derive(Debug, Clone)]
+pub struct PropertyDelta {
+    /// Node ID this delta applies to
+    pub node_id: u64,
+    /// Property flags (versioned)
+    pub flags: u32,
+    /// Semantic weight (versioned property)
+    pub weight: f32,
+    /// Begin epoch for visibility
+    pub begin_ts: Epoch,
+    /// End epoch (0 if current version)
+    pub end_ts: Epoch,
+    /// Transaction ID
+    pub tx_id: u64,
+}
+
+/// Anchor+Delta MVCC manager that separates stable anchors from versioned properties.
+pub struct AdMvcc {
+    /// Epoch manager for unified timestamp coordination  
+    epoch_manager: Arc<EpochManager>,
+    
+    /// Stable anchors that don't change (position, octree structure)
+    anchors: HashMap<u64, Anchor>,
+    
+    /// Versioned property deltas for each node
+    property_deltas: HashMap<u64, Vec<PropertyDelta>>,
+    
+    /// Spatial indexing using stable octree
+    spatial_index: Octree,
+    
+    /// Pending writes that haven't been committed
+    pending_deltas: SegQueue<PropertyDelta>,
+}
+
+impl AdMvcc {
+    /// Create a new Anchor+Delta MVCC system
+    pub fn new(epoch_manager: Arc<EpochManager>, world_bounds: BoundingBox) -> Self {
+        Self {
+            epoch_manager,
+            anchors: HashMap::new(),
+            property_deltas: HashMap::new(),
+            spatial_index: Octree::new(world_bounds),
+            pending_deltas: SegQueue::new(),
+        }
+    }
+    
+    /// Register a new spatial anchor (immutable position structure)
+    pub fn register_anchor(&mut self, id: u64, position: [f32; 3], morton_code: u64) -> Result<()> {
+        let anchor = Anchor {
+            id,
+            position,
+            morton_code,
+            edge_off: 0,  // Will be set later
+            edge_len: 0,  // Will change through deltas
+            anchor_epoch: self.epoch_manager.next_timestamp(),
+        };
+        
+        // Insert into anchor map
+        self.anchors.insert(id, anchor);
+        
+        // Insert into spatial index
+        self.spatial_index.insert(crate::storage::data_structures::NodePoint {
+            id,
+            x: position[0],
+            y: position[1],
+            z: position[2],
+        });
+        
+        Ok(())
+    }
+    
+    /// Apply a versioned property update (delta-only)
+    pub fn update_property(&mut self, node_id: u64, new_flags: u32, new_weight: f32, tx_id: u64) -> Result<()> {
+        let current_epoch = self.epoch_manager.next_timestamp();
+        
+        // Close any current version
+        if let Some(deltas) = self.property_deltas.get_mut(&node_id) {
+            for delta in deltas.iter_mut().rev() {
+                if delta.end_ts.0 == 0 {
+                    delta.end_ts = current_epoch;
+                    break;
+                }
+            }
+        }
+        
+        // Create new version
+        let new_delta = PropertyDelta {
+            node_id,
+            flags: new_flags,
+            weight: new_weight,
+            begin_ts: current_epoch,
+            end_ts: Epoch::new(0),  // Current version
+            tx_id,
+        };
+        
+        self.pending_deltas.push(new_delta.clone());
+        
+        // Add to property deltas
+        let deltas = self.property_deltas.entry(node_id).or_insert_with(Vec::new);
+        deltas.push(new_delta);
+        
+        Ok(())
+    }
+    
+    /// Get the latest version of a node's properties with spatial consistency
+    pub fn get_current_properties(&self, node_id: u64, snapshot_epoch: Epoch) -> Option<PropertyDelta> {
+        // Find the latest property version visible to this snapshot
+        if let Some(deltas) = self.property_deltas.get(&node_id) {
+            for delta in deltas.iter().rev() {
+                if delta.begin_ts <= snapshot_epoch && 
+                   (delta.end_ts.0 == 0 || delta.end_ts > snapshot_epoch) {
+                    return Some(delta.clone());
+                }
+            }
+        }
+        None
+    }
+    
+    /// Get spatial anchor (unchanging position structure)
+    pub fn get_anchor(&self, node_id: u64) -> Option<&Anchor> {
+        self.anchors.get(&node_id)
+    }
+    
+    /// Query spatial neighbors using the stable octree
+    pub fn query_neighbors_in_sphere(&self, center: [f32; 3], radius: f32) -> Vec<u64> {
+        let center_point = crate::storage::data_structures::NodePoint {
+            id: 0,  // Temporary ID for query
+            x: center[0],
+            y: center[1],
+            z: center[2],
+        };
+        
+        self.spatial_index
+            .query_sphere(Vec3::from_slice(&center), radius)
+            .into_iter()
+            .map(|point| point.id)
+            .collect()
+    }
+    
+    /// Commit pending deltas to storage
+    pub fn commit_pending(&mut self, storage_manager: &StorageManager) -> Result<()> {
+        while let Some(delta) = self.pending_deltas.pop() {
+            // Apply the property delta to storage
+            let wal_entry = WalEntry {
+                timestamp: delta.begin_ts.as_u64(),
+                node_id: delta.node_id,
+                edge_dst: 0, // Property update only
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: delta.weight,
+                entry_type: WAL_ENTRY_PROPERTY_UPDATE,
+                _padding: [0; 7],
+            };
+            storage_manager.append_wal_entry(&wal_entry)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spatial::octree::BoundingBox;
+    use crate::concurrency::epoch::EpochManager;
+    use glam::Vec3;
+
+    #[test]
+    fn test_anchor_delta_creation() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let mut ad_mvcc = AdMvcc::new(epoch_manager.clone(), bounds);
+        
+        // Register a stable anchor
+        let position = [1.0, 2.0, 3.0];
+        ad_mvcc.register_anchor(1, position, 12345).unwrap();
+        
+        // Verify the anchor exists
+        let anchor = ad_mvcc.get_anchor(1).unwrap();
+        assert_eq!(anchor.id, 1);
+        assert_eq!(anchor.position, position);
+        assert!(anchor.anchor_epoch.as_u64() > 0);
+    }
+
+    #[test]
+    fn test_property_versioning() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let mut ad_mvcc = AdMvcc::new(epoch_manager.clone(), bounds);
+        
+        // Register anchor first
+        ad_mvcc.register_anchor(1, [0.0, 0.0, 0.0], 12345).unwrap();
+        
+        // Update properties over time
+        ad_mvcc.update_property(1, 0, 1.0, 1).unwrap();
+        ad_mvcc.update_property(1, 2, 2.0, 2).unwrap();
+        
+        // Get latest properties
+        let snap_epoch = epoch_manager.next_timestamp();
+        let props = ad_mvcc.get_current_properties(1, snap_epoch).unwrap();
+        assert_eq!(props.flags, 2);
+        assert_eq!(props.weight, 2.0);
+    }
+
+    #[test]
+    fn test_spatial_query_on_stable_structure() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let mut ad_mvcc = AdMvcc::new(epoch_manager, bounds);
+        
+        // Register multiple spatial anchors
+        ad_mvcc.register_anchor(1, [1.0, 1.0, 1.0], 12345).unwrap();
+        ad_mvcc.register_anchor(2, [2.0, 2.0, 2.0], 12346).unwrap();
+        ad_mvcc.register_anchor(3, [-5.0, -5.0, -5.0], 12347).unwrap();
+        
+        // Query neighbors in sphere - spatial structure is stable
+        let neighbors = ad_mvcc.query_neighbors_in_sphere([1.5, 1.5, 1.5], 2.0);
+        assert!(neighbors.contains(&1)); // Node 1 should be within distance
+        assert!(neighbors.contains(&2)); // Node 2 should be within distance
+        // Note: Node 3 might or might not be included depending on octree implementation
+    }
+}

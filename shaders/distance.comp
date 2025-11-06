@@ -1,0 +1,51 @@
+#version 450
+
+// Compute shader for parallel 3D distance computation
+// Computes Euclidean distance between pairs of 3D points
+
+// Workgroup size - 256 threads per workgroup
+// Optimized for AMD RDNA3 (multiple wavefronts per workgroup)
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+// Input buffer: points A (vec3)
+layout(set = 0, binding = 0) readonly buffer PointsA {
+    vec3 points_a[];
+};
+
+// Input buffer: points B (vec3)
+layout(set = 0, binding = 1) readonly buffer PointsB {
+    vec3 points_b[];
+};
+
+// Output buffer: distances (float)
+layout(set = 0, binding = 2) writeonly buffer Distances {
+    float distances[];
+};
+
+// Push constants for parameters
+layout(push_constant) uniform PushConstants {
+    uint point_count;
+} push;
+
+void main() {
+    // Get global thread ID
+    uint idx = gl_GlobalInvocationID.x;
+
+    // Bounds check
+    if (idx >= push.point_count) {
+        return;
+    }
+
+    // Load points from global memory
+    vec3 a = points_a[idx];
+    vec3 b = points_b[idx];
+
+    // Compute difference vector
+    vec3 diff = b - a;
+
+    // Compute Euclidean distance
+    float dist = length(diff);
+
+    // Write result to global memory
+    distances[idx] = dist;
+}

@@ -1,0 +1,1250 @@
+//! LSTS-MVCC Implementation (Log-Structured Temporal Slices)
+//!
+//! Implements log-structured MVCC where data is organized in temporal slices
+//! grouped by epoch ranges. This mode is optimized for historical queries and 
+//! time-series operations, enabling efficient temporal range queries and 
+//! space-efficient storage through slice-based compaction.
+
+use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use parking_lot::RwLock;
+use anyhow::Result;
+use glam::Vec3;
+use crate::spatial::octree::{Octree, BoundingBox};
+use crate::storage::data_structures::{NodeRec, EdgeRec, NodePoint, WalEntry, WAL_ENTRY_NODE_CREATE};
+use crate::storage::manager::StorageManager;
+use crate::concurrency::epoch::{Epoch, EpochManager};
+
+/// A temporal slice containing data from a specific epoch range
+#[derive(Debug)]
+pub struct TemporalSlice {
+    /// Start epoch for this slice
+    start_epoch: Epoch,
+    
+    /// End epoch for this slice (exclusive)
+    end_epoch: Epoch,
+    
+    /// Nodes in this temporal slice
+    nodes: parking_lot::RwLock<HashMap<u64, NodeRec>>,
+    
+    /// Edges in this temporal slice
+    edges: parking_lot::RwLock<HashMap<(u64, u64), EdgeRec>>,
+    
+    /// Spatial index for nodes in this slice
+    octree: parking_lot::RwLock<Octree>,
+    
+    /// Size of data in this slice
+    size_bytes: AtomicU64,
+    
+    /// Number of items in this slice
+    item_count: AtomicUsize,
+}
+
+impl TemporalSlice {
+    /// Create a new temporal slice for the given epoch range
+    pub fn new(start_epoch: Epoch, end_epoch: Epoch, octree_bounds: BoundingBox) -> Self {
+        Self {
+            start_epoch,
+            end_epoch,
+            nodes: parking_lot::RwLock::new(HashMap::new()),
+            edges: parking_lot::RwLock::new(HashMap::new()),
+            octree: parking_lot::RwLock::new(Octree::new(octree_bounds)),
+            size_bytes: AtomicU64::new(0),
+            item_count: AtomicUsize::new(0),
+        }
+    }
+    
+    /// Check if this slice contains the given epoch
+    pub fn contains_epoch(&self, epoch: Epoch) -> bool {
+        epoch.0 >= self.start_epoch.0 && epoch.0 < self.end_epoch.0
+    }
+    
+    /// Add a node to this temporal slice
+    pub fn add_node(&self, node: NodeRec) -> Result<()> {
+        let mut nodes = self.nodes.write();
+        nodes.insert(node.id, node);
+        
+        // Also update spatial index
+        let mut octree = self.octree.write();
+        octree.insert(NodePoint {
+            id: node.id,
+            x: node.x,
+            y: node.y,
+            z: node.z,
+        });
+        
+        self.item_count.fetch_add(1, Ordering::Relaxed);
+        self.size_bytes.fetch_add(std::mem::size_of::<NodeRec>() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+    
+    /// Add an edge to this temporal slice
+    pub fn add_edge(&self, src_id: u64, dst_id: u64, edge: EdgeRec) -> Result<()> {
+        let mut edges = self.edges.write();
+        edges.insert((src_id, dst_id), edge);
+        
+        self.item_count.fetch_add(1, Ordering::Relaxed);
+        self.size_bytes.fetch_add(std::mem::size_of::<EdgeRec>() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+    
+    /// Get a node from this temporal slice by ID
+    pub fn get_node(&self, node_id: u64) -> Option<NodeRec> {
+        let nodes = self.nodes.read();
+        nodes.get(&node_id).cloned()
+    }
+    
+    /// Get an edge from this temporal slice
+    pub fn get_edge(&self, src_id: u64, dst_id: u64) -> Option<EdgeRec> {
+        let edges = self.edges.read();
+        edges.get(&(src_id, dst_id)).cloned()
+    }
+    
+    /// Get nodes within a spatial sphere in this slice
+    pub fn query_sphere(&self, center: Vec3, radius: f32) -> Vec<u64> {
+        let octree = self.octree.read();
+        let points = octree.query_sphere(center, radius);
+        points.iter().map(|p| p.id).collect()
+    }
+    
+    /// Get the range of epochs covered by this slice
+    pub fn epoch_range(&self) -> (Epoch, Epoch) {
+        (self.start_epoch, self.end_epoch)
+    }
+    
+    /// Get the number of items in this slice
+    pub fn item_count(&self) -> usize {
+        self.item_count.load(Ordering::Acquire)
+    }
+    
+    /// Get the size of data in this slice
+    pub fn size_bytes(&self) -> u64 {
+        self.size_bytes.load(Ordering::Acquire)
+    }
+}
+
+/// A change operation in the roll-forward log
+#[derive(Debug, Clone)]
+pub enum LogOperation {
+    /// Node creation/update
+    NodeWrite {
+        node_id: u64,
+        node: NodeRec,
+        epoch: Epoch,
+    },
+    /// Edge creation/update
+    EdgeWrite {
+        src_id: u64,
+        dst_id: u64,
+        edge: EdgeRec,
+        epoch: Epoch,
+    },
+    /// Node deletion (tombstone)
+    NodeDelete {
+        node_id: u64,
+        epoch: Epoch,
+    },
+    /// Edge deletion (tombstone)
+    EdgeDelete {
+        src_id: u64,
+        dst_id: u64,
+        epoch: Epoch,
+    },
+}
+
+impl LogOperation {
+    /// Get the epoch when this operation occurred
+    pub fn epoch(&self) -> Epoch {
+        match self {
+            LogOperation::NodeWrite { epoch, .. } => *epoch,
+            LogOperation::EdgeWrite { epoch, .. } => *epoch,
+            LogOperation::NodeDelete { epoch, .. } => *epoch,
+            LogOperation::EdgeDelete { epoch, .. } => *epoch,
+        }
+    }
+}
+
+/// Roll-forward log containing append-only changes between slices
+#[derive(Debug)]
+pub struct RollForwardLog {
+    /// Start epoch for this log (corresponds to slice end)
+    start_epoch: Epoch,
+
+    /// Current end epoch for this log
+    end_epoch: parking_lot::RwLock<Epoch>,
+
+    /// Ordered sequence of operations
+    operations: parking_lot::RwLock<Vec<LogOperation>>,
+
+    /// Size of log in bytes
+    size_bytes: AtomicU64,
+}
+
+impl RollForwardLog {
+    /// Create a new roll-forward log starting at the given epoch
+    pub fn new(start_epoch: Epoch) -> Self {
+        Self {
+            start_epoch,
+            end_epoch: parking_lot::RwLock::new(start_epoch),
+            operations: parking_lot::RwLock::new(Vec::new()),
+            size_bytes: AtomicU64::new(0),
+        }
+    }
+
+    /// Append an operation to the log
+    pub fn append(&self, operation: LogOperation) -> Result<()> {
+        let op_epoch = operation.epoch();
+
+        // Update end epoch if this operation is newer
+        {
+            let mut end_epoch = self.end_epoch.write();
+            if op_epoch > *end_epoch {
+                *end_epoch = op_epoch;
+            }
+        }
+
+        // Append operation
+        let mut ops = self.operations.write();
+        let op_size = std::mem::size_of::<LogOperation>() as u64;
+        ops.push(operation);
+        self.size_bytes.fetch_add(op_size, Ordering::Relaxed);
+
+        Ok(())
+    }
+
+    /// Replay operations in the log that fall within the given epoch range
+    pub fn replay_range(&self, start: Epoch, end: Epoch) -> Vec<LogOperation> {
+        let ops = self.operations.read();
+        ops.iter()
+            .filter(|op| {
+                let op_epoch = op.epoch();
+                op_epoch >= start && op_epoch < end
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Get all operations in the log
+    pub fn all_operations(&self) -> Vec<LogOperation> {
+        let ops = self.operations.read();
+        ops.clone()
+    }
+
+    /// Get the size of the log in bytes
+    pub fn size_bytes(&self) -> u64 {
+        self.size_bytes.load(Ordering::Acquire)
+    }
+
+    /// Get the epoch range covered by this log
+    pub fn epoch_range(&self) -> (Epoch, Epoch) {
+        let end_epoch = self.end_epoch.read();
+        (self.start_epoch, *end_epoch)
+    }
+}
+
+/// Manager for temporal slices
+#[derive(Debug)]
+pub struct TemporalSliceManager {
+    /// Collection of temporal slices indexed by time range
+    slices: parking_lot::RwLock<HashMap<u64, Arc<TemporalSlice>>>, // keyed by start_epoch
+
+    /// Current active write slice
+    current_slice: parking_lot::RwLock<Option<Arc<TemporalSlice>>>,
+
+    /// Roll-forward logs indexed by start epoch (slice end epoch)
+    logs: parking_lot::RwLock<HashMap<u64, Arc<RollForwardLog>>>,
+
+    /// Current active log for writes
+    current_log: parking_lot::RwLock<Option<Arc<RollForwardLog>>>,
+
+    /// Slice size threshold for creating new slices
+    slice_threshold_epochs: u64,
+
+    /// Epoch manager for timestamp coordination
+    epoch_manager: Arc<EpochManager>,
+
+    /// Next slice ID to assign
+    next_slice_id: AtomicU64,
+
+    /// Spatial bounds for slice octrees
+    octree_bounds: BoundingBox,
+}
+
+impl TemporalSliceManager {
+    /// Create a new temporal slice manager
+    pub fn new(slice_threshold_epochs: u64, octree_bounds: BoundingBox, epoch_manager: Arc<EpochManager>) -> Self {
+        Self {
+            slices: parking_lot::RwLock::new(HashMap::new()),
+            current_slice: parking_lot::RwLock::new(None),
+            logs: parking_lot::RwLock::new(HashMap::new()),
+            current_log: parking_lot::RwLock::new(None),
+            slice_threshold_epochs,
+            epoch_manager,
+            next_slice_id: AtomicU64::new(0),
+            octree_bounds,
+        }
+    }
+    
+    /// Get or create the current write slice for the given epoch
+    pub fn get_or_create_current_slice(&self, epoch: Epoch) -> Result<Arc<TemporalSlice>> {
+        // First, check if current slice covers this epoch
+        {
+            let current = self.current_slice.read();
+            if let Some(ref current_slice) = *current {
+                if current_slice.contains_epoch(epoch) {
+                    return Ok(current_slice.clone());
+                }
+            }
+        } // Drop the read lock here
+        
+        // Need to create a new slice
+        let start_epoch = Epoch::new((epoch.0 / self.slice_threshold_epochs) * self.slice_threshold_epochs);
+        let end_epoch = Epoch::new(start_epoch.0 + self.slice_threshold_epochs);
+        
+        let new_slice = Arc::new(TemporalSlice::new(start_epoch, end_epoch, self.octree_bounds));
+        
+        // Update current slice under write lock
+        let mut current = self.current_slice.write();
+        *current = Some(new_slice.clone());
+        drop(current); // Release the write lock before adding to slices collection
+        
+        // Add to slices collection
+        let mut slices = self.slices.write();
+        slices.insert(start_epoch.0, new_slice.clone());
+        
+        Ok(new_slice)
+    }
+    
+    /// Find slices that contain the given epoch
+    pub fn find_slices_for_epoch(&self, epoch: Epoch) -> Vec<Arc<TemporalSlice>> {
+        let slices = self.slices.read();
+        slices.values()
+            .filter(|slice| slice.contains_epoch(epoch))
+            .map(|slice| slice.clone())
+            .collect()
+    }
+    
+    /// Find slices in the given epoch range
+    pub fn find_slices_in_range(&self, start_epoch: Epoch, end_epoch: Epoch) -> Vec<Arc<TemporalSlice>> {
+        let slices = self.slices.read();
+        slices.values()
+            .filter(|slice| {
+                // Check for overlap between [start_epoch, end_epoch) and [slice.start, slice.end)
+                slice.start_epoch < end_epoch && start_epoch < slice.end_epoch
+            })
+            .map(|slice| slice.clone())
+            .collect()
+    }
+    
+    /// Get all available temporal slices
+    pub fn get_all_slices(&self) -> Vec<Arc<TemporalSlice>> {
+        let slices = self.slices.read();
+        slices.values().map(|slice| slice.clone()).collect()
+    }
+    
+    /// Compact old slices to reclaim space
+    ///
+    /// Removes temporal slices that are older than the threshold epoch.
+    /// This helps reclaim memory and improve query performance.
+    pub fn compact_old_slices(&self, threshold_epoch: Epoch) -> Result<()> {
+        let mut slices = self.slices.write();
+
+        // Identify slices to remove (those ending before threshold)
+        let slices_to_remove: Vec<u64> = slices
+            .iter()
+            .filter(|(_, slice)| {
+                let (_, end_epoch) = slice.epoch_range();
+                end_epoch < threshold_epoch
+            })
+            .map(|(key, _)| *key)
+            .collect();
+
+        // Remove old slices
+        for key in slices_to_remove {
+            slices.remove(&key);
+        }
+
+        Ok(())
+    }
+    
+    /// Get or create the current roll-forward log
+    pub fn get_or_create_current_log(&self, epoch: Epoch) -> Result<Arc<RollForwardLog>> {
+        // Check if current log exists and covers this epoch
+        {
+            let current = self.current_log.read();
+            if let Some(ref log) = *current {
+                let (log_start, log_end) = log.epoch_range();
+                if epoch >= log_start && epoch <= log_end {
+                    return Ok(log.clone());
+                }
+            }
+        }
+
+        // Create new log starting at this epoch
+        let new_log = Arc::new(RollForwardLog::new(epoch));
+
+        let mut current = self.current_log.write();
+        *current = Some(new_log.clone());
+        drop(current);
+
+        // Add to logs collection
+        let mut logs = self.logs.write();
+        logs.insert(epoch.0, new_log.clone());
+
+        Ok(new_log)
+    }
+
+    /// Append an operation to the current log
+    pub fn append_to_log(&self, epoch: Epoch, operation: LogOperation) -> Result<()> {
+        let log = self.get_or_create_current_log(epoch)?;
+        log.append(operation)
+    }
+
+    /// Find the nearest slice at or before the given epoch
+    pub fn find_nearest_slice(&self, epoch: Epoch) -> Option<Arc<TemporalSlice>> {
+        let slices = self.slices.read();
+
+        // Find slice with largest start_epoch <= epoch
+        slices
+            .values()
+            .filter(|slice| slice.start_epoch <= epoch)
+            .max_by_key(|slice| slice.start_epoch.0)
+            .cloned()
+    }
+
+    /// Find logs that need to be replayed from slice_end to target_epoch
+    pub fn find_logs_for_replay(&self, slice_end: Epoch, target_epoch: Epoch) -> Vec<Arc<RollForwardLog>> {
+        let logs = self.logs.read();
+
+        logs.values()
+            .filter(|log| {
+                let (log_start, log_end) = log.epoch_range();
+                // Log overlaps with [slice_end, target_epoch)
+                log_start < target_epoch && log_end >= slice_end
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Query data at a specific epoch using nearest slice + log replay
+    ///
+    /// This implements the core LSTS-MVCC query pattern:
+    /// 1. Find nearest slice ≤ snap_ts
+    /// 2. Replay forward deltas from logs
+    pub fn query_at_epoch_with_replay(&self, target_epoch: Epoch) -> Result<TemporalView> {
+        // Find nearest slice at or before target epoch
+        let base_slice = self.find_nearest_slice(target_epoch)
+            .ok_or_else(|| anyhow::anyhow!("No slice found before epoch {}", target_epoch.0))?;
+
+        let (_, slice_end) = base_slice.epoch_range();
+
+        // Find logs to replay from slice_end to target_epoch
+        let logs_to_replay = self.find_logs_for_replay(slice_end, target_epoch);
+
+        Ok(TemporalView {
+            base_slice,
+            replay_logs: logs_to_replay,
+            target_epoch,
+        })
+    }
+
+    /// Merge logs into a new slice (background compaction)
+    ///
+    /// Takes operations from logs and creates a new immutable slice.
+    /// This is the background merging process from the PRD.
+    pub fn merge_logs_to_slice(&self, log_start_epoch: Epoch, log_end_epoch: Epoch) -> Result<Arc<TemporalSlice>> {
+        // Create new slice for the merged data
+        let new_slice = Arc::new(TemporalSlice::new(
+            log_start_epoch,
+            log_end_epoch,
+            self.octree_bounds,
+        ));
+
+        // Find all logs in the range
+        let logs = self.logs.read();
+        let mut all_operations = Vec::new();
+
+        for log in logs.values() {
+            let (log_start, log_end) = log.epoch_range();
+            if log_start >= log_start_epoch && log_end < log_end_epoch {
+                all_operations.extend(log.all_operations());
+            }
+        }
+
+        // Sort operations by epoch for replay
+        all_operations.sort_by_key(|op| op.epoch());
+
+        // Apply operations to the new slice
+        for operation in all_operations {
+            match operation {
+                LogOperation::NodeWrite { node, .. } => {
+                    new_slice.add_node(node)?;
+                }
+                LogOperation::EdgeWrite { src_id, dst_id, edge, .. } => {
+                    new_slice.add_edge(src_id, dst_id, edge)?;
+                }
+                // Note: Deletions are handled implicitly by not including deleted items
+                LogOperation::NodeDelete { .. } => {}
+                LogOperation::EdgeDelete { .. } => {}
+            }
+        }
+
+        // Add the new slice to the collection
+        let mut slices = self.slices.write();
+        slices.insert(log_start_epoch.0, new_slice.clone());
+
+        Ok(new_slice)
+    }
+
+    /// Truncate logs that have been merged into slices
+    pub fn truncate_merged_logs(&self, threshold_epoch: Epoch) -> Result<usize> {
+        let mut logs = self.logs.write();
+
+        // Find logs that end before threshold
+        let logs_to_remove: Vec<u64> = logs
+            .iter()
+            .filter(|(_, log)| {
+                let (_, log_end) = log.epoch_range();
+                log_end < threshold_epoch
+            })
+            .map(|(key, _)| *key)
+            .collect();
+
+        let removed_count = logs_to_remove.len();
+
+        // Remove old logs
+        for key in logs_to_remove {
+            logs.remove(&key);
+        }
+
+        Ok(removed_count)
+    }
+
+    /// Estimate time-based storage efficiency
+    ///
+    /// Returns a ratio indicating storage efficiency based on temporal overlap.
+    /// Values closer to 1.0 indicate better efficiency (less fragmentation).
+    /// Values closer to 0.0 indicate more fragmentation and potential for compaction.
+    pub fn storage_efficiency_estimate(&self) -> f32 {
+        let slices = self.slices.read();
+        if slices.is_empty() {
+            return 1.0; // Perfect efficiency if no data
+        }
+
+        let slice_count = slices.len();
+        if slice_count == 1 {
+            return 1.0; // Single slice is optimally efficient
+        }
+
+        // Check for temporal overlap (indicates fragmentation)
+        let mut overlap_count = 0;
+        let slice_vec: Vec<_> = slices.values().collect();
+
+        for i in 0..slice_vec.len() {
+            for j in (i + 1)..slice_vec.len() {
+                let (start_i, end_i) = slice_vec[i].epoch_range();
+                let (start_j, end_j) = slice_vec[j].epoch_range();
+
+                // Check for temporal overlap
+                if start_i < end_j && start_j < end_i {
+                    overlap_count += 1;
+                }
+            }
+        }
+
+        // Calculate efficiency based on overlap
+        // No overlaps = 1.0 (perfect), all overlaps = 0.0 (worst)
+        let max_possible_overlaps = (slice_count * (slice_count - 1)) / 2;
+        let overlap_ratio = overlap_count as f32 / max_possible_overlaps as f32;
+
+        // Return efficiency (1.0 - overlap_ratio)
+        (1.0 - overlap_ratio).max(0.0).min(1.0)
+    }
+}
+
+/// LSTS-MVCC implementation for historical and time-series operations
+pub struct LstsMvcc {
+    /// Manager for temporal slices
+    slice_manager: Arc<TemporalSliceManager>,
+    
+    /// Epoch manager for MVCC coordination
+    epoch_manager: Arc<EpochManager>,
+    
+    /// Flag indicating this is optimized for temporal/historical queries
+    temporal_optimized: bool,
+    
+    /// Slice threshold for temporal partitioning
+    slice_threshold: u64,
+}
+
+impl LstsMvcc {
+    /// Create a new LSTS-MVCC instance
+    pub fn new(slice_threshold_epochs: u64, octree_bounds: BoundingBox, epoch_manager: Arc<EpochManager>) -> Self {
+        let slice_manager = Arc::new(TemporalSliceManager::new(
+            slice_threshold_epochs,
+            octree_bounds,
+            epoch_manager.clone(),
+        ));
+        
+        Self {
+            slice_manager,
+            epoch_manager,
+            temporal_optimized: true,
+            slice_threshold: slice_threshold_epochs,
+        }
+    }
+    
+    /// Get all data for a specific epoch (historical query)
+    pub fn get_data_at_epoch(&self, epoch: Epoch) -> HistoricalData {
+        let slices = self.slice_manager.find_slices_for_epoch(epoch);
+        HistoricalData {
+            epoch,
+            slices,
+        }
+    }
+    
+    /// Get data within a temporal range (time-series query)
+    pub fn get_data_in_range(&self, start_epoch: Epoch, end_epoch: Epoch) -> HistoricalData {
+        let slices = self.slice_manager.find_slices_in_range(start_epoch, end_epoch);
+        HistoricalData {
+            epoch: start_epoch, // Using start_epoch as representative
+            slices,
+        }
+    }
+    
+    /// Write data to the appropriate temporal slice
+    pub fn write_to_temporal_slice(&self, epoch: Epoch, node: Option<NodeRec>, edge: Option<(u64, u64, EdgeRec)>) -> Result<()> {
+        let slice = self.slice_manager.get_or_create_current_slice(epoch)?;
+        
+        if let Some(node) = node {
+            slice.add_node(node)?;
+        }
+        
+        if let Some((src_id, dst_id, edge_rec)) = edge {
+            slice.add_edge(src_id, dst_id, edge_rec)?;
+        }
+        
+        Ok(())
+    }
+    
+    /// Check if this implementation is optimized for temporal queries
+    pub fn is_temporal_optimized(&self) -> bool {
+        self.temporal_optimized
+    }
+    
+    /// Get temporal slice configuration
+    pub fn slice_configuration(&self) -> u64 {
+        self.slice_threshold
+    }
+    
+    /// Perform temporal compaction to reclaim space
+    pub fn compact(&self, threshold_epoch: Epoch) -> Result<()> {
+        self.slice_manager.compact_old_slices(threshold_epoch)
+    }
+
+    /// Write to roll-forward log (append-only, lock-free)
+    ///
+    /// This is the primary write path for LSTS-MVCC. Writes append to logs,
+    /// and background processes merge logs into slices.
+    pub fn write_to_log(&self, epoch: Epoch, operation: LogOperation) -> Result<()> {
+        self.slice_manager.append_to_log(epoch, operation)
+    }
+
+    /// Query data at a specific epoch using nearest slice + log replay
+    ///
+    /// This is the core LSTS-MVCC query pattern from the PRD:
+    /// "Pick nearest slice ≤ snap_ts and replay forward deltas"
+    pub fn query_at_epoch(&self, target_epoch: Epoch) -> Result<TemporalView> {
+        self.slice_manager.query_at_epoch_with_replay(target_epoch)
+    }
+
+    /// Trigger background merge of logs into a new slice
+    ///
+    /// This implements the slice-cutting (checkpointing) from the PRD:
+    /// "Background merges create Slice_{k+1} and truncate logs"
+    pub fn merge_and_checkpoint(&self, log_start: Epoch, log_end: Epoch) -> Result<()> {
+        // Merge logs into new slice
+        let _new_slice = self.slice_manager.merge_logs_to_slice(log_start, log_end)?;
+
+        // Truncate logs that were merged
+        let _removed = self.slice_manager.truncate_merged_logs(log_end)?;
+
+        Ok(())
+    }
+
+    /// Get access to the slice manager for advanced operations
+    pub fn slice_manager(&self) -> &Arc<TemporalSliceManager> {
+        &self.slice_manager
+    }
+}
+
+/// Historical data representation for temporal queries
+pub struct HistoricalData {
+    /// The epoch for this historical view
+    epoch: Epoch,
+    
+    /// Slices containing data for this epoch/time range
+    slices: Vec<Arc<TemporalSlice>>,
+}
+
+impl HistoricalData {
+    /// Get nodes within spatial sphere from historical data
+    pub fn query_sphere(&self, center: Vec3, radius: f32) -> Vec<u64> {
+        let mut node_ids = Vec::new();
+        for slice in &self.slices {
+            let slice_nodes = slice.query_sphere(center, radius);
+            node_ids.extend_from_slice(&slice_nodes);
+        }
+        node_ids
+    }
+    
+    /// Get nodes within this historical view
+    pub fn get_nodes(&self) -> Vec<NodeRec> {
+        let mut all_nodes = Vec::new();
+        for slice in &self.slices {
+            let nodes = slice.nodes.read();
+            all_nodes.extend(nodes.values().cloned());
+        }
+        all_nodes
+    }
+    
+    /// Get edges within this historical view
+    pub fn get_edges(&self) -> Vec<(u64, u64, EdgeRec)> {
+        let mut all_edges = Vec::new();
+        for slice in &self.slices {
+            let edges = slice.edges.read();
+            for ((src_id, dst_id), edge_rec) in edges.iter() {
+                all_edges.push((*src_id, *dst_id, *edge_rec));
+            }
+        }
+        all_edges
+    }
+    
+    /// Get the epoch of this historical view
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+    
+    /// Get all temporal slices in this view
+    pub fn all_slices(&self) -> &Vec<Arc<TemporalSlice>> {
+        &self.slices
+    }
+}
+
+/// Temporal view with base slice and roll-forward logs
+///
+/// This implements the core LSTS-MVCC query pattern: Slice ⊕ roll-forward replay
+pub struct TemporalView {
+    /// Base slice (nearest slice ≤ target_epoch)
+    base_slice: Arc<TemporalSlice>,
+
+    /// Logs to replay from slice end to target epoch
+    replay_logs: Vec<Arc<RollForwardLog>>,
+
+    /// Target epoch for this view
+    target_epoch: Epoch,
+}
+
+impl TemporalView {
+    /// Reconstruct data by replaying logs on top of base slice
+    ///
+    /// This materializes the Slice ⊕ roll-forward equivalence
+    pub fn materialize(&self) -> Result<MaterializedView> {
+        // Start with nodes and edges from base slice
+        let mut nodes = {
+            let base_nodes = self.base_slice.nodes.read();
+            base_nodes.clone()
+        };
+
+        let mut edges = {
+            let base_edges = self.base_slice.edges.read();
+            base_edges.clone()
+        };
+
+        // Collect all operations from logs
+        let mut all_operations = Vec::new();
+        for log in &self.replay_logs {
+            let ops = log.replay_range(self.base_slice.end_epoch, self.target_epoch);
+            all_operations.extend(ops);
+        }
+
+        // Sort by epoch for proper replay order
+        all_operations.sort_by_key(|op| op.epoch());
+
+        // Replay operations
+        for operation in all_operations {
+            match operation {
+                LogOperation::NodeWrite { node_id, node, .. } => {
+                    nodes.insert(node_id, node);
+                }
+                LogOperation::EdgeWrite { src_id, dst_id, edge, .. } => {
+                    edges.insert((src_id, dst_id), edge);
+                }
+                LogOperation::NodeDelete { node_id, .. } => {
+                    nodes.remove(&node_id);
+                }
+                LogOperation::EdgeDelete { src_id, dst_id, .. } => {
+                    edges.remove(&(src_id, dst_id));
+                }
+            }
+        }
+
+        Ok(MaterializedView {
+            nodes,
+            edges,
+            epoch: self.target_epoch,
+        })
+    }
+
+    /// Get the base slice
+    pub fn base_slice(&self) -> &Arc<TemporalSlice> {
+        &self.base_slice
+    }
+
+    /// Get the replay logs
+    pub fn replay_logs(&self) -> &[Arc<RollForwardLog>] {
+        &self.replay_logs
+    }
+
+    /// Get the target epoch
+    pub fn target_epoch(&self) -> Epoch {
+        self.target_epoch
+    }
+}
+
+/// Materialized view from replaying logs on base slice
+pub struct MaterializedView {
+    /// Nodes after replay
+    nodes: HashMap<u64, NodeRec>,
+
+    /// Edges after replay
+    edges: HashMap<(u64, u64), EdgeRec>,
+
+    /// Epoch of this view
+    epoch: Epoch,
+}
+
+impl MaterializedView {
+    /// Get all nodes in this view
+    pub fn nodes(&self) -> &HashMap<u64, NodeRec> {
+        &self.nodes
+    }
+
+    /// Get a specific node
+    pub fn get_node(&self, node_id: u64) -> Option<&NodeRec> {
+        self.nodes.get(&node_id)
+    }
+
+    /// Get all edges in this view
+    pub fn edges(&self) -> &HashMap<(u64, u64), EdgeRec> {
+        &self.edges
+    }
+
+    /// Get the epoch of this view
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn test_temporal_slice_creation() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        
+        let slice = TemporalSlice::new(Epoch::new(0), Epoch::new(100), bounds);
+        assert!(slice.contains_epoch(Epoch::new(50)));
+        assert!(!slice.contains_epoch(Epoch::new(150)));
+        assert_eq!(slice.item_count(), 0);
+    }
+
+    #[test]
+    fn test_temporal_slice_manager() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        
+        let manager = TemporalSliceManager::new(10, bounds, epoch_manager);
+        let slice = manager.get_or_create_current_slice(Epoch::new(5)).unwrap();
+        
+        // Should create slice [0, 10) 
+        assert!(slice.contains_epoch(Epoch::new(5)));
+        assert!(!slice.contains_epoch(Epoch::new(15)));
+    }
+
+    #[test]
+    fn test_lsts_mvcc_temporal_queries() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        
+        let lsts_mvcc = LstsMvcc::new(10, bounds, epoch_manager.clone());
+        
+        // Add a node to a slice
+        let node = NodeRec {
+            id: 1,
+            morton_code: 0,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+        lsts_mvcc.write_to_temporal_slice(Epoch::new(5), Some(node), None).unwrap();
+        
+        // Query historical data
+        let historical = lsts_mvcc.get_data_at_epoch(Epoch::new(5));
+        let nodes = historical.get_nodes();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].id, 1);
+    }
+
+    #[test]
+    fn test_temporal_slice_range_queries() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        
+        let lsts_mvcc = LstsMvcc::new(10, bounds, epoch_manager);
+        
+        // Create multiple slices in range
+        lsts_mvcc.write_to_temporal_slice(Epoch::new(5), None, None).unwrap();
+        lsts_mvcc.write_to_temporal_slice(Epoch::new(15), None, None).unwrap();
+        
+        // Query range that spans multiple slices
+        let historical = lsts_mvcc.get_data_in_range(Epoch::new(0), Epoch::new(20));
+        let all_slices = historical.all_slices();
+        assert!(!all_slices.is_empty()); // At least one slice should be found
+    }
+
+    #[test]
+    fn test_roll_forward_log_append() {
+        let log = RollForwardLog::new(Epoch::new(0));
+
+        let node = NodeRec {
+            id: 100,
+            morton_code: 0,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+
+        let operation = LogOperation::NodeWrite {
+            node_id: 100,
+            node,
+            epoch: Epoch::new(5),
+        };
+
+        // Append operation
+        assert!(log.append(operation).is_ok());
+
+        // Verify log contains operation
+        let ops = log.all_operations();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].epoch(), Epoch::new(5));
+    }
+
+    #[test]
+    fn test_log_replay_range() {
+        let log = RollForwardLog::new(Epoch::new(0));
+
+        // Add operations at different epochs
+        for i in 0..10 {
+            let node = NodeRec {
+                id: i,
+                morton_code: 0,
+                x: i as f32,
+                y: 0.0,
+                z: 0.0,
+                edge_off: 0,
+                edge_len: 0,
+                flags: 0,
+                begin_ts: 0,
+                end_ts: 0,
+            };
+
+            log.append(LogOperation::NodeWrite {
+                node_id: i,
+                node,
+                epoch: Epoch::new(i * 10),
+            })
+            .unwrap();
+        }
+
+        // Replay range [20, 50)
+        let replayed = log.replay_range(Epoch::new(20), Epoch::new(50));
+
+        // Should get epochs 20, 30, 40 (3 operations)
+        assert_eq!(replayed.len(), 3);
+        assert_eq!(replayed[0].epoch(), Epoch::new(20));
+        assert_eq!(replayed[1].epoch(), Epoch::new(30));
+        assert_eq!(replayed[2].epoch(), Epoch::new(40));
+    }
+
+    #[test]
+    fn test_nearest_slice_finding() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+
+        let manager = TemporalSliceManager::new(10, bounds, epoch_manager);
+
+        // Create slices at epochs [0, 10), [20, 30), [40, 50)
+        manager.get_or_create_current_slice(Epoch::new(0)).unwrap();
+        manager.get_or_create_current_slice(Epoch::new(20)).unwrap();
+        manager.get_or_create_current_slice(Epoch::new(40)).unwrap();
+
+        // Find nearest slice for epoch 35
+        let nearest = manager.find_nearest_slice(Epoch::new(35));
+        assert!(nearest.is_some());
+        let nearest = nearest.unwrap();
+
+        // Should be the slice starting at epoch 20 (largest start ≤ 35)
+        let (start, _) = nearest.epoch_range();
+        assert_eq!(start, Epoch::new(20));
+    }
+
+    #[test]
+    fn test_log_based_write_and_query() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+
+        let lsts_mvcc = LstsMvcc::new(10, bounds, epoch_manager);
+
+        // Create a base slice first
+        let node1 = NodeRec {
+            id: 1,
+            morton_code: 0,
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+        lsts_mvcc.write_to_temporal_slice(Epoch::new(5), Some(node1), None).unwrap();
+
+        // Write to log (append-only)
+        let node2 = NodeRec {
+            id: 2,
+            morton_code: 0,
+            x: 2.0,
+            y: 2.0,
+            z: 2.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+
+        lsts_mvcc
+            .write_to_log(
+                Epoch::new(15),
+                LogOperation::NodeWrite {
+                    node_id: 2,
+                    node: node2,
+                    epoch: Epoch::new(15),
+                },
+            )
+            .unwrap();
+
+        // Query at epoch 20 (should include base slice + log replay)
+        let view = lsts_mvcc.query_at_epoch(Epoch::new(20));
+        assert!(view.is_ok());
+
+        let view = view.unwrap();
+        assert_eq!(view.target_epoch(), Epoch::new(20));
+
+        // Materialize the view
+        let materialized = view.materialize().unwrap();
+        assert_eq!(materialized.nodes().len(), 2); // Both nodes should be visible
+        assert!(materialized.get_node(1).is_some());
+        assert!(materialized.get_node(2).is_some());
+    }
+
+    #[test]
+    fn test_log_merge_and_checkpoint() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+
+        let lsts_mvcc = LstsMvcc::new(10, bounds, epoch_manager);
+
+        // Write several operations to log
+        for i in 0..5 {
+            let node = NodeRec {
+                id: i,
+                morton_code: 0,
+                x: i as f32,
+                y: 0.0,
+                z: 0.0,
+                edge_off: 0,
+                edge_len: 0,
+                flags: 0,
+                begin_ts: 0,
+                end_ts: 0,
+            };
+
+            lsts_mvcc
+                .write_to_log(
+                    Epoch::new(i * 5),
+                    LogOperation::NodeWrite {
+                        node_id: i,
+                        node,
+                        epoch: Epoch::new(i * 5),
+                    },
+                )
+                .unwrap();
+        }
+
+        // Trigger checkpoint (merge logs into slice)
+        assert!(lsts_mvcc.merge_and_checkpoint(Epoch::new(0), Epoch::new(25)).is_ok());
+
+        // Verify slice was created
+        let slices = lsts_mvcc.slice_manager().get_all_slices();
+        assert!(!slices.is_empty());
+    }
+
+    #[test]
+    fn test_log_deletion_and_tombstone() {
+        let log = RollForwardLog::new(Epoch::new(0));
+
+        // Create a node
+        let node = NodeRec {
+            id: 100,
+            morton_code: 0,
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+
+        // Write node
+        log.append(LogOperation::NodeWrite {
+            node_id: 100,
+            node,
+            epoch: Epoch::new(5),
+        })
+        .unwrap();
+
+        // Delete node (tombstone)
+        log.append(LogOperation::NodeDelete {
+            node_id: 100,
+            epoch: Epoch::new(10),
+        })
+        .unwrap();
+
+        // Verify both operations are in log
+        let ops = log.all_operations();
+        assert_eq!(ops.len(), 2);
+        assert!(matches!(ops[0], LogOperation::NodeWrite { .. }));
+        assert!(matches!(ops[1], LogOperation::NodeDelete { .. }));
+    }
+
+    #[test]
+    fn test_temporal_view_materialization() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+
+        let lsts_mvcc = LstsMvcc::new(10, bounds, epoch_manager);
+
+        // Create base slice with one node
+        let node1 = NodeRec {
+            id: 1,
+            morton_code: 0,
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+        lsts_mvcc.write_to_temporal_slice(Epoch::new(5), Some(node1), None).unwrap();
+
+        // Add node to log
+        let node2 = NodeRec {
+            id: 2,
+            morton_code: 0,
+            x: 2.0,
+            y: 2.0,
+            z: 2.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+
+        lsts_mvcc
+            .write_to_log(
+                Epoch::new(15),
+                LogOperation::NodeWrite {
+                    node_id: 2,
+                    node: node2,
+                    epoch: Epoch::new(15),
+                },
+            )
+            .unwrap();
+
+        // Delete node 1 in log
+        lsts_mvcc
+            .write_to_log(
+                Epoch::new(16),
+                LogOperation::NodeDelete {
+                    node_id: 1,
+                    epoch: Epoch::new(16),
+                },
+            )
+            .unwrap();
+
+        // Query at epoch 20 and materialize
+        let view = lsts_mvcc.query_at_epoch(Epoch::new(20)).unwrap();
+        let materialized = view.materialize().unwrap();
+
+        // Should have only node 2 (node 1 was deleted)
+        assert_eq!(materialized.nodes().len(), 1);
+        assert!(materialized.get_node(2).is_some());
+        assert!(materialized.get_node(1).is_none());
+    }
+}

@@ -1,0 +1,605 @@
+//! Transaction Manager for coordinating MVCC transactions.
+//!
+//! This module provides proper transaction lifecycle management with:
+//! - Conflict detection (write-write conflicts)
+//! - Two-phase commit (validate then apply)
+//! - Rollback on failure
+//! - Concurrent transaction tracking
+
+use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use parking_lot::{RwLock, Mutex};
+use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::storage::manager::StorageManager;
+use crate::storage::data_structures::{NodeRec, EdgeRec};
+use crate::concurrency::delta::{DeltaBuffer, PendingOperation};
+use anyhow::{Result, anyhow};
+
+/// Unique transaction identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TransactionId(pub u64);
+
+/// Write set tracking what entities a transaction has modified.
+#[derive(Debug, Clone, Default)]
+pub struct WriteSet {
+    /// Node IDs that have been written to.
+    nodes: HashSet<u64>,
+    /// Edge pairs (src, dst) that have been written to.
+    edges: HashSet<(u64, u64)>,
+}
+
+impl WriteSet {
+    /// Create a new empty write set.
+    pub fn new() -> Self {
+        Self {
+            nodes: HashSet::new(),
+            edges: HashSet::new(),
+        }
+    }
+
+    /// Record a node write.
+    pub fn add_node(&mut self, node_id: u64) {
+        self.nodes.insert(node_id);
+    }
+
+    /// Record an edge write.
+    pub fn add_edge(&mut self, src_id: u64, dst_id: u64) {
+        self.edges.insert((src_id, dst_id));
+    }
+
+    /// Check if this write set conflicts with another.
+    ///
+    /// Two write sets conflict if they modify any of the same entities.
+    pub fn conflicts_with(&self, other: &WriteSet) -> bool {
+        // Check for node conflicts
+        for node_id in &self.nodes {
+            if other.nodes.contains(node_id) {
+                return true;
+            }
+        }
+
+        // Check for edge conflicts
+        for edge_pair in &self.edges {
+            if other.edges.contains(edge_pair) {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// Check if the write set is empty.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty() && self.edges.is_empty()
+    }
+}
+
+/// Status of a transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionStatus {
+    /// Transaction is active and can perform operations.
+    Active,
+    /// Transaction is being committed.
+    Committing,
+    /// Transaction has been successfully committed.
+    Committed,
+    /// Transaction has been aborted.
+    Aborted,
+}
+
+/// Metadata for tracking an active transaction.
+#[derive(Debug)]
+struct TransactionMetadata {
+    /// Unique transaction ID.
+    id: TransactionId,
+    /// Transaction start epoch.
+    start_epoch: Epoch,
+    /// Current status.
+    status: TransactionStatus,
+    /// Set of entities this transaction has written to.
+    write_set: WriteSet,
+}
+
+/// Transaction manager that coordinates multiple concurrent transactions.
+pub struct TransactionManager {
+    /// Epoch manager for timestamp generation.
+    epoch_manager: Arc<EpochManager>,
+
+    /// Storage manager for persisting data.
+    storage: Arc<StorageManager>,
+
+    /// Counter for generating unique transaction IDs.
+    next_tx_id: Mutex<u64>,
+
+    /// Map of active transactions.
+    active_transactions: RwLock<HashMap<TransactionId, Arc<RwLock<TransactionMetadata>>>>,
+}
+
+impl TransactionManager {
+    /// Create a new transaction manager.
+    pub fn new(epoch_manager: Arc<EpochManager>, storage: Arc<StorageManager>) -> Self {
+        Self {
+            epoch_manager,
+            storage,
+            next_tx_id: Mutex::new(1),
+            active_transactions: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Begin a new transaction.
+    pub fn begin_transaction(&self) -> Result<ManagedTransaction> {
+        let tx_id = {
+            let mut counter = self.next_tx_id.lock();
+            let id = *counter;
+            *counter += 1;
+            TransactionId(id)
+        };
+
+        let start_epoch = self.epoch_manager.next_timestamp();
+
+        let metadata = Arc::new(RwLock::new(TransactionMetadata {
+            id: tx_id,
+            start_epoch,
+            status: TransactionStatus::Active,
+            write_set: WriteSet::new(),
+        }));
+
+        // Register the transaction
+        {
+            let mut active = self.active_transactions.write();
+            active.insert(tx_id, metadata.clone());
+        }
+
+        Ok(ManagedTransaction {
+            manager: self,
+            tx_id,
+            metadata,
+            delta_buffer: DeltaBuffer::new(),
+            snapshot_epoch: start_epoch,
+        })
+    }
+
+    /// Validate that a transaction can commit without conflicts.
+    fn validate_transaction(&self, tx_id: TransactionId, write_set: &WriteSet) -> Result<()> {
+        // Check for write-write conflicts with other active transactions
+        let active = self.active_transactions.read();
+
+        for (other_tx_id, other_metadata) in active.iter() {
+            // Skip checking against ourselves
+            if *other_tx_id == tx_id {
+                continue;
+            }
+
+            let other_meta = other_metadata.read();
+
+            // Only check transactions that are still active or committing
+            match other_meta.status {
+                TransactionStatus::Active | TransactionStatus::Committing => {
+                    if write_set.conflicts_with(&other_meta.write_set) {
+                        return Err(anyhow!(
+                            "Transaction {:?} conflicts with transaction {:?}",
+                            tx_id,
+                            other_tx_id
+                        ));
+                    }
+                }
+                TransactionStatus::Committed | TransactionStatus::Aborted => {
+                    // These transactions are done, no conflict possible
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Commit a transaction (two-phase: validate then apply).
+    fn commit_transaction(
+        &self,
+        tx_id: TransactionId,
+        metadata: &Arc<RwLock<TransactionMetadata>>,
+        operations: Vec<PendingOperation>,
+    ) -> Result<()> {
+        // Phase 1: Validation
+        {
+            let mut meta = metadata.write();
+
+            // Check transaction is in correct state
+            if meta.status != TransactionStatus::Active {
+                return Err(anyhow!("Transaction {:?} is not active", tx_id));
+            }
+
+            // Validate no conflicts
+            self.validate_transaction(tx_id, &meta.write_set)?;
+
+            // Mark as committing
+            meta.status = TransactionStatus::Committing;
+        }
+
+        // Phase 2: Apply operations
+        let apply_result = self.apply_operations(&operations);
+
+        // Update transaction status based on result
+        {
+            let mut meta = metadata.write();
+            match apply_result {
+                Ok(()) => {
+                    meta.status = TransactionStatus::Committed;
+                }
+                Err(e) => {
+                    meta.status = TransactionStatus::Aborted;
+                    return Err(anyhow!("Failed to apply operations: {}", e));
+                }
+            }
+        }
+
+        // Remove from active transactions
+        {
+            let mut active = self.active_transactions.write();
+            active.remove(&tx_id);
+        }
+
+        Ok(())
+    }
+
+    /// Apply a list of operations to storage.
+    fn apply_operations(&self, operations: &[PendingOperation]) -> Result<()> {
+        // Apply each operation
+        for op in operations {
+            match op {
+                PendingOperation::NodeCreate(node_op) => {
+                    self.storage.write_node_at(&node_op.node)
+                        .map_err(|e| anyhow!("Failed to create node: {}", e))?;
+                }
+                PendingOperation::NodeDelete(node_op) => {
+                    self.storage.tombstone_node(node_op.node_id)
+                        .map_err(|e| anyhow!("Failed to delete node: {}", e))?;
+                }
+                PendingOperation::EdgeCreate(edge_op) => {
+                    let edge_rec = EdgeRec {
+                        dst: edge_op.dst_id,
+                        w: edge_op.weight,
+                        flags: 0,
+                        begin_ts: 0,
+                        end_ts: 0,
+                    };
+                    let edge_index = self.storage.append_edge_record(&edge_rec)
+                        .map_err(|e| anyhow!("Failed to append edge: {}", e))?;
+
+                    self.storage.register_edge_for_node(edge_op.src_id, edge_index)
+                        .map_err(|e| anyhow!("Failed to register edge: {}", e))?;
+                }
+                PendingOperation::EdgeDelete(edge_op) => {
+                    self.storage.tombstone_edge(edge_op.src_id, edge_op.dst_id)
+                        .map_err(|e| anyhow!("Failed to delete edge: {}", e))?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Abort a transaction.
+    fn abort_transaction(&self, tx_id: TransactionId, metadata: &Arc<RwLock<TransactionMetadata>>) -> Result<()> {
+        {
+            let mut meta = metadata.write();
+
+            // Check transaction is in correct state
+            if meta.status == TransactionStatus::Committed {
+                return Err(anyhow!("Cannot abort committed transaction {:?}", tx_id));
+            }
+
+            // Mark as aborted
+            meta.status = TransactionStatus::Aborted;
+        }
+
+        // Remove from active transactions
+        {
+            let mut active = self.active_transactions.write();
+            active.remove(&tx_id);
+        }
+
+        Ok(())
+    }
+
+    /// Get count of active transactions.
+    pub fn active_transaction_count(&self) -> usize {
+        self.active_transactions.read().len()
+    }
+}
+
+/// A managed transaction with proper lifecycle tracking.
+pub struct ManagedTransaction<'a> {
+    /// Reference to the transaction manager.
+    manager: &'a TransactionManager,
+
+    /// Unique transaction ID.
+    tx_id: TransactionId,
+
+    /// Transaction metadata.
+    metadata: Arc<RwLock<TransactionMetadata>>,
+
+    /// Delta buffer for pending operations.
+    delta_buffer: DeltaBuffer,
+
+    /// Snapshot epoch for reads.
+    snapshot_epoch: Epoch,
+}
+
+impl<'a> ManagedTransaction<'a> {
+    /// Get the transaction ID.
+    pub fn id(&self) -> TransactionId {
+        self.tx_id
+    }
+
+    /// Get the snapshot epoch.
+    pub fn snapshot_epoch(&self) -> Epoch {
+        self.snapshot_epoch
+    }
+
+    /// Create a new node.
+    pub fn create_node(&mut self, node: NodeRec) -> Result<()> {
+        // Check transaction is still active
+        {
+            let meta = self.metadata.read();
+            if meta.status != TransactionStatus::Active {
+                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+            }
+        }
+
+        // Add to write set
+        {
+            let mut meta = self.metadata.write();
+            meta.write_set.add_node(node.id);
+        }
+
+        // Buffer the operation
+        self.delta_buffer.add_node_create(node, self.tx_id.0);
+        Ok(())
+    }
+
+    /// Delete a node.
+    pub fn delete_node(&mut self, node_id: u64) -> Result<()> {
+        // Check transaction is still active
+        {
+            let meta = self.metadata.read();
+            if meta.status != TransactionStatus::Active {
+                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+            }
+        }
+
+        // Add to write set
+        {
+            let mut meta = self.metadata.write();
+            meta.write_set.add_node(node_id);
+        }
+
+        // Buffer the operation
+        self.delta_buffer.add_node_delete(node_id, self.tx_id.0);
+        Ok(())
+    }
+
+    /// Create a new edge.
+    pub fn create_edge(&mut self, src_id: u64, dst_id: u64, weight: f32) -> Result<()> {
+        // Check transaction is still active
+        {
+            let meta = self.metadata.read();
+            if meta.status != TransactionStatus::Active {
+                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+            }
+        }
+
+        // Add to write set
+        {
+            let mut meta = self.metadata.write();
+            meta.write_set.add_edge(src_id, dst_id);
+        }
+
+        // Buffer the operation
+        self.delta_buffer.add_edge_create(src_id, dst_id, weight, self.tx_id.0);
+        Ok(())
+    }
+
+    /// Delete an edge.
+    pub fn delete_edge(&mut self, src_id: u64, dst_id: u64) -> Result<()> {
+        // Check transaction is still active
+        {
+            let meta = self.metadata.read();
+            if meta.status != TransactionStatus::Active {
+                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+            }
+        }
+
+        // Add to write set
+        {
+            let mut meta = self.metadata.write();
+            meta.write_set.add_edge(src_id, dst_id);
+        }
+
+        // Buffer the operation
+        self.delta_buffer.add_edge_delete(src_id, dst_id, self.tx_id.0);
+        Ok(())
+    }
+
+    /// Commit the transaction.
+    pub fn commit(self) -> Result<()> {
+        let operations = self.delta_buffer.drain();
+        self.manager.commit_transaction(self.tx_id, &self.metadata, operations)
+    }
+
+    /// Abort the transaction.
+    pub fn abort(self) -> Result<()> {
+        self.delta_buffer.clear();
+        self.manager.abort_transaction(self.tx_id, &self.metadata)
+    }
+
+    /// Get the current status.
+    pub fn status(&self) -> TransactionStatus {
+        self.metadata.read().status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::concurrency::epoch::EpochManager;
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_transaction_manager_creation() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let storage = Arc::new(StorageManager::open(
+            &PathBuf::from("/tmp/test_tx_manager"),
+            4096, 4096, 4096, 4096,
+        ).unwrap());
+
+        let manager = TransactionManager::new(epoch_manager, storage);
+        assert_eq!(manager.active_transaction_count(), 0);
+    }
+
+    #[test]
+    fn test_begin_transaction() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let storage = Arc::new(StorageManager::open(
+            &PathBuf::from("/tmp/test_begin_tx"),
+            4096, 4096, 4096, 4096,
+        ).unwrap());
+
+        let manager = TransactionManager::new(epoch_manager, storage);
+        let tx = manager.begin_transaction().unwrap();
+
+        assert_eq!(tx.id(), TransactionId(1));
+        assert_eq!(tx.status(), TransactionStatus::Active);
+        assert_eq!(manager.active_transaction_count(), 1);
+    }
+
+    #[test]
+    fn test_transaction_commit() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let storage = Arc::new(StorageManager::open(
+            &PathBuf::from("/tmp/test_tx_commit"),
+            4096, 4096, 4096, 4096,
+        ).unwrap());
+
+        let manager = TransactionManager::new(epoch_manager, storage);
+        let mut tx = manager.begin_transaction().unwrap();
+
+        let node = NodeRec {
+            id: 1,
+            morton_code: 0,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+
+        tx.create_node(node).unwrap();
+        assert!(tx.commit().is_ok());
+        assert_eq!(manager.active_transaction_count(), 0);
+    }
+
+    #[test]
+    fn test_transaction_abort() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let storage = Arc::new(StorageManager::open(
+            &PathBuf::from("/tmp/test_tx_abort"),
+            4096, 4096, 4096, 4096,
+        ).unwrap());
+
+        let manager = TransactionManager::new(epoch_manager, storage);
+        let mut tx = manager.begin_transaction().unwrap();
+
+        tx.delete_node(42).unwrap();
+        assert!(tx.abort().is_ok());
+        assert_eq!(manager.active_transaction_count(), 0);
+    }
+
+    #[test]
+    fn test_write_set_conflict_detection() {
+        let mut ws1 = WriteSet::new();
+        ws1.add_node(1);
+        ws1.add_node(2);
+        ws1.add_edge(1, 2);
+
+        let mut ws2 = WriteSet::new();
+        ws2.add_node(3);
+        ws2.add_edge(3, 4);
+
+        // No conflict: different entities
+        assert!(!ws1.conflicts_with(&ws2));
+
+        // Add conflict
+        ws2.add_node(1);
+        assert!(ws1.conflicts_with(&ws2));
+    }
+
+    #[test]
+    fn test_concurrent_transactions_no_conflict() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let storage = Arc::new(StorageManager::open(
+            &PathBuf::from("/tmp/test_concurrent_no_conflict"),
+            4096, 4096, 4096, 4096,
+        ).unwrap());
+
+        let manager = TransactionManager::new(epoch_manager, storage);
+
+        let mut tx1 = manager.begin_transaction().unwrap();
+        let mut tx2 = manager.begin_transaction().unwrap();
+
+        // Different nodes - no conflict
+        let node1 = NodeRec {
+            id: 1,
+            morton_code: 0,
+            x: 1.0, y: 2.0, z: 3.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+
+        let node2 = NodeRec {
+            id: 2,
+            morton_code: 0,
+            x: 4.0, y: 5.0, z: 6.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+        };
+
+        tx1.create_node(node1).unwrap();
+        tx2.create_node(node2).unwrap();
+
+        assert!(tx1.commit().is_ok());
+        assert!(tx2.commit().is_ok());
+    }
+
+    #[test]
+    fn test_concurrent_transactions_with_conflict() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let storage = Arc::new(StorageManager::open(
+            &PathBuf::from("/tmp/test_concurrent_conflict"),
+            4096, 4096, 4096, 4096,
+        ).unwrap());
+
+        let manager = TransactionManager::new(epoch_manager, storage);
+
+        let mut tx1 = manager.begin_transaction().unwrap();
+        let mut tx2 = manager.begin_transaction().unwrap();
+
+        // Same node - conflict!
+        tx1.delete_node(1).unwrap();
+        tx2.delete_node(1).unwrap();
+
+        // First commit should succeed
+        assert!(tx1.commit().is_ok());
+
+        // Second commit should fail due to conflict
+        assert!(tx2.commit().is_err());
+    }
+}

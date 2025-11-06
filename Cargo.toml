@@ -7,6 +7,9 @@ edition = "2021"
 # For memory-mapped file I/O
 memmap2 = "0.9"
 
+# For synchronization
+parking_lot = "0.12"
+
 # A priority queue implementation for the A* algorithm
 priority-queue = "2.0"
 
@@ -15,9 +18,6 @@ fxhash = "0.2.1"
 
 # For robust error handling
 anyhow = "1.0"
-
-# For the R-Tree spatial index
-rstar = "0.11"
 
 # For 3D vector types
 glam = "0.27"
@@ -28,5 +28,36 @@ morton-encoding = "2.0.1"
 # For zerocopy structs
 bytemuck = { version = "1.13", features = ["derive"] }
 
+# For lock-free data structures and concurrency
+crossbeam = "0.8"
+
+# For small vector optimization
+smallvec = "1.11"
+
+# For formal verification with Kani (optional)
+kani-verifier = { version = "0.65", optional = true }
+
+# Command line parsing for CLI
+clap = { version = "4.0", features = ["derive"] }
+
+# GPU acceleration with Vulkan
+# Note: ash version must match gpu-allocator's dependency (0.37.x)
+ash = { version = "0.37", optional = true }
+gpu-allocator = { version = "0.26", optional = true }
+shaderc = { version = "0.8", optional = true }
+
 [dev-dependencies]
 float-cmp = "0.9"
+tempfile = "3.10"
+
+[features]
+# Enable formal verification features
+verification = ["kani-verifier"]
+
+# Enable Kani verification
+kani-verification = ["kani-verifier"]
+
+# GPU acceleration with Vulkan compute
+gpu-acceleration = ["ash", "gpu-allocator", "shaderc"]
+
+default = []

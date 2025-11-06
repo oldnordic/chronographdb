@@ -1,0 +1,108 @@
+#version 450
+
+// Generic compute shader for element-wise operations on u32 arrays
+// This shader provides basic operations that can be selected at runtime
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+// Input buffer
+layout(set = 0, binding = 0) readonly buffer InputBuffer {
+    uint input_data[];
+};
+
+// Output buffer
+layout(set = 0, binding = 1) writeonly buffer OutputBuffer {
+    uint output_data[];
+};
+
+// Push constants for operation type and count
+layout(push_constant) uniform PushConstants {
+    uint element_count;
+    uint operation;      // 0=copy, 1=square, 2=double, 3=increment
+    uint param1;         // Optional parameter 1
+    uint param2;         // Optional parameter 2
+} push;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+
+    if (idx >= push.element_count) {
+        return;
+    }
+
+    uint input_val = input_data[idx];
+    uint output_val = 0;
+
+    // Operation dispatch
+    switch (push.operation) {
+        case 0: // Copy
+            output_val = input_val;
+            break;
+
+        case 1: // Square
+            output_val = input_val * input_val;
+            break;
+
+        case 2: // Double
+            output_val = input_val * 2;
+            break;
+
+        case 3: // Increment
+            output_val = input_val + 1;
+            break;
+
+        case 4: // Multiply by parameter
+            output_val = input_val * push.param1;
+            break;
+
+        case 5: // Add parameter
+            output_val = input_val + push.param1;
+            break;
+
+        case 6: // Modulo by parameter
+            if (push.param1 > 0) {
+                output_val = input_val % push.param1;
+            } else {
+                output_val = input_val;
+            }
+            break;
+
+        case 7: // Bitwise AND with parameter
+            output_val = input_val & push.param1;
+            break;
+
+        case 8: // Bitwise OR with parameter
+            output_val = input_val | push.param1;
+            break;
+
+        case 9: // Bitwise XOR with parameter
+            output_val = input_val ^ push.param1;
+            break;
+
+        case 10: // Left shift by parameter
+            output_val = input_val << push.param1;
+            break;
+
+        case 11: // Right shift by parameter
+            output_val = input_val >> push.param1;
+            break;
+
+        case 12: // Min with parameter
+            output_val = min(input_val, push.param1);
+            break;
+
+        case 13: // Max with parameter
+            output_val = max(input_val, push.param1);
+            break;
+
+        case 14: // Clamp between param1 and param2
+            output_val = clamp(input_val, push.param1, push.param2);
+            break;
+
+        default: // Unknown operation - copy
+            output_val = input_val;
+            break;
+    }
+
+    output_data[idx] = output_val;
+}

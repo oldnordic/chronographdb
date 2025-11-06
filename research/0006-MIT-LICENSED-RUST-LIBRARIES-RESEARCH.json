@@ -1,0 +1,511 @@
+{
+  "search_summary": {
+    "platforms_searched": ["github", "crates.io", "docs.rs", "rust community sites"],
+    "repositories_analyzed": 15,
+    "docs_reviewed": 20
+  },
+  "repositories": [
+    {
+      "citation": "Quickwit Team. 'Tantivy - Full-text search engine library.' GitHub, 2025. https://github.com/quickwit-oss/tantivy",
+      "platform": "github",
+      "license": "MIT",
+      "stats": {
+        "stars": 13300,
+        "forks": 500,
+        "contributors": 168,
+        "last_updated": "2025-10-30",
+        "dependents": 2300
+      },
+      "key_features": [
+        "Lucene-inspired full-text search engine",
+        "BM25 scoring algorithm",
+        "Segment-based immutable architecture",
+        "FST-based term dictionary",
+        "Block-compressed posting lists",
+        "Fast fields (columnar storage)",
+        "Multithreaded indexing"
+      ],
+      "architecture": "Segment-based architecture with writer-serializer-reader pattern. Each segment is immutable with independent data structures. Uses FST for term dictionary, block compression for posting lists, and memory-mapped files for efficient access.",
+      "code_quality": {
+        "testing": "comprehensive",
+        "documentation": "excellent",
+        "maintenance": "active"
+      },
+      "usage_example": "Index and search documents with BM25 ranking, phrase queries, fuzzy matching, and boolean operators",
+      "limitations": [
+        "Batch-oriented updates (not optimized for single-document updates)",
+        "No built-in distributed search",
+        "Requires custom collectors for advanced ranking"
+      ],
+      "alternatives": ["Sonic (MPL 2.0)", "Toshi (MIT, experimental)", "MeiliSearch (MIT core, BSL for engine)"],
+      "specific_files": [
+        "src/indexer/ - Segment creation and merging logic",
+        "src/query/ - Query types and execution pipeline",
+        "src/collector/ - Result aggregation patterns",
+        "columnar/ - Fast field columnar storage implementation",
+        "src/schema/ - Field type definitions and schema management",
+        "ARCHITECTURE.md - Comprehensive architecture documentation"
+      ],
+      "integration_potential": "VERY HIGH - Direct integration as core text search engine"
+    },
+    {
+      "citation": "Michael-JB. 'bm25 - BM25 embedder, scorer, and search engine.' GitHub, 2025. https://github.com/Michael-JB/bm25",
+      "platform": "github",
+      "license": "MIT",
+      "stats": {
+        "stars": 150,
+        "forks": 15,
+        "contributors": 3,
+        "last_updated": "2025-09-15"
+      },
+      "key_features": [
+        "BM25 sparse vector embeddings",
+        "Multilingual tokenizer with stemming",
+        "Vector database integration (Qdrant, Pinecone, Milvus)",
+        "Fast in-memory keyword search",
+        "Configurable BM25 parameters (b, k1, avgdl)"
+      ],
+      "architecture": "Three-level abstraction: Embedder (text to sparse vectors), Scorer (relevance computation), Search Engine (built on embedder + scorer). Supports custom tokenizers via traits.",
+      "code_quality": {
+        "testing": "adequate",
+        "documentation": "good",
+        "maintenance": "moderate"
+      },
+      "usage_example": "Generate sparse BM25 embeddings for hybrid search with vector databases",
+      "limitations": [
+        "Smaller community than Tantivy",
+        "Less comprehensive testing",
+        "Limited to keyword-based search"
+      ],
+      "alternatives": ["Tantivy's built-in BM25", "Custom BM25 implementation"],
+      "specific_files": [
+        "src/embedder.rs - Sparse vector generation",
+        "src/scorer.rs - BM25 algorithm implementation",
+        "src/tokenizer.rs - Multilingual text preprocessing"
+      ],
+      "integration_potential": "HIGH - Excellent for hybrid search with sparse embeddings"
+    },
+    {
+      "citation": "Brandt, Ben. 'text-splitter - Semantic text chunking library.' GitHub, 2025. https://github.com/benbrandt/text-splitter",
+      "platform": "github",
+      "license": "MIT",
+      "stats": {
+        "stars": 513,
+        "forks": 25,
+        "contributors": 15,
+        "last_updated": "2025-09-30",
+        "dependents": 424
+      },
+      "key_features": [
+        "Semantic chunking with hierarchical boundaries",
+        "Markdown-aware splitting",
+        "Code splitting with tree-sitter",
+        "Tiktoken tokenizer support",
+        "Hugging Face tokenizer integration",
+        "Custom chunk size calculation"
+      ],
+      "architecture": "Hierarchical semantic splitting algorithm: decompose text into semantic levels (paragraphs, sentences, words, characters), identify highest level fitting chunk capacity, merge neighbors to maximize chunk length.",
+      "code_quality": {
+        "testing": "comprehensive",
+        "documentation": "excellent",
+        "maintenance": "active"
+      },
+      "usage_example": "Split documents into semantic chunks for RAG systems with token-based sizing",
+      "limitations": [
+        "Tiktoken can be slow for large texts",
+        "Limited sentence splitting compared to SpaCy"
+      ],
+      "alternatives": ["semchunk-rs", "code-splitter (for code only)", "llm_utils"],
+      "specific_files": [
+        "src/splitter.rs - Core splitting algorithm",
+        "src/markdown.rs - Markdown-aware splitting",
+        "src/code.rs - Tree-sitter code splitting",
+        "src/tokenizers.rs - Tokenizer integration"
+      ],
+      "integration_potential": "VERY HIGH - Essential for RAG document chunking"
+    },
+    {
+      "citation": "Tokio Team. 'mini-redis - Redis implementation for learning Tokio.' GitHub, 2025. https://github.com/tokio-rs/mini-redis",
+      "platform": "github",
+      "license": "MIT",
+      "stats": {
+        "stars": 3500,
+        "forks": 350,
+        "contributors": 45,
+        "last_updated": "2025-10-15"
+      },
+      "key_features": [
+        "Pub/sub with broadcast channels",
+        "StreamMap for multiple subscriptions",
+        "Time-mocking for testing",
+        "Async client and server",
+        "Wire protocol implementation"
+      ],
+      "architecture": "Broadcast channels (one per topic) + StreamMap per connection. Shared Db instance with pub/sub capabilities. Connection-level task spawning with graceful shutdown.",
+      "code_quality": {
+        "testing": "comprehensive",
+        "documentation": "excellent",
+        "maintenance": "active"
+      },
+      "usage_example": "Learn async pub/sub patterns with broadcast channels and subscription management",
+      "limitations": [
+        "Not production-ready (teaching resource)",
+        "Limited features (basic Redis subset)",
+        "No persistence layer"
+      ],
+      "alternatives": ["Custom pub/sub with Flume", "Redis client library"],
+      "specific_files": [
+        "src/db.rs - Core pub/sub state management",
+        "src/server.rs - Connection handling",
+        "src/cmd/publish.rs - Publish implementation",
+        "src/cmd/subscribe.rs - Subscribe implementation",
+        "tests/server.rs - Testing patterns"
+      ],
+      "integration_potential": "HIGH - Excellent reference implementation for pub/sub architecture"
+    },
+    {
+      "citation": "Zesterer. 'flume - Safe and fast multi-producer, multi-consumer channel.' GitHub, 2025. https://github.com/zesterer/flume",
+      "platform": "github",
+      "license": "MIT / Apache 2.0",
+      "stats": {
+        "stars": 1800,
+        "forks": 80,
+        "contributors": 25,
+        "last_updated": "2025-08-20"
+      },
+      "key_features": [
+        "MPMC channels (bounded and unbounded)",
+        "100% safe Rust (no unsafe)",
+        "Async and sync support",
+        "Select-like operations",
+        "Very low latency",
+        "Low memory footprint"
+      ],
+      "architecture": "Lock-free MPMC channel implementation. Supports both blocking and async operations. Zero unsafe code throughout codebase.",
+      "code_quality": {
+        "testing": "comprehensive",
+        "documentation": "excellent",
+        "maintenance": "moderate"
+      },
+      "usage_example": "High-performance message passing between threads with async support",
+      "limitations": [
+        "Casual maintenance mode (stable but slow development)",
+        "Smaller ecosystem than Tokio channels"
+      ],
+      "alternatives": ["crossbeam-channel", "async-broadcast", "tokio::sync::mpsc", "kanal"],
+      "specific_files": [
+        "src/lib.rs - Public API",
+        "src/select.rs - Multi-channel selection",
+        "benches/ - Performance comparisons"
+      ],
+      "integration_potential": "VERY HIGH - Perfect for production pub/sub implementation"
+    },
+    {
+      "citation": "smol-rs Team. 'async-broadcast - Async broadcast channels.' GitHub, 2025. https://github.com/smol-rs/async-broadcast",
+      "platform": "github",
+      "license": "MIT / Apache 2.0",
+      "stats": {
+        "stars": 450,
+        "forks": 30,
+        "contributors": 12,
+        "last_updated": "2025-09-10"
+      },
+      "key_features": [
+        "True broadcast (message to all receivers)",
+        "Async-first design",
+        "Overflow modes (drop oldest/newest)",
+        "Inactive receiver detection",
+        "Clone messages to all subscribers"
+      ],
+      "architecture": "Multi-producer multi-consumer broadcast channel where each message is delivered to every receiver by cloning. Supports overflow handling strategies.",
+      "code_quality": {
+        "testing": "adequate",
+        "documentation": "good",
+        "maintenance": "active"
+      },
+      "usage_example": "Broadcast messages to multiple subscribers with overflow protection",
+      "limitations": [
+        "Message cloning overhead for many subscribers",
+        "Limited compared to Tokio broadcast"
+      ],
+      "alternatives": ["tokio::sync::broadcast", "flume with manual broadcasting"],
+      "specific_files": [
+        "src/lib.rs - Broadcast implementation",
+        "src/overflow.rs - Overflow strategies"
+      ],
+      "integration_potential": "MODERATE - Good for true broadcast scenarios"
+    },
+    {
+      "citation": "Liu, J-F. 'lopdf - Rust library for PDF document manipulation.' GitHub, 2025. https://github.com/J-F-Liu/lopdf",
+      "platform": "github",
+      "license": "MIT",
+      "stats": {
+        "stars": 1500,
+        "forks": 200,
+        "contributors": 35,
+        "last_updated": "2025-09-25"
+      },
+      "key_features": [
+        "PDF text extraction",
+        "Low-level PDF manipulation",
+        "Read and write PDF documents",
+        "Merge and split PDFs",
+        "Modify PDF metadata"
+      ],
+      "architecture": "Low-level PDF parser and generator. Direct manipulation of PDF objects and structures.",
+      "code_quality": {
+        "testing": "adequate",
+        "documentation": "good",
+        "maintenance": "active"
+      },
+      "usage_example": "Extract text from PDF documents for RAG indexing",
+      "limitations": [
+        "Complex API for simple use cases",
+        "Limited support for complex PDF features",
+        "OCR not included"
+      ],
+      "alternatives": ["pdf-extract (simpler API)", "poppler bindings"],
+      "specific_files": [
+        "src/parser.rs - PDF parsing",
+        "src/document.rs - Document structure",
+        "examples/ - Usage examples"
+      ],
+      "integration_potential": "HIGH - Essential for PDF document processing"
+    },
+    {
+      "citation": "jwnz. 'sentence-transformers-rs - Rust port of sentence-transformers.' GitHub, 2025. https://github.com/jwnz/sentence-transformers-rs",
+      "platform": "github",
+      "license": "MIT (verify in repo)",
+      "stats": {
+        "stars": 250,
+        "forks": 20,
+        "contributors": 5,
+        "last_updated": "2025-08-30"
+      },
+      "key_features": [
+        "BERT, XLM-RoBERTa, DistilBERT support",
+        "Built on Candle framework",
+        "Sentence embedding generation",
+        "CPU and GPU support"
+      ],
+      "architecture": "Rust port of popular Python sentence-transformers library using Candle for model inference.",
+      "code_quality": {
+        "testing": "minimal",
+        "documentation": "fair",
+        "maintenance": "moderate"
+      },
+      "usage_example": "Generate sentence embeddings for semantic search",
+      "limitations": [
+        "Smaller model support than Python version",
+        "Less mature than Python library",
+        "Limited documentation"
+      ],
+      "alternatives": ["embed_anything", "Direct Candle usage", "ONNX runtime"],
+      "specific_files": [
+        "src/model.rs - Model loading",
+        "src/embedder.rs - Embedding generation",
+        "examples/ - Usage patterns"
+      ],
+      "integration_potential": "MODERATE - Good for native Rust embeddings"
+    },
+    {
+      "citation": "Xiao, Jeffrey. 'probabilistic-collections-rs - Probabilistic data structures.' GitHub, 2025. https://github.com/jeffrey-xiao/probabilistic-collections-rs",
+      "platform": "github",
+      "license": "MIT / Apache 2.0",
+      "stats": {
+        "stars": 250,
+        "forks": 20,
+        "contributors": 3,
+        "last_updated": "2025-07-15"
+      },
+      "key_features": [
+        "BloomFilter (multiple variants)",
+        "CuckooFilter",
+        "QuotientFilter",
+        "HyperLogLog",
+        "Scalable variants"
+      ],
+      "architecture": "Collection of space-efficient probabilistic data structures with configurable error rates.",
+      "code_quality": {
+        "testing": "adequate",
+        "documentation": "good",
+        "maintenance": "minimal"
+      },
+      "usage_example": "Approximate set membership and cardinality estimation",
+      "limitations": [
+        "Limited maintenance",
+        "Smaller feature set than specialized libraries"
+      ],
+      "alternatives": ["bloom (crate)", "hyperloglog (crate)", "Custom implementations"],
+      "specific_files": [
+        "src/bloom/ - Bloom filter variants",
+        "src/cuckoo.rs - Cuckoo filter",
+        "src/hyperloglog.rs - HyperLogLog"
+      ],
+      "integration_potential": "MODERATE - Useful for caching and deduplication"
+    },
+    {
+      "citation": "toshi-search Team. 'Toshi - Full-text search engine in Rust.' GitHub, 2025. https://github.com/toshi-search/Toshi",
+      "platform": "github",
+      "license": "MIT",
+      "stats": {
+        "stars": 4200,
+        "forks": 120,
+        "contributors": 15,
+        "last_updated": "2025-06-10"
+      },
+      "key_features": [
+        "Distributed search (experimental)",
+        "Raft consensus",
+        "Elasticsearch-compatible query DSL",
+        "Built on Tantivy",
+        "REST API"
+      ],
+      "architecture": "Distributed search engine with Raft-based consensus. Master/replica architecture. Experimental clustering features.",
+      "code_quality": {
+        "testing": "adequate",
+        "documentation": "fair",
+        "maintenance": "minimal"
+      },
+      "usage_example": "Learn distributed search patterns and REST API design",
+      "limitations": [
+        "Not production-ready (experimental)",
+        "Slow development",
+        "Unstable distributed features"
+      ],
+      "alternatives": ["Quickwit (Apache 2.0)", "Custom Tantivy wrapper"],
+      "specific_files": [
+        "toshi-server/src/index.rs - Index management",
+        "toshi-raft/src/ - Consensus implementation",
+        "toshi-proto/src/ - Distributed protocols"
+      ],
+      "integration_potential": "LOW - Reference only, not production-ready"
+    }
+  ],
+  "technical_insights": {
+    "common_patterns": [
+      "Segment-based immutable architecture for concurrent access (Tantivy, Quickwit)",
+      "Writer-Serializer-Reader pattern for memory efficiency (Tantivy)",
+      "Broadcast channels for pub/sub (mini-redis, async-broadcast)",
+      "Trait-based abstraction for extensibility (text-splitter, bm25)",
+      "Memory-mapped files for efficient large data access (Tantivy)",
+      "Block compression for space efficiency (Tantivy posting lists)",
+      "Hierarchical semantic splitting (text-splitter)",
+      "Async-first design with tokio integration (mini-redis, flume)"
+    ],
+    "best_practices": [
+      "Use zero-copy operations with slices and memory-mapping",
+      "Implement trait-based abstractions for flexibility",
+      "Prefer immutable data structures for concurrent access",
+      "Use batch operations for better performance",
+      "Implement comprehensive error types with context",
+      "Provide both sync and async APIs where applicable",
+      "Use benchmarks for performance regression testing",
+      "Document architecture decisions (like Tantivy's ARCHITECTURE.md)",
+      "Time-mocking for deterministic async testing",
+      "Snapshot isolation for concurrent reads/writes"
+    ],
+    "pitfalls": [
+      "Avoid single-document updates in batch-oriented indexes",
+      "Don't clone large data structures unnecessarily",
+      "Avoid blocking operations in async contexts",
+      "Don't use global locks for high-contention resources",
+      "Avoid panics in library code - use Result types",
+      "Don't assume single-threaded access without documentation",
+      "Avoid memory leaks with long-lived subscriptions",
+      "Don't ignore backpressure in message queues"
+    ],
+    "emerging_trends": [
+      "Cloud-native architectures with object storage (Quickwit)",
+      "Hybrid search combining lexical and semantic (BM25 + vectors)",
+      "Python + Rust integration via PyO3 (NucliaDB pattern)",
+      "ONNX for cross-platform model deployment",
+      "Sparse + dense embeddings for better search",
+      "Reranking as second-stage retrieval",
+      "Candle framework gaining adoption for ML in Rust",
+      "Tree-sitter for language-aware code processing"
+    ]
+  },
+  "implementation_recommendations": [
+    {
+      "scenario": "Full-text search with BM25 ranking for RAG system",
+      "recommended_solution": "Tantivy as foundation + text-splitter for chunking + bm25 crate for sparse embeddings",
+      "rationale": "Tantivy is production-ready, MIT licensed, and provides all core search functionality. Text-splitter handles semantic chunking. BM25 crate enables hybrid search with existing vector store. All components are actively maintained and well-documented.",
+      "estimated_effort": "4-6 weeks",
+      "key_files_to_study": [
+        "tantivy/src/indexer/ - Segment management",
+        "tantivy/src/query/ - Query execution",
+        "text-splitter/src/splitter.rs - Chunking algorithm",
+        "bm25/src/embedder.rs - Sparse embeddings"
+      ]
+    },
+    {
+      "scenario": "Real-time pub/sub messaging system",
+      "recommended_solution": "Learn from mini-redis architecture, implement with Flume channels",
+      "rationale": "Mini-redis demonstrates proven async pub/sub patterns. Flume provides production-ready MPMC channels with zero unsafe code. Architecture is flexible enough to add persistence and pattern matching later.",
+      "estimated_effort": "2-4 weeks",
+      "key_files_to_study": [
+        "mini-redis/src/db.rs - Pub/sub state management",
+        "mini-redis/src/cmd/publish.rs - Publishing",
+        "mini-redis/src/cmd/subscribe.rs - Subscription handling",
+        "flume/src/lib.rs - MPMC implementation"
+      ]
+    },
+    {
+      "scenario": "Document processing pipeline for RAG",
+      "recommended_solution": "lopdf for PDF extraction + markdownify for conversion + text-splitter for chunking",
+      "rationale": "All components are MIT licensed and production-ready. lopdf handles PDF text extraction. Markdownify converts various formats. Text-splitter provides semantic chunking with tokenizer integration.",
+      "estimated_effort": "1-2 weeks",
+      "key_files_to_study": [
+        "lopdf/src/parser.rs - PDF parsing",
+        "text-splitter/src/markdown.rs - Markdown splitting",
+        "text-splitter/src/tokenizers.rs - Tokenization"
+      ]
+    },
+    {
+      "scenario": "Hybrid search with dense and sparse embeddings",
+      "recommended_solution": "Existing HNSW + Tantivy for BM25 + bm25 crate for sparse vectors",
+      "rationale": "Leverage existing vector search infrastructure. Add Tantivy for keyword search with BM25 scoring. Use bm25 crate to generate sparse embeddings for storage in vector database. Combine results with reciprocal rank fusion or weighted scoring.",
+      "estimated_effort": "3-4 weeks",
+      "key_files_to_study": [
+        "tantivy/src/collector/ - Result aggregation",
+        "bm25/src/scorer.rs - BM25 algorithm",
+        "Current HNSW implementation - Integration points"
+      ]
+    },
+    {
+      "scenario": "Embedding generation for semantic search",
+      "recommended_solution": "sentence-transformers-rs for primary embeddings + embed_anything for ONNX support",
+      "rationale": "sentence-transformers-rs provides familiar API from Python ecosystem. embed_anything offers ONNX runtime for model flexibility. Both support GPU acceleration. Can start with sentence-transformers-rs and add ONNX later.",
+      "estimated_effort": "2-3 weeks",
+      "key_files_to_study": [
+        "sentence-transformers-rs/src/model.rs - Model loading",
+        "sentence-transformers-rs/src/embedder.rs - Embedding generation",
+        "embed_anything examples - ONNX patterns"
+      ]
+    }
+  ],
+  "community_insights": {
+    "popular_solutions": [
+      "Tantivy is the de facto standard for full-text search in Rust",
+      "Tokio's mini-redis is the go-to reference for learning async patterns",
+      "Flume is preferred for safe MPMC channels over crossbeam by many",
+      "text-splitter is most widely used for RAG chunking in Rust",
+      "Candle is emerging as the leading Rust ML framework"
+    ],
+    "controversial_topics": [
+      "Whether to use Tantivy directly or build on Toshi/Quickwit",
+      "ONNX vs native Rust for model inference (performance vs flexibility)",
+      "Single-document updates in Tantivy (batch vs real-time trade-off)",
+      "Async vs sync channels for different use cases",
+      "License concerns with AGPLv3 projects like NucliaDB"
+    ],
+    "expert_opinions": [
+      "Tantivy maintainers: 'Tantivy is a library, not a server - build your own search engine on it'",
+      "Tokio team: 'mini-redis is for learning, not production use'",
+      "Quickwit team: 'Cloud storage as primary storage changes everything for distributed search'",
+      "Flume author: 'No unsafe code is a feature, not a limitation'",
+      "Community consensus: 'Rust + Python via PyO3 is the best of both worlds for ML'"
+    ]
+  }
+}

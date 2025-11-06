@@ -1,0 +1,75 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+// Parallel Breadth-First Search using frontier-based expansion
+// This shader processes one level of the BFS tree per dispatch
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+// Node distances (0 = source, MAX = unvisited)
+layout(set = 0, binding = 0) buffer Distances {
+    uint distances[];
+};
+
+// Edge list (CSR format start offsets)
+layout(set = 0, binding = 1) readonly buffer EdgeOffsets {
+    uint edge_offsets[];
+};
+
+// Edge destinations
+layout(set = 0, binding = 2) readonly buffer EdgeDestinations {
+    uint edge_dests[];
+};
+
+// Current frontier (nodes at current level)
+layout(set = 0, binding = 3) readonly buffer CurrentFrontier {
+    uint current_frontier[];
+};
+
+// Next frontier (nodes discovered at this level)
+layout(set = 0, binding = 4) buffer NextFrontier {
+    uint next_frontier[];
+};
+
+// Frontier sizes
+layout(set = 0, binding = 5) buffer FrontierSizes {
+    uint current_size;
+    uint next_size;
+};
+
+// Push constants
+layout(push_constant) uniform PushConstants {
+    uint node_count;
+    uint current_level;
+} push;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+
+    // Process current frontier
+    if (idx >= current_size) {
+        return;
+    }
+
+    uint current_node = current_frontier[idx];
+
+    // Get edge range for this node
+    uint edge_start = edge_offsets[current_node];
+    uint edge_end = (current_node + 1 < push.node_count)
+                    ? edge_offsets[current_node + 1]
+                    : edge_start;
+
+    // Explore neighbors
+    for (uint e = edge_start; e < edge_end; e++) {
+        uint neighbor = edge_dests[e];
+
+        // Check if unvisited (atomicCompSwap to avoid races)
+        uint old_dist = atomicCompSwap(distances[neighbor], 0xFFFFFFFF, push.current_level + 1);
+
+        // If we're the first to visit, add to next frontier
+        if (old_dist == 0xFFFFFFFF) {
+            uint frontier_pos = atomicAdd(next_size, 1);
+            next_frontier[frontier_pos] = neighbor;
+        }
+    }
+}
