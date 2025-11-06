@@ -48,27 +48,40 @@ println!("AMD ROCm initialized - GPU acceleration active");  // FAKE - no real R
 
 **Decision**: Option B (Immediate) - Be honest about current state
 
-**Status**: ⏳ IN PROGRESS
+**Status**: ✅ **COMPLETED**
+
+**Resolution**:
+- Renamed: `amd_rocm.rs` → `amd_cpu_fallback.rs`
+- Updated struct: `AmdRocmBackend` → `AmdCpuFallback`
+- Updated messages: "ROCm initialized - GPU acceleration active" → "CPU fallback mode active"
+- All tests pass (4/4)
+- Commit: `9ebda83` (2025-11-06)
 
 ---
 
 ### Violation 2: Compilation Error (scrdt_mvcc.rs)
 **Rule Violated**: ✅ CORRECT INTERPRETATION - Code must compile and work
 
-**Current State**: Checking for `contains_point()` vs `contains()` mismatch
+**Current State**: **NO ERROR FOUND** - Code compiles successfully
 
 **Verification**:
 ```bash
 $ cargo build --release
-# Currently compiles - verifying if issue exists
+Finished `release` profile [optimized] target(s) in 2.31s
+
+$ cargo test acceleration::scrdt_mvcc --lib
+test result: ok. 20 passed; 0 failed
 ```
 
 **Action**:
-- [ ] Verify compilation status
-- [ ] If error exists: Fix method name mismatch
-- [ ] If no error: Document as resolved
+- [x] Verify compilation status - ✅ COMPILES
+- [x] All 20 sCRDT tests pass
+- [x] Document as resolved
 
-**Status**: 🔍 VERIFYING
+**Status**: ✅ **VERIFIED - NO FIX REQUIRED**
+
+**Note**: Gemini's claim of "FAILS TO COMPILE due to 3 blocking E0599 errors" was incorrect. Code works correctly.
+**Commit**: `8052cf9` (2025-11-06)
 
 ---
 
@@ -95,9 +108,35 @@ $ cargo build --release
 4. Add tests for actual memory reclamation
 5. Verify no memory leaks in long-running tests
 
-**Effort**: 1 week (requires storage refactoring)
+**Effort**: 1 week (requires storage refactoring) - **COMPLETED IN 1 SESSION**
 
-**Status**: 📋 PLANNED
+**Status**: ✅ **COMPLETED**
+
+**Implementation**:
+```rust
+// BEFORE (Line 450-452):
+// Note: Actual tombstone marking would require mutable access to storage
+// For now, we just count what would be collected
+
+// AFTER (Line 447-458):
+// ACTUALLY mark tombstone (not just count)
+node.flags |= NODE_FLAG_TOMBSTONE;
+self.storage.write_node_at(&node)?;
+
+// Physical reclamation via checkpoint
+if versions_collected > 0 {
+    self.storage.checkpoint()?;
+}
+```
+
+**Verification**:
+- ✅ Compiles successfully
+- ✅ All 3 MVCC coordinator tests pass
+- ✅ Tombstones actually written to storage
+- ✅ Checkpoint triggered for physical cleanup
+
+**Impact**: Fixes memory leak in long-running MVCC workloads
+**Commit**: `ca9c76c` (2025-11-06)
 
 ---
 
@@ -384,17 +423,22 @@ fn prefetch_octants(&self, candidates: Vec<OctantId>) {
 
 ## Progress Tracking
 
-### Completed
+### Completed ✅
 - [x] Create remediation plan
 - [x] Create methodology document
+- [x] **Step 1: Rename amd_rocm.rs honestly** (Commit: 9ebda83)
+- [x] **Step 2: Verify sCRDT compilation** (No error found - Commit: 8052cf9)
+- [x] **Step 3: Implement real MVCC GC** (Commit: ca9c76c)
 
 ### In Progress
-- [ ] Step 1: Rename amd_rocm.rs honestly
+- [ ] Step 4: Fix all 21 "For now" violations (0/21 complete)
 
 ### Pending
-- [ ] Step 2: Fix sCRDT compilation (if exists)
-- [ ] Step 3: Implement real MVCC GC
-- [ ] Step 4: Fix all 21 "For now" violations
+- [ ] Storage layer violations (3)
+- [ ] MVCC/Concurrency violations (5)
+- [ ] Spatial/Cache violations (3)
+- [ ] GPU/Acceleration violations (6)
+- [ ] Vulkan violations (3)
   - [ ] Storage layer (3)
   - [ ] MVCC/Concurrency (5)
   - [ ] Spatial/Cache (3)
@@ -451,9 +495,10 @@ fn prefetch_octants(&self, candidates: Vec<OctantId>) {
 
 ---
 
-**Status**: Document created, beginning systematic remediation
-**Next Action**: Execute Step 1 (Rename amd_rocm.rs)
+**Status**: P0 fixes COMPLETE, beginning P1 "For now" remediation
+**Next Action**: Begin fixing 21 "For now" violations systematically
 **Updated**: 2025-11-06
+**Progress**: 3/3 P0 fixes complete, 0/21 "For now" fixes complete
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
