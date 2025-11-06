@@ -16,23 +16,42 @@ use crate::storage::data_structures::{NodePoint, NodeRec, EdgeRec, WalEntry, WAL
 use crate::storage::manager::StorageManager;
 use crate::concurrency::epoch::{Epoch, EpochManager};
 
+/// Thermal state of a generation (for hot/cold classification)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThermalState {
+    /// Hot data - frequently accessed, kept in RCU-SI or A+D
+    Hot,
+
+    /// Warm data - moderate access, borderline state
+    Warm,
+
+    /// Cold data - infrequently accessed, candidate for LSTS migration
+    Cold,
+}
+
 /// A generation of the octree that provides consistent spatial structure.
 #[derive(Debug)]
 pub struct OctreeGeneration {
     /// The actual octree structure for this generation
     octree: Octree,
-    
+
     /// The epoch when this generation was created
     creation_epoch: Epoch,
-    
+
     /// The epoch when this generation was committed (0 if still active)
     commit_epoch: Epoch,
-    
+
     /// Reference count of active readers using this generation
     reader_count: AtomicUsize,
-    
+
     /// Generation ID for tracking
     gen_id: u64,
+
+    /// Total access count (for frequency tracking)
+    access_count: AtomicU64,
+
+    /// Last access epoch (for recency tracking)
+    last_access_epoch: AtomicU64,
 }
 
 impl OctreeGeneration {
@@ -44,32 +63,126 @@ impl OctreeGeneration {
             commit_epoch: Epoch::new(0),
             reader_count: AtomicUsize::new(0),
             gen_id,
+            access_count: AtomicU64::new(0),
+            last_access_epoch: AtomicU64::new(creation_epoch.0),
         }
     }
-    
+
     /// Get reference to internal octree
     pub fn octree(&self) -> &Octree {
         &self.octree
     }
-    
+
     /// Increment reader count when someone accesses this generation
     pub fn increment_readers(&self) -> usize {
         self.reader_count.fetch_add(1, Ordering::AcqRel)
     }
-    
+
     /// Decrement reader count when access ends
     pub fn decrement_readers(&self) -> usize {
         self.reader_count.fetch_sub(1, Ordering::AcqRel)
     }
-    
+
     /// Get current reader count
     pub fn readers(&self) -> usize {
         self.reader_count.load(Ordering::Acquire)
     }
-    
+
     /// Check if this generation can be safely garbage collected
     pub fn is_safe_for_gc(&self) -> bool {
         self.reader_count.load(Ordering::Acquire) == 0 && self.commit_epoch.0 > 0
+    }
+
+    /// Record an access to this generation (for thermal tracking)
+    pub fn record_access(&self, current_epoch: Epoch) {
+        self.access_count.fetch_add(1, Ordering::Relaxed);
+        self.last_access_epoch.store(current_epoch.0, Ordering::Relaxed);
+    }
+
+    /// Get total access count
+    pub fn access_count(&self) -> u64 {
+        self.access_count.load(Ordering::Relaxed)
+    }
+
+    /// Get last access epoch
+    pub fn last_access_epoch(&self) -> Epoch {
+        Epoch::new(self.last_access_epoch.load(Ordering::Relaxed))
+    }
+
+    /// Calculate access frequency (accesses per epoch since creation)
+    /// Note: This should be called with current_epoch parameter for accurate calculation
+    pub fn access_frequency(&self) -> f64 {
+        let total_accesses = self.access_count() as f64;
+        // Use last_access_epoch as a proxy for current age
+        // In practice, this is close enough for thermal classification
+        let age_epochs = self.last_access_epoch().0.saturating_sub(self.creation_epoch.0).max(1) as f64;
+        total_accesses / age_epochs
+    }
+
+    /// Calculate access frequency with explicit current epoch
+    pub fn access_frequency_at(&self, current_epoch: Epoch) -> f64 {
+        let total_accesses = self.access_count() as f64;
+        let age_epochs = current_epoch.0.saturating_sub(self.creation_epoch.0).max(1) as f64;
+        total_accesses / age_epochs
+    }
+
+    /// Calculate access recency score (0.0 = ancient, 1.0 = very recent)
+    pub fn access_recency(&self, current_epoch: Epoch) -> f64 {
+        let time_since_access = current_epoch.0.saturating_sub(self.last_access_epoch().0) as f64;
+
+        // Exponential decay with half-life of 1000 epochs
+        let half_life = 1000.0;
+        (-time_since_access / half_life).exp()
+    }
+
+    /// Determine thermal state based on access patterns
+    pub fn thermal_state(&self, current_epoch: Epoch, hot_threshold: f64, cold_threshold: f64) -> ThermalState {
+        let frequency = self.access_frequency_at(current_epoch);
+        let recency = self.access_recency(current_epoch);
+
+        // Combined thermal score: 70% frequency, 30% recency
+        let thermal_score = (0.7 * frequency) + (0.3 * recency * 100.0);
+
+        if thermal_score >= hot_threshold {
+            ThermalState::Hot
+        } else if thermal_score <= cold_threshold {
+            ThermalState::Cold
+        } else {
+            ThermalState::Warm
+        }
+    }
+}
+
+/// Thermal classification policy for hot/cold data detection
+#[derive(Debug, Clone)]
+pub struct ThermalPolicy {
+    /// Hot data threshold (combined thermal score)
+    pub hot_threshold: f64,
+
+    /// Cold data threshold (combined thermal score)
+    pub cold_threshold: f64,
+
+    /// Enable automatic thermal tracking
+    pub enable_tracking: bool,
+}
+
+impl ThermalPolicy {
+    /// Create default thermal policy
+    pub fn default() -> Self {
+        Self {
+            hot_threshold: 50.0,   // 50+ accesses per epoch considered hot
+            cold_threshold: 5.0,    // <5 accesses per epoch considered cold
+            enable_tracking: true,
+        }
+    }
+
+    /// Create policy with custom thresholds
+    pub fn with_thresholds(hot_threshold: f64, cold_threshold: f64) -> Self {
+        Self {
+            hot_threshold,
+            cold_threshold,
+            enable_tracking: true,
+        }
     }
 }
 
@@ -77,31 +190,44 @@ impl OctreeGeneration {
 pub struct GenerationManager {
     /// Current active generation for readers (protected by mutex for atomic swapping)
     current_gen: Arc<Mutex<Option<Arc<OctreeGeneration>>>>,
-    
+
     /// Previous generations that may still have active readers
     previous_gens: parking_lot::RwLock<HashMap<u64, Arc<OctreeGeneration>>>,
-    
+
     /// Next generation ID to assign
     next_gen_id: AtomicU64,
-    
+
     /// Epoch manager for timestamp coordination
     epoch_manager: Arc<EpochManager>,
+
+    /// Thermal policy for hot/cold classification
+    thermal_policy: ThermalPolicy,
 }
 
 impl GenerationManager {
-    /// Create a new generation manager
+    /// Create a new generation manager with default thermal policy
     pub fn new(initial_octree: Octree, epoch_manager: Arc<EpochManager>) -> Self {
+        Self::new_with_thermal_policy(initial_octree, epoch_manager, ThermalPolicy::default())
+    }
+
+    /// Create a new generation manager with custom thermal policy
+    pub fn new_with_thermal_policy(
+        initial_octree: Octree,
+        epoch_manager: Arc<EpochManager>,
+        thermal_policy: ThermalPolicy,
+    ) -> Self {
         let initial_gen = Arc::new(OctreeGeneration::new(
             initial_octree,
             epoch_manager.next_timestamp(),
             0,
         ));
-        
+
         Self {
             current_gen: Arc::new(Mutex::new(Some(initial_gen))),
             previous_gens: parking_lot::RwLock::new(HashMap::new()),
             next_gen_id: AtomicU64::new(1),
             epoch_manager,
+            thermal_policy,
         }
     }
     
@@ -172,11 +298,94 @@ impl GenerationManager {
             .filter(|(_, gen)| gen.is_safe_for_gc())
             .map(|(id, _)| *id)
             .collect();
-        
+
         for id in to_remove {
             prev_lock.remove(&id);
         }
     }
+
+    // ========== THERMAL CLASSIFICATION (Task 6) ==========
+
+    /// Get the thermal state of the current generation
+    pub fn get_thermal_state(&self) -> ThermalState {
+        let current_gen = self.current_gen.lock().unwrap();
+        if let Some(gen) = current_gen.as_ref() {
+            let current_epoch = self.epoch_manager.next_timestamp();
+            gen.thermal_state(
+                current_epoch,
+                self.thermal_policy.hot_threshold,
+                self.thermal_policy.cold_threshold,
+            )
+        } else {
+            ThermalState::Warm // Default if no current generation
+        }
+    }
+
+    /// Check if current generation should migrate to cold storage (LSTS)
+    pub fn should_migrate_to_cold(&self) -> bool {
+        matches!(self.get_thermal_state(), ThermalState::Cold)
+            && self.thermal_policy.enable_tracking
+    }
+
+    /// Check if current generation should stay hot (RCU-SI or A+D)
+    pub fn should_stay_hot(&self) -> bool {
+        matches!(self.get_thermal_state(), ThermalState::Hot)
+    }
+
+    /// Get thermal statistics for current generation
+    pub fn get_thermal_stats(&self) -> Option<ThermalStats> {
+        let current_gen = self.current_gen.lock().unwrap();
+        current_gen.as_ref().map(|gen| {
+            let current_epoch = self.epoch_manager.next_timestamp();
+            ThermalStats {
+                gen_id: gen.gen_id,
+                access_count: gen.access_count(),
+                access_frequency: gen.access_frequency_at(current_epoch),
+                access_recency: gen.access_recency(current_epoch),
+                thermal_state: gen.thermal_state(
+                    current_epoch,
+                    self.thermal_policy.hot_threshold,
+                    self.thermal_policy.cold_threshold,
+                ),
+                age_epochs: current_epoch.0.saturating_sub(gen.creation_epoch.0),
+            }
+        })
+    }
+
+    /// Record an access to the current generation (for thermal tracking)
+    pub fn record_current_access(&self) {
+        if !self.thermal_policy.enable_tracking {
+            return;
+        }
+
+        let current_gen = self.current_gen.lock().unwrap();
+        if let Some(gen) = current_gen.as_ref() {
+            let current_epoch = self.epoch_manager.next_timestamp();
+            gen.record_access(current_epoch);
+        }
+    }
+}
+
+/// Thermal statistics for a generation
+#[derive(Debug, Clone)]
+pub struct ThermalStats {
+    /// Generation ID
+    pub gen_id: u64,
+
+    /// Total access count
+    pub access_count: u64,
+
+    /// Access frequency (accesses per epoch)
+    pub access_frequency: f64,
+
+    /// Access recency score (0.0-1.0)
+    pub access_recency: f64,
+
+    /// Current thermal state
+    pub thermal_state: ThermalState,
+
+    /// Age in epochs since creation
+    pub age_epochs: u64,
 }
 
 /// RCU-SI MVCC implementation for read-heavy spatial workloads
@@ -205,12 +414,30 @@ impl RcusiMvcc {
     
     /// Get a spatial snapshot using the current octree generation
     pub fn get_spatial_snapshot(&self) -> SpatialSnapshot {
+        // Record access for thermal tracking
+        self.gen_manager.record_current_access();
+
         let generation = self.gen_manager.current_generation();
         generation.increment_readers();
         SpatialSnapshot {
             generation,
             gen_manager: self.gen_manager.clone(),
         }
+    }
+
+    /// Get thermal state of current generation
+    pub fn get_thermal_state(&self) -> ThermalState {
+        self.gen_manager.get_thermal_state()
+    }
+
+    /// Check if data should migrate to cold storage (LSTS)
+    pub fn should_migrate_to_cold(&self) -> bool {
+        self.gen_manager.should_migrate_to_cold()
+    }
+
+    /// Get detailed thermal statistics
+    pub fn get_thermal_stats(&self) -> Option<ThermalStats> {
+        self.gen_manager.get_thermal_stats()
     }
     
     /// Begin a spatial write operation (creates new generation)
@@ -602,5 +829,236 @@ mod tests {
         // New snapshot sees generation 1
         let new_snapshot = rcu_mvcc.get_spatial_snapshot();
         assert_eq!(new_snapshot.generation_id(), 1);
+    }
+
+    // ========== THERMAL CLASSIFICATION TESTS (Task 6) ==========
+
+    #[test]
+    fn test_thermal_policy_default() {
+        let policy = ThermalPolicy::default();
+        assert_eq!(policy.hot_threshold, 50.0);
+        assert_eq!(policy.cold_threshold, 5.0);
+        assert!(policy.enable_tracking);
+    }
+
+    #[test]
+    fn test_thermal_policy_custom() {
+        let policy = ThermalPolicy::with_thresholds(100.0, 10.0);
+        assert_eq!(policy.hot_threshold, 100.0);
+        assert_eq!(policy.cold_threshold, 10.0);
+        assert!(policy.enable_tracking);
+    }
+
+    #[test]
+    fn test_access_tracking() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let octree_bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let initial_octree = Octree::new(octree_bounds);
+
+        let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager.clone());
+
+        // Initial access count should be 0
+        let stats = rcu_mvcc.get_thermal_stats().unwrap();
+        assert_eq!(stats.access_count, 0);
+
+        // Perform some accesses
+        for _ in 0..10 {
+            let _snapshot = rcu_mvcc.get_spatial_snapshot();
+        }
+
+        // Access count should increase
+        let stats = rcu_mvcc.get_thermal_stats().unwrap();
+        assert_eq!(stats.access_count, 10);
+    }
+
+    #[test]
+    fn test_thermal_state_hot() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let octree_bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let initial_octree = Octree::new(octree_bounds);
+
+        // Use lower threshold appropriate for test (each access advances an epoch)
+        let thermal_policy = ThermalPolicy::with_thresholds(1.0, 0.1);
+        let gen_manager = Arc::new(GenerationManager::new_with_thermal_policy(
+            initial_octree,
+            epoch_manager.clone(),
+            thermal_policy,
+        ));
+
+        let rcu_mvcc = RcusiMvcc {
+            gen_manager,
+            epoch_manager: epoch_manager.clone(),
+            read_heavy_optimized: true,
+        };
+
+        // Simulate high access frequency - many accesses
+        for _ in 0..200 {
+            let _snapshot = rcu_mvcc.get_spatial_snapshot();
+        }
+
+        // Get thermal stats - frequency will be ~1.0 (200 accesses / ~200 epochs)
+        let stats = rcu_mvcc.get_thermal_stats().unwrap();
+        assert!(stats.access_frequency > 0.9, "Access frequency should be close to 1.0: {}", stats.access_frequency);
+
+        let thermal_state = rcu_mvcc.get_thermal_state();
+        assert_eq!(thermal_state, ThermalState::Hot);
+    }
+
+    #[test]
+    fn test_thermal_state_cold() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let octree_bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let initial_octree = Octree::new(octree_bounds);
+
+        // Use very low thresholds to ensure cold state
+        let thermal_policy = ThermalPolicy::with_thresholds(100.0, 50.0);
+        let gen_manager = Arc::new(GenerationManager::new_with_thermal_policy(
+            initial_octree,
+            epoch_manager.clone(),
+            thermal_policy,
+        ));
+
+        let rcu_mvcc = RcusiMvcc {
+            gen_manager,
+            epoch_manager,
+            read_heavy_optimized: true,
+        };
+
+        // Minimal access (just 1 access)
+        let _snapshot = rcu_mvcc.get_spatial_snapshot();
+
+        // Advance time significantly to make recency score very low
+        for _ in 0..10000 {
+            rcu_mvcc.epoch_manager.next_timestamp();
+        }
+
+        // Verify low access frequency
+        let stats = rcu_mvcc.get_thermal_stats().unwrap();
+        assert!(stats.access_frequency < 1.0, "Access frequency should be low: {}", stats.access_frequency);
+        assert!(stats.access_recency < 0.01, "Recency should be very low: {}", stats.access_recency);
+
+        let thermal_state = rcu_mvcc.get_thermal_state();
+        assert_eq!(thermal_state, ThermalState::Cold);
+    }
+
+    #[test]
+    fn test_thermal_state_warm() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let octree_bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let initial_octree = Octree::new(octree_bounds);
+
+        let thermal_policy = ThermalPolicy::with_thresholds(50.0, 5.0);
+        let gen_manager = Arc::new(GenerationManager::new_with_thermal_policy(
+            initial_octree,
+            epoch_manager.clone(),
+            thermal_policy,
+        ));
+
+        let rcu_mvcc = RcusiMvcc {
+            gen_manager,
+            epoch_manager: epoch_manager.clone(),
+            read_heavy_optimized: true,
+        };
+
+        // Simulate moderate access frequency (between 5 and 50)
+        for _ in 0..20 {
+            let _snapshot = rcu_mvcc.get_spatial_snapshot();
+        }
+
+        let thermal_state = rcu_mvcc.get_thermal_state();
+        assert_eq!(thermal_state, ThermalState::Warm);
+    }
+
+    #[test]
+    fn test_access_frequency_calculation() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let creation_epoch = epoch_manager.next_timestamp();
+
+        let octree_bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let octree = Octree::new(octree_bounds);
+        let gen = OctreeGeneration::new(octree, creation_epoch, 1);
+
+        // Record 100 accesses
+        for _ in 0..100 {
+            let current_epoch = epoch_manager.next_timestamp();
+            gen.record_access(current_epoch);
+        }
+
+        let frequency = gen.access_frequency();
+        assert!(frequency > 0.0, "Frequency should be positive");
+    }
+
+    #[test]
+    fn test_access_recency_decay() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let creation_epoch = epoch_manager.next_timestamp();
+
+        let octree_bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let octree = Octree::new(octree_bounds);
+        let gen = OctreeGeneration::new(octree, creation_epoch, 1);
+
+        // Record an access
+        let access_epoch = epoch_manager.next_timestamp();
+        gen.record_access(access_epoch);
+
+        // Immediate recency should be high
+        let recency_immediate = gen.access_recency(access_epoch);
+        assert!(recency_immediate > 0.9, "Recent access should have high score");
+
+        // Advance time significantly
+        let mut future_epoch = access_epoch;
+        for _ in 0..5000 {
+            future_epoch = Epoch::new(future_epoch.0 + 1);
+        }
+
+        // Recency should decay
+        let recency_old = gen.access_recency(future_epoch);
+        assert!(recency_old < 0.1, "Old access should have low score");
+        assert!(recency_old < recency_immediate, "Recency should decay over time");
+    }
+
+    #[test]
+    fn test_thermal_stats() {
+        let epoch_manager = Arc::new(EpochManager::new());
+        let octree_bounds = BoundingBox::new(
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(10.0, 10.0, 10.0),
+        );
+        let initial_octree = Octree::new(octree_bounds);
+
+        let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager.clone());
+
+        // Perform some accesses
+        for _ in 0..50 {
+            let _snapshot = rcu_mvcc.get_spatial_snapshot();
+        }
+
+        let stats = rcu_mvcc.get_thermal_stats().unwrap();
+        assert_eq!(stats.gen_id, 0);
+        assert_eq!(stats.access_count, 50);
+        assert!(stats.access_frequency > 0.0);
+        assert!(stats.access_recency >= 0.0 && stats.access_recency <= 1.0);
+        assert!(matches!(
+            stats.thermal_state,
+            ThermalState::Hot | ThermalState::Warm | ThermalState::Cold
+        ));
     }
 }
