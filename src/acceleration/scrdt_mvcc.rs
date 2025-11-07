@@ -17,6 +17,11 @@ use crate::storage::manager::StorageManager;
 use crate::concurrency::epoch::{Epoch, EpochManager};
 use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
 
+// Transaction visibility constants
+const VERSION_UNCOMMITTED: u8 = 0;
+const VERSION_COMMITTED: u8 = 1;
+const VERSION_ABORTED: u8 = 2;
+
 /// Spatial CRDT state representing a replicable entity with spatial and semantic properties
 #[derive(Debug, Clone)]
 pub struct SpatialEntityState {
@@ -40,9 +45,15 @@ pub struct SpatialEntityState {
     
     /// Last update epoch
     pub update_epoch: Epoch,
-    
+
     /// Tombstone flag for soft deletion
     pub is_deleted: bool,
+
+    /// Transaction ID (0 = system/bootstrap)
+    pub tx_id: u64,
+
+    /// Visibility state (0=UNCOMMITTED, 1=COMMITTED, 2=ABORTED)
+    pub visibility: u8,
 }
 
 impl SpatialEntityState {
@@ -60,6 +71,8 @@ impl SpatialEntityState {
             creation_epoch: Epoch::new(0),
             update_epoch: Epoch::new(1),
             is_deleted: false,
+            tx_id: 0,           // System transaction
+            visibility: VERSION_COMMITTED,  // Default committed
         }
     }
     
@@ -413,23 +426,36 @@ impl EdgePartition {
     }
 }
 
+/// GC statistics for transaction cleanup
+#[derive(Debug, Clone)]
+pub struct GcStats {
+    pub versions_collected: usize,
+    pub bytes_reclaimed: usize,
+}
+
 /// Manager for spatial CRDT operations
 #[derive(Debug)]
 pub struct SpatialCrdtManager {
     /// Current states of spatial entities
     entity_states: RwLock<HashMap<u64, SpatialEntityState>>,
-    
+
     /// Spatial index for efficient location queries
     octree: RwLock<Octree>,
-    
+
     /// Spatial fences defining valid regions for each entity
     fences: RwLock<HashMap<u64, BoundingBox>>,
-    
+
     /// Replica identifier for this instance
     replica_id: String,
-    
+
     /// Epoch manager for MVCC coordination
     epoch_manager: Arc<EpochManager>,
+
+    /// Uncommitted states tracked by transaction ID (Task 43)
+    uncommitted_states: RwLock<HashMap<u64, Vec<SpatialEntityState>>>,
+
+    /// Aborted states tracked for garbage collection (Task 43)
+    aborted_states: RwLock<Vec<SpatialEntityState>>,
 }
 
 impl SpatialCrdtManager {
@@ -441,6 +467,8 @@ impl SpatialCrdtManager {
             fences: RwLock::new(HashMap::new()),
             replica_id,
             epoch_manager,
+            uncommitted_states: RwLock::new(HashMap::new()),
+            aborted_states: RwLock::new(Vec::new()),
         }
     }
     
@@ -463,10 +491,12 @@ impl SpatialCrdtManager {
         Ok(())
     }
     
-    /// Get an entity by ID
+    /// Get an entity by ID (with visibility filtering)
     pub fn get_entity(&self, entity_id: u64) -> Option<SpatialEntityState> {
         let states = self.entity_states.read();
-        states.get(&entity_id).cloned()
+        states.get(&entity_id)
+            .filter(|s| s.visibility == VERSION_COMMITTED)
+            .cloned()
     }
     
     /// Perform a fenced merge operation from another replica
@@ -619,6 +649,141 @@ impl SpatialCrdtManager {
     pub fn get_all_entities(&self) -> Vec<SpatialEntityState> {
         let states = self.entity_states.read();
         states.values().cloned().collect()
+    }
+
+    // ========== TRANSACTION API (Task 43) ==========
+
+    /// Create uncommitted CRDT state
+    pub fn create_version_uncommitted(&self, mut entity: SpatialEntityState) -> Result<()> {
+        // Validate spatial fence if present
+        if !entity.spatial_fence.contains(entity.position) {
+            anyhow::bail!("Entity position violates spatial fence");
+        }
+
+        entity.visibility = VERSION_UNCOMMITTED;
+
+        let mut uncommitted = self.uncommitted_states.write();
+        uncommitted.entry(entity.tx_id).or_insert_with(Vec::new).push(entity);
+        Ok(())
+    }
+
+    /// Publish transaction (make CRDT states visible with merge)
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        let mut uncommitted = self.uncommitted_states.write();
+        if let Some(states) = uncommitted.remove(&tx_id) {
+            drop(uncommitted);  // Release lock
+
+            // Apply states with CRDT merge semantics
+            for mut state in states {
+                state.visibility = VERSION_COMMITTED;
+                self.apply_committed_state(state)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Rollback transaction (mark CRDT states as aborted)
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        let mut uncommitted = self.uncommitted_states.write();
+        if let Some(mut states) = uncommitted.remove(&tx_id) {
+            // Mark as aborted
+            for state in &mut states {
+                state.visibility = VERSION_ABORTED;
+            }
+
+            // Store aborted states for GC
+            let mut aborted = self.aborted_states.write();
+            aborted.extend(states);
+        }
+        Ok(())
+    }
+
+    /// Garbage collect aborted CRDT states
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        let mut aborted = self.aborted_states.write();
+        let count = aborted.len();
+
+        // Calculate approximate bytes (rough estimate)
+        let bytes = count * std::mem::size_of::<SpatialEntityState>();
+
+        // Clear all aborted states
+        aborted.clear();
+
+        Ok(GcStats {
+            versions_collected: count,
+            bytes_reclaimed: bytes,
+        })
+    }
+
+    /// Query entities in spatial region (with visibility filtering)
+    pub fn query_spatial_region(&self, bounds: BoundingBox) -> Vec<SpatialEntityState> {
+        let states = self.entity_states.read();
+        let octree = self.octree.read();
+
+        // Get node IDs in region
+        let center = Vec3::new(
+            (bounds.min.x + bounds.max.x) / 2.0,
+            (bounds.min.y + bounds.max.y) / 2.0,
+            (bounds.min.z + bounds.max.z) / 2.0,
+        );
+        let radius = (bounds.max - bounds.min).length() / 2.0;
+        let points = octree.query_sphere(center, radius);
+
+        // Filter by visibility (only committed)
+        points.iter()
+            .filter_map(|p| states.get(&p.id))
+            .filter(|s| s.visibility == VERSION_COMMITTED)
+            .cloned()
+            .collect()
+    }
+
+    // ========== HELPER METHODS ==========
+
+    /// Apply a committed state with CRDT merge semantics (internal)
+    fn apply_committed_state(&self, state: SpatialEntityState) -> Result<()> {
+        let mut states = self.entity_states.write();
+        let mut octree = self.octree.write();
+
+        match states.get_mut(&state.entity_id) {
+            Some(existing) => {
+                // CRDT merge: apply if causally newer
+                if self.is_causally_newer(&state, existing) {
+                    // Merge version vectors
+                    for (replica, version) in &state.version_vector {
+                        let current = existing.version_vector.entry(replica.clone()).or_insert(0);
+                        *current = (*current).max(*version);
+                    }
+
+                    // Update position if within fence
+                    if existing.is_valid_position(state.position) {
+                        existing.position = state.position;
+                        existing.properties = state.properties;
+                        existing.update_epoch = state.update_epoch;
+                        existing.visibility = state.visibility;
+                        existing.tx_id = state.tx_id;
+
+                        // Update octree
+                        octree.insert(NodePoint {
+                            id: state.entity_id,
+                            x: state.position.x,
+                            y: state.position.y,
+                            z: state.position.z,
+                        });
+                    }
+                }
+            }
+            None => {
+                // New entity
+                octree.insert(NodePoint {
+                    id: state.entity_id,
+                    x: state.position.x,
+                    y: state.position.y,
+                    z: state.position.z,
+                });
+                states.insert(state.entity_id, state);
+            }
+        }
+        Ok(())
     }
 }
 
