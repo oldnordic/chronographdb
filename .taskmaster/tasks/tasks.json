@@ -782,7 +782,7 @@
         "id": 41,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (RCU-SI)",
         "description": "Extend RCU-SI coordinator with transaction semantics. Handle lock-free RCU pointer updates with transactional visibility. Coordinate generation publishing with transaction commit.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -799,25 +799,25 @@
           {
             "id": 1,
             "description": "Implement create_version_uncommitted() for RCU-SI",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 2,
             "description": "Implement publish() with RCU generation swap",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 5
           },
           {
             "id": 3,
             "description": "Implement rollback() for generation cleanup",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Implement gc_aborted_versions() with quiescent state GC",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           }
         ]
@@ -826,7 +826,7 @@
         "id": 42,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (LSTS-MVCC)",
         "description": "Extend LSTS-MVCC coordinator with transaction tracking. Implement visibility flags in log-structured store. Handle transaction-based filtering during historical queries.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -842,25 +842,25 @@
           {
             "id": 1,
             "description": "Implement create_version_uncommitted() for LSTS",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Implement publish() with log visibility updates",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Implement rollback() for log segment cleanup",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Implement gc_aborted_versions() with compaction integration",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -869,7 +869,7 @@
         "id": 43,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (sCRDT-MVCC)",
         "description": "Extend sCRDT-MVCC coordinator with transaction semantics for distributed writes. Handle CRDT merge with transactional visibility. Implement conflict-free visibility propagation.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -886,25 +886,25 @@
           {
             "id": 1,
             "description": "Implement create_version_uncommitted() for sCRDT",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Implement publish() with CRDT merge visibility",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 3,
             "description": "Implement rollback() for CRDT state cleanup",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Implement gc_aborted_versions() with merge tombstones",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           }
         ]
@@ -1042,7 +1042,7 @@
         "id": 47,
         "title": "Phase 2: Implement 2-Phase Commit Protocol in TransactionManager",
         "description": "Implement Phase 1 (Prepare): append BEGIN_TX, operation entries, validate conflicts. Implement Phase 2 (Commit): append COMMIT_TX, fsync WAL, call mvcc.publish(), update manifest. Handle abort path.",
-        "status": "pending",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 2: WAL Integration",
         "dependencies": [
@@ -1058,31 +1058,31 @@
           {
             "id": 1,
             "description": "Implement Phase 1 (Prepare): WAL writes without fsync",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 5
           },
           {
             "id": 2,
             "description": "Implement Phase 2 (Commit): fsync → publish → manifest",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 6
           },
           {
             "id": 3,
             "description": "Implement abort path: ABORT_TX → rollback MVCC",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 4,
             "description": "Add durability point validation (fsync before publish)",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 5,
             "description": "Update TransactionManager tests for WAL integration",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           }
         ]
@@ -1091,7 +1091,7 @@
         "id": 48,
         "title": "Phase 2: Integrate TransactionManager Operations with WAL Logging",
         "description": "Modify apply_operations() to append WAL entries for each operation with tx_id. Ensure operations are logged before storage writes. Maintain LSN ordering.",
-        "status": "pending",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 2: WAL Integration",
         "dependencies": [
@@ -1107,25 +1107,25 @@
           {
             "id": 1,
             "description": "Update apply_operations() to log NodeCreate operations",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Update apply_operations() to log EdgeCreate operations",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Update apply_operations() to log Delete operations",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 4,
             "description": "Implement LSN generation and ordering",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           }
         ]
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T13:55:10.414Z"
+      "updated": "2025-11-07T14:11:22.219Z"
     }
   }
 }

@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use parking_lot::{RwLock, Mutex};
 use crate::concurrency::epoch::{Epoch, EpochManager};
 use crate::storage::manager::StorageManager;
@@ -19,11 +20,60 @@ use crate::storage::data_structures::{
     WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
 };
 use crate::concurrency::delta::{DeltaBuffer, PendingOperation};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, Context};
 
 /// Unique transaction identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TransactionId(pub u64);
+
+/// Transaction-specific errors.
+///
+/// These errors represent different failure modes in the transaction lifecycle,
+/// each requiring different recovery strategies.
+#[derive(Debug, Clone)]
+pub enum TransactionError {
+    /// Fsync operation failed - transaction must be aborted.
+    /// This indicates durability cannot be guaranteed.
+    FsyncFailed(String),
+
+    /// MVCC publish operation failed after commit was logged.
+    /// Transaction is retryable on recovery as COMMIT_TX is in WAL.
+    PublishFailed(String),
+
+    /// WAL entry is corrupted and cannot be replayed.
+    CorruptedWalEntry(String),
+
+    /// Transaction validation failed (e.g., write-write conflict).
+    /// Transaction cannot commit and should be aborted.
+    ValidationFailed(String),
+
+    /// Transaction is in an invalid state for the requested operation.
+    InvalidState(String),
+}
+
+impl fmt::Display for TransactionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TransactionError::FsyncFailed(msg) => {
+                write!(f, "Fsync failed: {}", msg)
+            }
+            TransactionError::PublishFailed(msg) => {
+                write!(f, "MVCC publish failed: {}", msg)
+            }
+            TransactionError::CorruptedWalEntry(msg) => {
+                write!(f, "Corrupted WAL entry: {}", msg)
+            }
+            TransactionError::ValidationFailed(msg) => {
+                write!(f, "Transaction validation failed: {}", msg)
+            }
+            TransactionError::InvalidState(msg) => {
+                write!(f, "Invalid transaction state: {}", msg)
+            }
+        }
+    }
+}
+
+impl std::error::Error for TransactionError {}
 
 /// Write set tracking what entities a transaction has modified.
 #[derive(Debug, Clone, Default)]
@@ -213,11 +263,13 @@ impl TransactionManager {
             match other_meta.status {
                 TransactionStatus::Active | TransactionStatus::Committing => {
                     if write_set.conflicts_with(&other_meta.write_set) {
-                        return Err(anyhow!(
-                            "Transaction {:?} conflicts with transaction {:?}",
-                            tx_id,
-                            other_tx_id
-                        ));
+                        return Err(TransactionError::ValidationFailed(
+                            format!(
+                                "Transaction {:?} conflicts with transaction {:?}",
+                                tx_id,
+                                other_tx_id
+                            )
+                        ).into());
                     }
                 }
                 TransactionStatus::Committed | TransactionStatus::Aborted => {
@@ -302,7 +354,9 @@ impl TransactionManager {
 
             // Check transaction is in correct state
             if meta.status != TransactionStatus::Active {
-                return Err(anyhow!("Transaction {:?} is not active", tx_id));
+                return Err(TransactionError::InvalidState(
+                    format!("Transaction {:?} is not active (status: {:?})", tx_id, meta.status)
+                ).into());
             }
 
             // Validate no conflicts
@@ -337,7 +391,23 @@ impl TransactionManager {
         self.storage.append_wal_entry(&commit_entry)?;
 
         // CRITICAL: fsync before making changes visible
-        self.storage.sync_all()?;
+        // If this fails, abort the transaction immediately
+        if let Err(e) = self.storage.sync_all() {
+            // Fsync failed - we cannot guarantee durability
+            // Abort the transaction and clean up state
+            let mut meta = metadata.write();
+            meta.status = TransactionStatus::Aborted;
+
+            // Remove from active transactions
+            {
+                let mut active = self.active_transactions.write();
+                active.remove(&tx_id);
+            }
+
+            return Err(TransactionError::FsyncFailed(
+                format!("Transaction {:?} aborted due to fsync failure: {}", tx_id, e)
+            ).into());
+        }
 
         // Phase 2: Apply operations to storage
         let apply_result = self.apply_operations(&operations);
@@ -350,8 +420,19 @@ impl TransactionManager {
                     meta.status = TransactionStatus::Committed;
                 }
                 Err(e) => {
+                    // Apply failed AFTER COMMIT_TX was written and synced
+                    // This is a publish failure - transaction is retryable on recovery
                     meta.status = TransactionStatus::Aborted;
-                    return Err(anyhow!("Failed to apply operations: {}", e));
+
+                    // Remove from active transactions
+                    {
+                        let mut active = self.active_transactions.write();
+                        active.remove(&tx_id);
+                    }
+
+                    return Err(TransactionError::PublishFailed(
+                        format!("Transaction {:?} publish failed: {}", tx_id, e)
+                    ).into());
                 }
             }
         }
@@ -412,7 +493,9 @@ impl TransactionManager {
 
             // Check transaction is in correct state
             if meta.status == TransactionStatus::Committed {
-                return Err(anyhow!("Cannot abort committed transaction {:?}", tx_id));
+                return Err(TransactionError::InvalidState(
+                    format!("Cannot abort committed transaction {:?}", tx_id)
+                ).into());
             }
 
             // Mark as aborted
@@ -435,7 +518,8 @@ impl TransactionManager {
             lsn: abort_lsn,
         };
         self.storage.append_wal_entry(&abort_entry)?;
-        self.storage.sync_all()?; // Durably record abort
+        self.storage.sync_all()
+            .context("Failed to fsync abort transaction")?;
 
         // Remove from active transactions
         {
@@ -476,6 +560,11 @@ impl<'a> ManagedTransaction<'a> {
         self.tx_id
     }
 
+    /// Get the transaction ID (alias for test compatibility).
+    pub fn get_transaction_id(&self) -> TransactionId {
+        self.tx_id
+    }
+
     /// Get the snapshot epoch.
     pub fn snapshot_epoch(&self) -> Epoch {
         self.snapshot_epoch
@@ -487,7 +576,9 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+                return Err(TransactionError::InvalidState(
+                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
+                ).into());
             }
         }
 
@@ -508,7 +599,9 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+                return Err(TransactionError::InvalidState(
+                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
+                ).into());
             }
         }
 
@@ -529,7 +622,9 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+                return Err(TransactionError::InvalidState(
+                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
+                ).into());
             }
         }
 
@@ -550,7 +645,9 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(anyhow!("Transaction {:?} is not active", self.tx_id));
+                return Err(TransactionError::InvalidState(
+                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
+                ).into());
             }
         }
 
