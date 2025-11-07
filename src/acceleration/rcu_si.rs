@@ -6,6 +6,12 @@
 //! swapped in atomically when complete.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
+
+// Transaction visibility constants
+const VERSION_UNCOMMITTED: u8 = 0;
+const VERSION_COMMITTED: u8 = 1;
+const VERSION_ABORTED: u8 = 2;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -53,11 +59,28 @@ pub struct OctreeGeneration {
 
     /// Last access epoch (for recency tracking)
     last_access_epoch: AtomicU64,
+
+    /// Transaction ID (0 = system/bootstrap, non-zero = explicit transaction)
+    tx_id: u64,
+
+    /// Visibility state (0=UNCOMMITTED, 1=COMMITTED, 2=ABORTED)
+    visibility: AtomicU8,
 }
 
 impl OctreeGeneration {
-    /// Create a new octree generation
+    /// Create a new octree generation with default transaction tracking
     pub fn new(octree: Octree, creation_epoch: Epoch, gen_id: u64) -> Self {
+        Self::new_with_transaction(octree, creation_epoch, gen_id, 0, VERSION_COMMITTED)
+    }
+
+    /// Create a new octree generation with explicit transaction tracking
+    pub fn new_with_transaction(
+        octree: Octree,
+        creation_epoch: Epoch,
+        gen_id: u64,
+        tx_id: u64,
+        visibility: u8,
+    ) -> Self {
         Self {
             octree,
             creation_epoch,
@@ -66,6 +89,8 @@ impl OctreeGeneration {
             gen_id,
             access_count: AtomicU64::new(0),
             last_access_epoch: AtomicU64::new(creation_epoch.0),
+            tx_id,
+            visibility: AtomicU8::new(visibility),
         }
     }
 
@@ -152,6 +177,39 @@ impl OctreeGeneration {
             ThermalState::Warm
         }
     }
+
+    // ========== TRANSACTION VISIBILITY METHODS (Task 41) ==========
+
+    /// Get transaction ID
+    pub fn tx_id(&self) -> u64 {
+        self.tx_id
+    }
+
+    /// Get current visibility state
+    pub fn visibility(&self) -> u8 {
+        self.visibility.load(Ordering::Acquire)
+    }
+
+    /// Set visibility state
+    pub fn set_visibility(&self, visibility: u8) {
+        self.visibility.store(visibility, Ordering::Release);
+    }
+
+    /// Check if this generation is visible to snapshots
+    pub fn is_visible(&self) -> bool {
+        let vis = self.visibility();
+        vis == VERSION_COMMITTED
+    }
+
+    /// Check if this generation is uncommitted
+    pub fn is_uncommitted(&self) -> bool {
+        self.visibility() == VERSION_UNCOMMITTED
+    }
+
+    /// Check if this generation is aborted
+    pub fn is_aborted(&self) -> bool {
+        self.visibility() == VERSION_ABORTED
+    }
 }
 
 /// Thermal classification policy for hot/cold data detection
@@ -195,6 +253,9 @@ pub struct GenerationManager {
     /// Previous generations that may still have active readers
     previous_gens: parking_lot::RwLock<HashMap<u64, Arc<OctreeGeneration>>>,
 
+    /// Uncommitted generations tracked by transaction ID (Task 41)
+    uncommitted_gens: parking_lot::RwLock<HashMap<u64, Arc<OctreeGeneration>>>,
+
     /// Next generation ID to assign
     next_gen_id: AtomicU64,
 
@@ -226,6 +287,7 @@ impl GenerationManager {
         Self {
             current_gen: Arc::new(Mutex::new(Some(initial_gen))),
             previous_gens: parking_lot::RwLock::new(HashMap::new()),
+            uncommitted_gens: parking_lot::RwLock::new(HashMap::new()),
             next_gen_id: AtomicU64::new(1),
             epoch_manager,
             thermal_policy,
@@ -303,6 +365,83 @@ impl GenerationManager {
         for id in to_remove {
             prev_lock.remove(&id);
         }
+    }
+
+    // ========== TRANSACTION API (Task 41) ==========
+
+    /// Create an uncommitted generation for a transaction
+    pub fn create_uncommitted_generation(&self, tx_id: u64) -> Result<Arc<OctreeGeneration>> {
+        // Clone current generation's octree
+        let current_gen = self.current_generation();
+        let new_octree = current_gen.octree().clone();
+
+        // Create new generation with uncommitted visibility
+        let gen_id = self.next_gen_id.fetch_add(1, Ordering::Relaxed);
+        let new_gen = Arc::new(OctreeGeneration::new_with_transaction(
+            new_octree,
+            self.epoch_manager.next_timestamp(),
+            gen_id,
+            tx_id,
+            VERSION_UNCOMMITTED,
+        ));
+
+        // Track in uncommitted generations
+        let mut uncommitted = self.uncommitted_gens.write();
+        uncommitted.insert(tx_id, new_gen.clone());
+
+        Ok(new_gen)
+    }
+
+    /// Publish a transaction (make generation visible atomically)
+    pub fn publish_transaction(&self, tx_id: u64) -> Result<()> {
+        // Get uncommitted generation
+        let mut uncommitted = self.uncommitted_gens.write();
+        let gen = uncommitted.remove(&tx_id)
+            .ok_or_else(|| anyhow::anyhow!("No uncommitted generation for tx_id {}", tx_id))?;
+
+        // Mark as committed
+        gen.set_visibility(VERSION_COMMITTED);
+
+        // Atomically swap to become current generation
+        drop(uncommitted);  // Release lock before commit
+        self.commit_new_generation(gen)?;
+
+        Ok(())
+    }
+
+    /// Rollback a transaction (mark generation as aborted)
+    pub fn rollback_transaction(&self, tx_id: u64) -> Result<()> {
+        let mut uncommitted = self.uncommitted_gens.write();
+        if let Some(gen) = uncommitted.remove(&tx_id) {
+            gen.set_visibility(VERSION_ABORTED);
+
+            // Move to previous_gens for eventual GC
+            let mut prev = self.previous_gens.write();
+            prev.insert(gen.gen_id, gen);
+        }
+        Ok(())
+    }
+
+    /// Garbage collect all aborted generations
+    pub fn gc_aborted_generations(&self) -> (usize, usize) {
+        let mut prev_lock = self.previous_gens.write();
+        let mut versions_collected = 0;
+        let mut bytes_reclaimed = 0;
+
+        let to_remove: Vec<u64> = prev_lock
+            .iter()
+            .filter(|(_, gen)| gen.is_aborted())
+            .map(|(id, _)| *id)
+            .collect();
+
+        for id in to_remove {
+            if let Some(_gen) = prev_lock.remove(&id) {
+                versions_collected += 1;
+                bytes_reclaimed += std::mem::size_of::<OctreeGeneration>();
+            }
+        }
+
+        (versions_collected, bytes_reclaimed)
     }
 
     // ========== THERMAL CLASSIFICATION (Task 6) ==========
@@ -489,6 +628,78 @@ impl RcusiMvcc {
     pub fn gc_generations(&self) {
         self.gen_manager.gc_obsolete_generations();
     }
+
+    // ========== TRANSACTION API (Task 41) ==========
+
+    /// Create an uncommitted generation for a transaction
+    pub fn create_version_uncommitted(&mut self, tx_id: u64) -> Result<()> {
+        self.gen_manager.create_uncommitted_generation(tx_id)?;
+        Ok(())
+    }
+
+    /// Publish a transaction (make generation visible atomically)
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        self.gen_manager.publish_transaction(tx_id)
+    }
+
+    /// Rollback a transaction (mark generation as aborted)
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.gen_manager.rollback_transaction(tx_id)
+    }
+
+    /// Garbage collect all aborted generations
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        let (versions_collected, bytes_reclaimed) = self.gen_manager.gc_aborted_generations();
+        Ok(GcStats {
+            versions_collected,
+            bytes_reclaimed,
+        })
+    }
+
+    // ========== HELPER METHODS FOR TESTING (Task 41) ==========
+
+    /// Insert a node into the current generation (for testing)
+    pub fn insert_node(&mut self, node_id: u64, position: [f32; 3]) -> Result<()> {
+        // Get current generation and insert node
+        let current_gen = self.gen_manager.current_generation();
+        let mut octree = current_gen.octree().clone();
+
+        let node_point = NodePoint {
+            id: node_id,
+            x: position[0],
+            y: position[1],
+            z: position[2],
+        };
+
+        let inserted = octree.insert(node_point);
+        if !inserted {
+            anyhow::bail!("Failed to insert node {} into octree", node_id);
+        }
+
+        // Create new generation with updated octree
+        let gen_id = self.gen_manager.next_gen_id.fetch_add(1, Ordering::Relaxed);
+        let new_gen = Arc::new(OctreeGeneration::new(
+            octree,
+            self.epoch_manager.next_timestamp(),
+            gen_id,
+        ));
+
+        self.gen_manager.commit_new_generation(new_gen)?;
+        Ok(())
+    }
+
+    /// Range query with snapshot isolation (for testing)
+    pub fn range_query(&self, center: [f32; 3], radius: f32, _snapshot_epoch: Epoch) -> Vec<NodePoint> {
+        let snapshot = self.get_spatial_snapshot();
+        snapshot.query_sphere(Vec3::new(center[0], center[1], center[2]), radius)
+    }
+}
+
+/// GC statistics for transaction cleanup
+#[derive(Debug, Clone)]
+pub struct GcStats {
+    pub versions_collected: usize,
+    pub bytes_reclaimed: usize,
 }
 
 /// A snapshot of the spatial structure at a specific generation

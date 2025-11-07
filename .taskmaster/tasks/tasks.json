@@ -739,7 +739,7 @@
         "id": 40,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (A+D-MVCC)",
         "description": "Extend Anchor+Delta MVCC coordinator with transaction awareness. Handle anchor vs delta visibility coordination. Implement transactional delta application.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -755,25 +755,25 @@
           {
             "id": 1,
             "description": "Implement create_version_uncommitted() for A+D-MVCC",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Implement publish() with anchor/delta visibility coordination",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 3,
             "description": "Implement rollback() for delta cleanup",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Implement gc_aborted_versions() with delta management",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           }
         ]
@@ -782,7 +782,7 @@
         "id": 41,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (RCU-SI)",
         "description": "Extend RCU-SI coordinator with transaction semantics. Handle lock-free RCU pointer updates with transactional visibility. Coordinate generation publishing with transaction commit.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T12:51:48.804Z"
+      "updated": "2025-11-07T12:58:44.966Z"
     }
   }
 }
