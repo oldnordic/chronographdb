@@ -49,8 +49,10 @@ pub struct PropertyDelta {
     pub begin_ts: Epoch,
     /// End epoch (0 if current version)
     pub end_ts: Epoch,
-    /// Transaction ID
+    /// Transaction ID that created this delta (0 = system/bootstrap)
     pub tx_id: u64,
+    /// Version visibility state: VERSION_UNCOMMITTED(0), VERSION_COMMITTED(1), VERSION_ABORTED(2)
+    pub visibility: u8,
 }
 
 /// Anchor+Delta MVCC manager that separates stable anchors from versioned properties.
@@ -130,6 +132,7 @@ impl AdMvcc {
             begin_ts: current_epoch,
             end_ts: Epoch::new(0),  // Current version
             tx_id,
+            visibility: 1,
         };
         
         self.pending_deltas.push(new_delta.clone());
@@ -143,10 +146,24 @@ impl AdMvcc {
     
     /// Get the latest version of a node's properties with spatial consistency
     pub fn get_current_properties(&self, node_id: u64, snapshot_epoch: Epoch) -> Option<PropertyDelta> {
+        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED, VERSION_ABORTED};
+
         // Find the latest property version visible to this snapshot
         if let Some(deltas) = self.property_deltas.get(&node_id) {
             for delta in deltas.iter().rev() {
-                if delta.begin_ts <= snapshot_epoch && 
+                // Transaction visibility check (Task 40):
+                // Skip uncommitted and aborted deltas - they're never visible to snapshots
+                if delta.visibility == VERSION_UNCOMMITTED || delta.visibility == VERSION_ABORTED {
+                    continue;
+                }
+
+                // Only committed deltas can be visible
+                if delta.visibility != VERSION_COMMITTED {
+                    continue;
+                }
+
+                // MVCC temporal visibility check
+                if delta.begin_ts <= snapshot_epoch &&
                    (delta.end_ts.0 == 0 || delta.end_ts > snapshot_epoch) {
                     return Some(delta.clone());
                 }
@@ -194,6 +211,160 @@ impl AdMvcc {
             storage_manager.append_wal_entry(&wal_entry)?;
         }
         Ok(())
+    }
+
+    // ========== Transaction API Methods (Task 40) ==========
+
+    /// Create an uncommitted property delta (invisible to other transactions).
+    ///
+    /// This creates a versioned property update that remains invisible until publish() is called.
+    /// Anchors remain immutable - only properties (flags, weights) are versioned.
+    ///
+    /// # Arguments
+    /// * `node_id` - Node ID for the property delta
+    /// * `new_flags` - New property flags
+    /// * `new_weight` - New weight value
+    /// * `tx_id` - Transaction ID creating this delta
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    /// * `Err` if anchor doesn't exist
+    pub fn create_version_uncommitted(&mut self, node_id: u64, new_flags: u32, new_weight: f32, tx_id: u64) -> Result<()> {
+        use crate::storage::data_structures::VERSION_UNCOMMITTED;
+
+        // Verify anchor exists (anchors must be registered before property updates)
+        if !self.anchors.contains_key(&node_id) {
+            anyhow::bail!("Cannot create delta for non-existent anchor {}", node_id);
+        }
+
+        let current_epoch = self.epoch_manager.next_timestamp();
+
+        // Create uncommitted delta
+        let new_delta = PropertyDelta {
+            node_id,
+            flags: new_flags,
+            weight: new_weight,
+            begin_ts: current_epoch,
+            end_ts: Epoch::new(0),  // Current version
+            tx_id,
+            visibility: VERSION_UNCOMMITTED,  // Invisible to snapshots
+        };
+
+        // Add to property deltas (but don't close previous versions yet - that happens on publish)
+        let deltas = self.property_deltas.entry(node_id).or_insert_with(Vec::new);
+        deltas.push(new_delta);
+
+        Ok(())
+    }
+
+    /// Atomically publish all uncommitted deltas for a given transaction.
+    ///
+    /// This changes visibility from VERSION_UNCOMMITTED to VERSION_COMMITTED for all
+    /// deltas created by the specified transaction, making them visible to snapshots.
+    ///
+    /// # Arguments
+    /// * `tx_id` - Transaction ID whose deltas should be published
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    pub fn publish(&mut self, tx_id: u64) -> Result<()> {
+        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED};
+
+        let mut published_count = 0;
+
+        // Scan all property deltas for matching tx_id
+        for (_node_id, deltas) in self.property_deltas.iter_mut() {
+            for delta in deltas.iter_mut() {
+                if delta.tx_id == tx_id && delta.visibility == VERSION_UNCOMMITTED {
+                    // Atomically change visibility to committed
+                    delta.visibility = VERSION_COMMITTED;
+                    published_count += 1;
+                }
+            }
+        }
+
+        if published_count > 0 {
+            println!("A+D-MVCC: Published {} deltas for transaction {}", published_count, tx_id);
+        }
+
+        Ok(())
+    }
+
+    /// Rollback all uncommitted deltas for a given transaction.
+    ///
+    /// This changes visibility from VERSION_UNCOMMITTED to VERSION_ABORTED for all
+    /// deltas created by the specified transaction. Aborted deltas remain but are
+    /// invisible to all snapshots.
+    ///
+    /// # Arguments
+    /// * `tx_id` - Transaction ID whose deltas should be rolled back
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    pub fn rollback(&mut self, tx_id: u64) -> Result<()> {
+        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_ABORTED};
+
+        let mut aborted_count = 0;
+
+        // Scan all property deltas for matching tx_id
+        for (_node_id, deltas) in self.property_deltas.iter_mut() {
+            for delta in deltas.iter_mut() {
+                if delta.tx_id == tx_id && delta.visibility == VERSION_UNCOMMITTED {
+                    // Mark as aborted
+                    delta.visibility = VERSION_ABORTED;
+                    aborted_count += 1;
+                }
+            }
+        }
+
+        if aborted_count > 0 {
+            println!("A+D-MVCC: Aborted {} deltas for transaction {}", aborted_count, tx_id);
+        }
+
+        Ok(())
+    }
+
+    /// Garbage collect all aborted property deltas.
+    ///
+    /// This removes deltas with visibility=VERSION_ABORTED from the delta chains.
+    /// Unlike Tuple-MVCC which uses tombstones, A+D-MVCC can directly remove deltas
+    /// since they're stored in-memory HashMap structures.
+    ///
+    /// # Returns
+    /// * `GcStats` with count of collected deltas and bytes reclaimed
+    pub fn gc_aborted_versions(&mut self) -> Result<crate::mvcc::coordinator::GcStats> {
+        use crate::storage::data_structures::VERSION_ABORTED;
+
+        let mut versions_collected = 0;
+        let mut bytes_reclaimed = 0;
+
+        // Remove aborted deltas from all chains
+        for (_node_id, deltas) in self.property_deltas.iter_mut() {
+            let original_len = deltas.len();
+
+            // Retain only non-aborted deltas
+            deltas.retain(|delta| {
+                if delta.visibility == VERSION_ABORTED {
+                    versions_collected += 1;
+                    bytes_reclaimed += std::mem::size_of::<PropertyDelta>();
+                    false  // Remove aborted delta
+                } else {
+                    true  // Keep non-aborted delta
+                }
+            });
+        }
+
+        if versions_collected > 0 {
+            println!(
+                "A+D-MVCC GC: {} aborted deltas removed ({} bytes)",
+                versions_collected, bytes_reclaimed
+            );
+        }
+
+        Ok(crate::mvcc::coordinator::GcStats {
+            versions_collected,
+            bytes_reclaimed,
+        })
     }
 }
 

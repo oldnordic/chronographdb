@@ -690,7 +690,7 @@
         "id": 39,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (Tuple-MVCC)",
         "description": "Extend Tuple-MVCC coordinator with transaction-aware methods: create_version_uncommitted(), publish(), rollback(), gc_aborted_versions(). Implement version visibility checking in snapshot isolation.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -706,31 +706,31 @@
           {
             "id": 1,
             "description": "Implement create_version_uncommitted() for Tuple-MVCC",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Implement publish() to make versions visible atomically",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 3,
             "description": "Implement rollback() to remove uncommitted versions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Implement gc_aborted_versions() for cleanup",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 5,
             "description": "Update snapshot isolation to skip uncommitted versions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -739,7 +739,7 @@
         "id": 40,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (A+D-MVCC)",
         "description": "Extend Anchor+Delta MVCC coordinator with transaction awareness. Handle anchor vs delta visibility coordination. Implement transactional delta application.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T12:18:12.510Z"
+      "updated": "2025-11-07T12:51:48.804Z"
     }
   }
 }
