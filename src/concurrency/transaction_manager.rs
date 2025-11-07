@@ -5,13 +5,19 @@
 //! - Two-phase commit (validate then apply)
 //! - Rollback on failure
 //! - Concurrent transaction tracking
+//! - WAL integration for durability
 
 use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use parking_lot::{RwLock, Mutex};
 use crate::concurrency::epoch::{Epoch, EpochManager};
 use crate::storage::manager::StorageManager;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
+use crate::storage::data_structures::{
+    NodeRec, EdgeRec, WalEntry,
+    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
+    WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
+    WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
+};
 use crate::concurrency::delta::{DeltaBuffer, PendingOperation};
 use anyhow::{Result, anyhow};
 
@@ -105,11 +111,14 @@ pub struct TransactionManager {
     /// Epoch manager for timestamp generation.
     epoch_manager: Arc<EpochManager>,
 
-    /// Storage manager for persisting data.
+    /// Storage manager for persisting data (includes WAL).
     storage: Arc<StorageManager>,
 
     /// Counter for generating unique transaction IDs.
     next_tx_id: Mutex<u64>,
+
+    /// Counter for Log Sequence Numbers.
+    next_lsn: Mutex<u64>,
 
     /// Map of active transactions.
     active_transactions: RwLock<HashMap<TransactionId, Arc<RwLock<TransactionMetadata>>>>,
@@ -122,8 +131,17 @@ impl TransactionManager {
             epoch_manager,
             storage,
             next_tx_id: Mutex::new(1),
+            next_lsn: Mutex::new(1),
             active_transactions: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Allocate a new Log Sequence Number.
+    fn allocate_lsn(&self) -> u64 {
+        let mut lsn_counter = self.next_lsn.lock();
+        let lsn = *lsn_counter;
+        *lsn_counter += 1;
+        lsn
     }
 
     /// Begin a new transaction.
@@ -136,6 +154,25 @@ impl TransactionManager {
         };
 
         let start_epoch = self.epoch_manager.next_timestamp();
+
+        // Write BEGIN_TX to WAL
+        let lsn = self.allocate_lsn();
+        let begin_entry = WalEntry {
+            timestamp: start_epoch.as_u64(),
+            node_id: 0,
+            edge_dst: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            edge_w: 0.0,
+            entry_type: WAL_ENTRY_BEGIN_TX,
+            _padding: [0; 7],
+            tx_id: tx_id.0,
+            lsn,
+        };
+        self.storage.append_wal_entry(&begin_entry)?;
+        // Flush to make it observable (via sync_all)
+        self.storage.sync_all()?;
 
         let metadata = Arc::new(RwLock::new(TransactionMetadata {
             id: tx_id,
@@ -192,14 +229,74 @@ impl TransactionManager {
         Ok(())
     }
 
-    /// Commit a transaction (two-phase: validate then apply).
+    /// Convert a pending operation to a WAL entry.
+    fn operation_to_wal_entry(&self, op: &PendingOperation, tx_id: u64, lsn: u64) -> Result<WalEntry> {
+        let timestamp = self.epoch_manager.next_timestamp().as_u64();
+
+        Ok(match op {
+            PendingOperation::NodeCreate(node_op) => WalEntry {
+                timestamp,
+                node_id: node_op.node.id,
+                edge_dst: 0,
+                x: node_op.node.x,
+                y: node_op.node.y,
+                z: node_op.node.z,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_NODE_CREATE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+            PendingOperation::NodeDelete(node_op) => WalEntry {
+                timestamp,
+                node_id: node_op.node_id,
+                edge_dst: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_NODE_DELETE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+            PendingOperation::EdgeCreate(edge_op) => WalEntry {
+                timestamp,
+                node_id: edge_op.src_id,
+                edge_dst: edge_op.dst_id,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: edge_op.weight,
+                entry_type: WAL_ENTRY_EDGE_CREATE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+            PendingOperation::EdgeDelete(edge_op) => WalEntry {
+                timestamp,
+                node_id: edge_op.src_id,
+                edge_dst: edge_op.dst_id,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_EDGE_DELETE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+        })
+    }
+
+    /// Commit a transaction (two-phase: validate then apply with WAL durability).
     fn commit_transaction(
         &self,
         tx_id: TransactionId,
         metadata: &Arc<RwLock<TransactionMetadata>>,
         operations: Vec<PendingOperation>,
     ) -> Result<()> {
-        // Phase 1: Validation
+        // Phase 1: Validation + WAL Prepare
         {
             let mut meta = metadata.write();
 
@@ -215,7 +312,34 @@ impl TransactionManager {
             meta.status = TransactionStatus::Committing;
         }
 
-        // Phase 2: Apply operations
+        // Write operations to WAL (Phase 1 - no fsync yet)
+        for op in &operations {
+            let lsn = self.allocate_lsn();
+            let entry = self.operation_to_wal_entry(op, tx_id.0, lsn)?;
+            self.storage.append_wal_entry(&entry)?;
+        }
+
+        // Write COMMIT_TX and fsync (durability point)
+        let commit_lsn = self.allocate_lsn();
+        let commit_entry = WalEntry {
+            timestamp: self.epoch_manager.next_timestamp().as_u64(),
+            node_id: 0,
+            edge_dst: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            edge_w: 0.0,
+            entry_type: WAL_ENTRY_COMMIT_TX,
+            _padding: [0; 7],
+            tx_id: tx_id.0,
+            lsn: commit_lsn,
+        };
+        self.storage.append_wal_entry(&commit_entry)?;
+
+        // CRITICAL: fsync before making changes visible
+        self.storage.sync_all()?;
+
+        // Phase 2: Apply operations to storage
         let apply_result = self.apply_operations(&operations);
 
         // Update transaction status based on result
@@ -294,6 +418,24 @@ impl TransactionManager {
             // Mark as aborted
             meta.status = TransactionStatus::Aborted;
         }
+
+        // Write ABORT_TX to WAL and fsync
+        let abort_lsn = self.allocate_lsn();
+        let abort_entry = WalEntry {
+            timestamp: self.epoch_manager.next_timestamp().as_u64(),
+            node_id: 0,
+            edge_dst: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            edge_w: 0.0,
+            entry_type: WAL_ENTRY_ABORT_TX,
+            _padding: [0; 7],
+            tx_id: tx_id.0,
+            lsn: abort_lsn,
+        };
+        self.storage.append_wal_entry(&abort_entry)?;
+        self.storage.sync_all()?; // Durably record abort
 
         // Remove from active transactions
         {

@@ -999,7 +999,7 @@
         "id": 46,
         "title": "Phase 2: Extend WAL Entry Schema with Transaction Boundaries",
         "description": "Add WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX entry types. Add tx_id and lsn fields to WalEntry struct. Update WAL append/replay logic for new entry types.",
-        "status": "pending",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 2: WAL Integration",
         "dependencies": [
@@ -1015,25 +1015,25 @@
           {
             "id": 1,
             "description": "Add tx_id and lsn fields to WalEntry struct",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 2,
             "description": "Define BEGIN_TX, COMMIT_TX, ABORT_TX entry types",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 3,
             "description": "Update WAL append logic to handle new entry types",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Update WalEntry serialization for new fields",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T13:42:33.518Z"
+      "updated": "2025-11-07T13:55:10.414Z"
     }
   }
 }

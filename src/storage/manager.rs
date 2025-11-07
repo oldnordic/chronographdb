@@ -606,6 +606,11 @@ impl StorageManager {
         &self.epoch_manager
     }
 
+    /// Get the base path where storage files are located.
+    pub fn base_path(&self) -> &std::path::Path {
+        &self.base_path
+    }
+
     /// Acquire the manifest lock with recursive lock detection in debug builds.
     ///
     /// # Panics
@@ -1581,6 +1586,40 @@ impl StorageManager {
         } else {
             0
         }
+    }
+
+    /// Read all WAL entries for testing/verification purposes.
+    ///
+    /// Returns a vector of all WAL entries currently in the log.
+    pub fn read_wal_entries(&self) -> Result<Vec<WalEntry>> {
+        let wal_lock = self.wal.lock();
+        let header_size = std::mem::size_of::<WalHeader>();
+
+        if wal_lock.mmap.len() < header_size {
+            return Ok(Vec::new());
+        }
+
+        let header: WalHeader = *from_bytes(&wal_lock.mmap[0..header_size]);
+        let usable_bytes = header.logical_len as usize;
+        let entry_size = std::mem::size_of::<WalEntry>();
+
+        let mut entries = Vec::new();
+        let mut offset = 0;
+
+        while offset + entry_size <= usable_bytes {
+            let start = SEGMENT_HEADER_LEN + offset;
+            let end = start + entry_size;
+
+            if end > wal_lock.mmap.len() {
+                break;
+            }
+
+            let entry: WalEntry = *from_bytes(&wal_lock.mmap[start..end]);
+            entries.push(entry);
+            offset += entry_size;
+        }
+
+        Ok(entries)
     }
 
     /// Get the total number of nodes in storage (for GC scanning).
