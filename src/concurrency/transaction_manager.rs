@@ -261,6 +261,9 @@ impl TransactionManager {
                         flags: 0,
                         begin_ts: 0,
                         end_ts: 0,
+                        tx_id: 0,
+                        visibility: 1,
+                        _padding: [0; 7],
                     };
                     let edge_index = self.storage.append_edge_record(&edge_rec)
                         .map_err(|e| anyhow!("Failed to append edge: {}", e))?;
@@ -494,6 +497,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         tx.create_node(node).unwrap();
@@ -559,6 +565,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         let node2 = NodeRec {
@@ -570,6 +579,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         tx1.create_node(node1).unwrap();

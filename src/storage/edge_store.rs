@@ -42,8 +42,11 @@ impl EdgeStore {
             dst: dst_node_id,
             w: weight,
             flags: 0,
-            begin_ts: 0, 
+            begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         let edge_index = storage_manager.append_edge_record(&edge_rec)?;
         storage_manager.register_edge_for_node(src_node_id, edge_index)?;
@@ -128,6 +131,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         }
     }
 

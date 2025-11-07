@@ -643,7 +643,7 @@
         "id": 38,
         "title": "Phase 1: Extend Storage Format for Transaction Tracking",
         "description": "Add transaction ID and visibility state fields to NodeRec and EdgeRec structs. Update serialization/deserialization. NodeRec expands from 56→72 bytes. Ensure backward compatibility with existing data files.",
-        "status": "pending",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [],
@@ -655,33 +655,33 @@
         ],
         "subtasks": [
           {
-            "id": "38.1",
+            "id": 1,
             "description": "Add tx_id and visibility fields to NodeRec struct",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
-            "id": "38.2",
+            "id": 2,
             "description": "Add tx_id and visibility fields to EdgeRec struct",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
-            "id": "38.3",
+            "id": 3,
             "description": "Update bytemuck Pod/Zeroable traits for new fields",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
-            "id": "38.4",
+            "id": 4,
             "description": "Update storage manager to handle expanded record size",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
-            "id": "38.5",
+            "id": 5,
             "description": "Create migration logic for existing data files",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -704,31 +704,31 @@
         ],
         "subtasks": [
           {
-            "id": "39.1",
+            "id": 1,
             "description": "Implement create_version_uncommitted() for Tuple-MVCC",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "39.2",
+            "id": 2,
             "description": "Implement publish() to make versions visible atomically",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "39.3",
+            "id": 3,
             "description": "Implement rollback() to remove uncommitted versions",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "39.4",
+            "id": 4,
             "description": "Implement gc_aborted_versions() for cleanup",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "39.5",
+            "id": 5,
             "description": "Update snapshot isolation to skip uncommitted versions",
             "status": "pending",
             "estimatedHours": 3
@@ -753,25 +753,25 @@
         ],
         "subtasks": [
           {
-            "id": "40.1",
+            "id": 1,
             "description": "Implement create_version_uncommitted() for A+D-MVCC",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "40.2",
+            "id": 2,
             "description": "Implement publish() with anchor/delta visibility coordination",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "40.3",
+            "id": 3,
             "description": "Implement rollback() for delta cleanup",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "40.4",
+            "id": 4,
             "description": "Implement gc_aborted_versions() with delta management",
             "status": "pending",
             "estimatedHours": 4
@@ -797,25 +797,25 @@
         ],
         "subtasks": [
           {
-            "id": "41.1",
+            "id": 1,
             "description": "Implement create_version_uncommitted() for RCU-SI",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "41.2",
+            "id": 2,
             "description": "Implement publish() with RCU generation swap",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "41.3",
+            "id": 3,
             "description": "Implement rollback() for generation cleanup",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "41.4",
+            "id": 4,
             "description": "Implement gc_aborted_versions() with quiescent state GC",
             "status": "pending",
             "estimatedHours": 4
@@ -840,25 +840,25 @@
         ],
         "subtasks": [
           {
-            "id": "42.1",
+            "id": 1,
             "description": "Implement create_version_uncommitted() for LSTS",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "42.2",
+            "id": 2,
             "description": "Implement publish() with log visibility updates",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "42.3",
+            "id": 3,
             "description": "Implement rollback() for log segment cleanup",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "42.4",
+            "id": 4,
             "description": "Implement gc_aborted_versions() with compaction integration",
             "status": "pending",
             "estimatedHours": 3
@@ -884,25 +884,25 @@
         ],
         "subtasks": [
           {
-            "id": "43.1",
+            "id": 1,
             "description": "Implement create_version_uncommitted() for sCRDT",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "43.2",
+            "id": 2,
             "description": "Implement publish() with CRDT merge visibility",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "43.3",
+            "id": 3,
             "description": "Implement rollback() for CRDT state cleanup",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "43.4",
+            "id": 4,
             "description": "Implement gc_aborted_versions() with merge tombstones",
             "status": "pending",
             "estimatedHours": 4
@@ -927,19 +927,19 @@
         ],
         "subtasks": [
           {
-            "id": "44.1",
+            "id": 1,
             "description": "Define TransactionalMvcc trait with all methods",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "44.2",
+            "id": 2,
             "description": "Implement trait for all 5 MVCC coordinators",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "44.3",
+            "id": 3,
             "description": "Add documentation for per-mode semantics",
             "status": "pending",
             "estimatedHours": 2
@@ -964,31 +964,31 @@
         ],
         "subtasks": [
           {
-            "id": "45.1",
+            "id": 1,
             "description": "Create test suite for Tuple-MVCC transaction ops",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "45.2",
+            "id": 2,
             "description": "Create test suite for A+D-MVCC transaction ops",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "45.3",
+            "id": 3,
             "description": "Create test suite for RCU-SI transaction ops",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "45.4",
+            "id": 4,
             "description": "Create test suite for LSTS-MVCC transaction ops",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "45.5",
+            "id": 5,
             "description": "Create test suite for sCRDT-MVCC transaction ops",
             "status": "pending",
             "estimatedHours": 3
@@ -1013,25 +1013,25 @@
         ],
         "subtasks": [
           {
-            "id": "46.1",
+            "id": 1,
             "description": "Add tx_id and lsn fields to WalEntry struct",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "46.2",
+            "id": 2,
             "description": "Define BEGIN_TX, COMMIT_TX, ABORT_TX entry types",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "46.3",
+            "id": 3,
             "description": "Update WAL append logic to handle new entry types",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "46.4",
+            "id": 4,
             "description": "Update WalEntry serialization for new fields",
             "status": "pending",
             "estimatedHours": 3
@@ -1056,31 +1056,31 @@
         ],
         "subtasks": [
           {
-            "id": "47.1",
+            "id": 1,
             "description": "Implement Phase 1 (Prepare): WAL writes without fsync",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "47.2",
+            "id": 2,
             "description": "Implement Phase 2 (Commit): fsync → publish → manifest",
             "status": "pending",
             "estimatedHours": 6
           },
           {
-            "id": "47.3",
+            "id": 3,
             "description": "Implement abort path: ABORT_TX → rollback MVCC",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "47.4",
+            "id": 4,
             "description": "Add durability point validation (fsync before publish)",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "47.5",
+            "id": 5,
             "description": "Update TransactionManager tests for WAL integration",
             "status": "pending",
             "estimatedHours": 2
@@ -1105,25 +1105,25 @@
         ],
         "subtasks": [
           {
-            "id": "48.1",
+            "id": 1,
             "description": "Update apply_operations() to log NodeCreate operations",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "48.2",
+            "id": 2,
             "description": "Update apply_operations() to log EdgeCreate operations",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "48.3",
+            "id": 3,
             "description": "Update apply_operations() to log Delete operations",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "48.4",
+            "id": 4,
             "description": "Implement LSN generation and ordering",
             "status": "pending",
             "estimatedHours": 4
@@ -1147,25 +1147,25 @@
         ],
         "subtasks": [
           {
-            "id": "49.1",
+            "id": 1,
             "description": "Define TransactionError enum with all variants",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "49.2",
+            "id": 2,
             "description": "Implement fsync failure handling (abort transaction)",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "49.3",
+            "id": 3,
             "description": "Implement publish failure handling (retry on recovery)",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "49.4",
+            "id": 4,
             "description": "Add error tests for all failure scenarios",
             "status": "pending",
             "estimatedHours": 2
@@ -1190,19 +1190,19 @@
         ],
         "subtasks": [
           {
-            "id": "50.1",
+            "id": 1,
             "description": "Add TxManager to lock hierarchy enum",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "50.2",
+            "id": 2,
             "description": "Add debug assertions for lock order in commit path",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "50.3",
+            "id": 3,
             "description": "Update LOCK-ORDERING-POLICY.md documentation",
             "status": "pending",
             "estimatedHours": 2
@@ -1227,25 +1227,25 @@
         ],
         "subtasks": [
           {
-            "id": "51.1",
+            "id": 1,
             "description": "Implement commit queue for batching",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "51.2",
+            "id": 2,
             "description": "Implement batch fsync with timeout",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "51.3",
+            "id": 3,
             "description": "Implement atomic visibility for batched transactions",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "51.4",
+            "id": 4,
             "description": "Measure and document throughput improvements",
             "status": "pending",
             "estimatedHours": 2
@@ -1270,25 +1270,25 @@
         ],
         "subtasks": [
           {
-            "id": "52.1",
+            "id": 1,
             "description": "Test single transaction commit with WAL verification",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "52.2",
+            "id": 2,
             "description": "Test transaction abort with WAL cleanup",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "52.3",
+            "id": 3,
             "description": "Test concurrent transactions with WAL coordination",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "52.4",
+            "id": 4,
             "description": "Test group commit batching",
             "status": "pending",
             "estimatedHours": 2
@@ -1313,25 +1313,25 @@
         ],
         "subtasks": [
           {
-            "id": "53.1",
+            "id": 1,
             "description": "Implement WAL scanning from checkpoint",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "53.2",
+            "id": 2,
             "description": "Build transaction state map (Active/Committed/Aborted)",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "53.3",
+            "id": 3,
             "description": "Identify partial transactions (missing COMMIT_TX)",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "53.4",
+            "id": 4,
             "description": "Handle CRC validation and corruption detection",
             "status": "pending",
             "estimatedHours": 4
@@ -1356,31 +1356,31 @@
         ],
         "subtasks": [
           {
-            "id": "54.1",
+            "id": 1,
             "description": "Implement operation replay logic for committed txs",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "54.2",
+            "id": 2,
             "description": "Implement LSN ordering for replay",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "54.3",
+            "id": 3,
             "description": "Implement idempotent replay (check existing versions)",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "54.4",
+            "id": 4,
             "description": "Apply operations to storage manager",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "54.5",
+            "id": 5,
             "description": "Reconstruct MVCC versions with tx metadata",
             "status": "pending",
             "estimatedHours": 2
@@ -1405,25 +1405,25 @@
         ],
         "subtasks": [
           {
-            "id": "55.1",
+            "id": 1,
             "description": "Identify uncommitted transactions from tx map",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "55.2",
+            "id": 2,
             "description": "Call mvcc.rollback() for all 5 MVCC modes",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "55.3",
+            "id": 3,
             "description": "Remove uncommitted versions from storage",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "55.4",
+            "id": 4,
             "description": "Garbage collect transaction metadata",
             "status": "pending",
             "estimatedHours": 3
@@ -1448,19 +1448,19 @@
         ],
         "subtasks": [
           {
-            "id": "56.1",
+            "id": 1,
             "description": "Detect missing COMMIT_TX for active transactions",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "56.2",
+            "id": 2,
             "description": "Implement abort logic for incomplete transactions",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "56.3",
+            "id": 3,
             "description": "Create crash simulation test for fsync failure",
             "status": "pending",
             "estimatedHours": 4
@@ -1485,25 +1485,25 @@
         ],
         "subtasks": [
           {
-            "id": "57.1",
+            "id": 1,
             "description": "Detect committed transactions needing publish",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "57.2",
+            "id": 2,
             "description": "Reconstruct commit timestamp from COMMIT_TX entry",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "57.3",
+            "id": 3,
             "description": "Call mvcc.publish() to complete commit",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "57.4",
+            "id": 4,
             "description": "Create crash simulation test for post-fsync crash",
             "status": "pending",
             "estimatedHours": 3
@@ -1528,19 +1528,19 @@
         ],
         "subtasks": [
           {
-            "id": "58.1",
+            "id": 1,
             "description": "Add checkpoint LSN to manifest",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "58.2",
+            "id": 2,
             "description": "Update checkpoint after successful recovery",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "58.3",
+            "id": 3,
             "description": "Implement recovery from checkpoint LSN",
             "status": "pending",
             "estimatedHours": 4
@@ -1565,31 +1565,31 @@
         ],
         "subtasks": [
           {
-            "id": "59.1",
+            "id": 1,
             "description": "Test recovery with clean committed transactions",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "59.2",
+            "id": 2,
             "description": "Test recovery with uncommitted transactions",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "59.3",
+            "id": 3,
             "description": "Test idempotent recovery (run twice)",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "59.4",
+            "id": 4,
             "description": "Test recovery with partial WAL entries",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "59.5",
+            "id": 5,
             "description": "Test recovery with interleaved concurrent transactions",
             "status": "pending",
             "estimatedHours": 2
@@ -1614,43 +1614,43 @@
         ],
         "subtasks": [
           {
-            "id": "60.1",
+            "id": 1,
             "description": "Test crash before BEGIN_TX written",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "60.2",
+            "id": 2,
             "description": "Test crash after BEGIN_TX, before operations",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "60.3",
+            "id": 3,
             "description": "Test crash after operations, before COMMIT_TX",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "60.4",
+            "id": 4,
             "description": "Test crash during COMMIT_TX write",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "60.5",
+            "id": 5,
             "description": "Test crash during fsync",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "60.6",
+            "id": 6,
             "description": "Test crash after fsync, before MVCC publish",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "60.7",
+            "id": 7,
             "description": "Test crash after publish, before manifest update",
             "status": "pending",
             "estimatedHours": 3
@@ -1676,19 +1676,19 @@
         ],
         "subtasks": [
           {
-            "id": "61.1",
+            "id": 1,
             "description": "Test 2 transactions, 1 commits before crash",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "61.2",
+            "id": 2,
             "description": "Test 10 concurrent transactions, crash during commit storm",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "61.3",
+            "id": 3,
             "description": "Test interleaved commits and aborts with crash",
             "status": "pending",
             "estimatedHours": 5
@@ -1713,25 +1713,25 @@
         ],
         "subtasks": [
           {
-            "id": "62.1",
+            "id": 1,
             "description": "Verify committed data survives crash",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "62.2",
+            "id": 2,
             "description": "Verify uncommitted data absent after recovery",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "62.3",
+            "id": 3,
             "description": "Verify no phantom reads from aborted transactions",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "62.4",
+            "id": 4,
             "description": "Verify no lost updates from committed transactions",
             "status": "pending",
             "estimatedHours": 3
@@ -1756,25 +1756,25 @@
         ],
         "subtasks": [
           {
-            "id": "63.1",
+            "id": 1,
             "description": "Test empty transaction recovery",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "63.2",
+            "id": 2,
             "description": "Test large transaction (1000+ ops) recovery",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "63.3",
+            "id": 3,
             "description": "Test WAL full during commit",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "63.4",
+            "id": 4,
             "description": "Test corrupt WAL entry (CRC mismatch)",
             "status": "pending",
             "estimatedHours": 3
@@ -1799,25 +1799,25 @@
         ],
         "subtasks": [
           {
-            "id": "64.1",
+            "id": 1,
             "description": "Kani proof: publish() iff COMMIT_TX + fsync",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "64.2",
+            "id": 2,
             "description": "Kani proof: version visibility state machine",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "64.3",
+            "id": 3,
             "description": "Kani proof: no visibility without commit record",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "64.4",
+            "id": 4,
             "description": "Kani proof: LSN arithmetic safety",
             "status": "pending",
             "estimatedHours": 3
@@ -1843,25 +1843,25 @@
         ],
         "subtasks": [
           {
-            "id": "65.1",
+            "id": 1,
             "description": "Loom test: concurrent commit with shared entities",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "65.2",
+            "id": 2,
             "description": "Loom test: commit vs abort race",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "65.3",
+            "id": 3,
             "description": "Loom test: crash vs publish race",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "65.4",
+            "id": 4,
             "description": "Loom test: interleaved fsync operations",
             "status": "pending",
             "estimatedHours": 3
@@ -1886,25 +1886,25 @@
         ],
         "subtasks": [
           {
-            "id": "66.1",
+            "id": 1,
             "description": "Measure baseline transaction throughput (no WAL)",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "66.2",
+            "id": 2,
             "description": "Measure WAL overhead without group commit",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "66.3",
+            "id": 3,
             "description": "Measure WAL overhead with group commit",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "66.4",
+            "id": 4,
             "description": "Document performance metrics and improvements",
             "status": "pending",
             "estimatedHours": 3
@@ -1929,25 +1929,25 @@
         ],
         "subtasks": [
           {
-            "id": "67.1",
+            "id": 1,
             "description": "Benchmark recovery with 1,000 WAL entries",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "67.2",
+            "id": 2,
             "description": "Benchmark recovery with 10,000 WAL entries",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "67.3",
+            "id": 3,
             "description": "Benchmark recovery with 100,000 WAL entries",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "67.4",
+            "id": 4,
             "description": "Profile and optimize recovery bottlenecks",
             "status": "pending",
             "estimatedHours": 4
@@ -1972,25 +1972,25 @@
         ],
         "subtasks": [
           {
-            "id": "68.1",
+            "id": 1,
             "description": "Run all MVCC mode tests with WAL enabled",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "68.2",
+            "id": 2,
             "description": "Run mvcc_performance.rs benchmark with transactions",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "68.3",
+            "id": 3,
             "description": "Test cross-mode transactions (one tx, multiple modes)",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "68.4",
+            "id": 4,
             "description": "Verify all existing tests still pass",
             "status": "pending",
             "estimatedHours": 2
@@ -2014,31 +2014,31 @@
         ],
         "subtasks": [
           {
-            "id": "69.1",
+            "id": 1,
             "description": "Update LOCK-ORDERING-POLICY.md with Transaction→WAL hierarchy",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "69.2",
+            "id": 2,
             "description": "Create WAL-MVCC-TRANSACTION-ARCHITECTURE.md",
             "status": "pending",
             "estimatedHours": 5
           },
           {
-            "id": "69.3",
+            "id": 3,
             "description": "Create CRASH-RECOVERY-PROTOCOL.md with 3-phase details",
             "status": "pending",
             "estimatedHours": 4
           },
           {
-            "id": "69.4",
+            "id": 4,
             "description": "Update 03-Storage-Engine-Architecture.md with transactions",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "69.5",
+            "id": 5,
             "description": "Update 24-USER-MANUAL.md with transaction examples",
             "status": "pending",
             "estimatedHours": 2
@@ -2063,25 +2063,25 @@
         ],
         "subtasks": [
           {
-            "id": "70.1",
+            "id": 1,
             "description": "Run complete test suite and collect results",
             "status": "pending",
             "estimatedHours": 3
           },
           {
-            "id": "70.2",
+            "id": 2,
             "description": "Validate all functional acceptance criteria",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "70.3",
+            "id": 3,
             "description": "Validate all performance acceptance criteria",
             "status": "pending",
             "estimatedHours": 2
           },
           {
-            "id": "70.4",
+            "id": 4,
             "description": "Create production readiness report and sign-off",
             "status": "pending",
             "estimatedHours": 1
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T01:06:03.244Z"
+      "updated": "2025-11-07T12:15:09.073Z"
     }
   }
 }

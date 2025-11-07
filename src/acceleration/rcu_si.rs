@@ -636,6 +636,9 @@ impl ModeSnapshot for RcuModeSnapshot {
                 flags: 0,
                 begin_ts: self.creation_epoch.0,
                 end_ts: u64::MAX,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             })
         } else {
             Err(anyhow::anyhow!("Node {} not found in RCU-SI snapshot", node_id))

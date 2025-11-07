@@ -1209,6 +1209,9 @@ impl StorageManager {
                     flags: 0,
                     begin_ts: 0,
                     end_ts: 0,
+                    tx_id: 0,
+                    visibility: 1,
+                    _padding: [0; 7],
                 },
             };
 
@@ -1417,6 +1420,9 @@ impl StorageManager {
                         flags: 0,
                         begin_ts: 0,
                         end_ts: 0,
+                        tx_id: 0,
+                        visibility: 1,
+                        _padding: [0; 7],
                     };
 
                     self.write_node_from_wal(&node_rec)
@@ -1443,6 +1449,9 @@ impl StorageManager {
                             flags: 0,
                             begin_ts: 0,
                             end_ts: 0,
+                            tx_id: 0,
+                            visibility: 1,
+                            _padding: [0; 7],
                         };
 
                         let edge_index = self.append_edge_record(&edge_rec)
@@ -1635,6 +1644,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         }
     }
 
@@ -1682,6 +1694,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         let index = manager

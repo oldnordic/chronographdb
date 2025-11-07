@@ -644,6 +644,9 @@ impl ModeSnapshot for AdMvccSnapshot {
             flags: properties.as_ref().map(|p| p.flags).unwrap_or(0),
             begin_ts: anchor.anchor_epoch.as_u64(),
             end_ts: properties.as_ref().map(|p| p.end_ts.as_u64()).unwrap_or(0),
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         }))
     }
 
@@ -729,6 +732,9 @@ impl ModeSnapshot for RcuSiSnapshot {
                 flags: 0,
                 begin_ts: self.snapshot.creation_epoch().as_u64(),
                 end_ts: u64::MAX,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             }))
         } else {
             Ok(None)
@@ -881,6 +887,9 @@ impl ModeSnapshot for ScrdtSnapshot {
                 flags: 0,
                 begin_ts: entity.creation_epoch.as_u64(),
                 end_ts: entity.update_epoch.as_u64(),
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             }))
         } else {
             Ok(None)

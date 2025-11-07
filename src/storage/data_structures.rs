@@ -23,7 +23,12 @@ pub struct NodeRec {
     // MVCC fields for Tuple-MVCC
     pub begin_ts: u64,  // Transaction timestamp when this version was created
     pub end_ts: u64,    // Transaction timestamp when this version was superseded (0 = current)
+    // Transaction tracking fields (Phase 1: WAL-MVCC Integration)
+    pub tx_id: u64,         // Transaction ID that created this version (0 = system/bootstrap)
+    pub visibility: u8,     // VERSION_UNCOMMITTED(0), VERSION_COMMITTED(1), VERSION_ABORTED(2)
+    pub _padding: [u8; 7],  // Padding for 8-byte alignment (Pod trait requirement)
 }
+// Size: 72 bytes (was 56 bytes, increased by 16 bytes for transaction tracking)
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -34,7 +39,12 @@ pub struct EdgeRec {
     // MVCC fields for Tuple-MVCC
     pub begin_ts: u64,  // Transaction timestamp when this version was created
     pub end_ts: u64,    // Transaction timestamp when this version was superseded (0 = current)
+    // Transaction tracking fields (Phase 1: WAL-MVCC Integration)
+    pub tx_id: u64,         // Transaction ID that created this version (0 = system/bootstrap)
+    pub visibility: u8,     // VERSION_UNCOMMITTED(0), VERSION_COMMITTED(1), VERSION_ABORTED(2)
+    pub _padding: [u8; 7],  // Padding for 8-byte alignment (Pod trait requirement)
 }
+// Size: 48 bytes (was 32 bytes, increased by 16 bytes for transaction tracking)
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -60,6 +70,11 @@ pub const WAL_ENTRY_PROPERTY_UPDATE: u8 = 5;
 
 pub const NODE_FLAG_TOMBSTONE: u32 = 0x1;
 pub const EDGE_FLAG_TOMBSTONE: u32 = 0x1;
+
+// Version visibility states for transaction tracking
+pub const VERSION_UNCOMMITTED: u8 = 0;  // Created by active transaction, invisible to others
+pub const VERSION_COMMITTED: u8 = 1;    // Committed, visible to snapshots >= commit_ts
+pub const VERSION_ABORTED: u8 = 2;      // Rolled back, should be GC'd
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

@@ -236,6 +236,9 @@ impl ModeSnapshot for AdModeSnapshot {
             flags: props.map(|p| p.flags).unwrap_or(0),
             begin_ts: anchor.anchor_epoch.0,
             end_ts: props.map(|p| p.end_ts.0).unwrap_or(u64::MAX),
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         })
     }
 

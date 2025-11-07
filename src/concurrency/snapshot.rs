@@ -271,6 +271,9 @@ impl Transaction {
                         flags: 0,
                         begin_ts: 0,
                         end_ts: 0,
+                        tx_id: 0,
+                        visibility: 1,
+                        _padding: [0; 7],
                     };
                     if let Ok(edge_index) = self.snapshot.storage.append_edge_record(&edge_rec) {
                         if self.snapshot.storage.register_edge_for_node(edge_op.src_id, edge_index).is_err() {
@@ -380,6 +383,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         
         transaction.create_node(node);

@@ -772,6 +772,9 @@ impl ModeSnapshot for ScrdtModeSnapshot {
             flags: if entity.is_deleted { 1 } else { 0 },
             begin_ts: entity.creation_epoch.0,
             end_ts: if entity.is_deleted { entity.update_epoch.0 } else { u64::MAX },
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         })
     }
 

@@ -748,6 +748,9 @@ pub fn build_store() -> anyhow::Result<Store> {
                 flags: 0,
                 begin_ts: 0,
                 end_ts: 0,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             });
         }
         if i == 0 {
@@ -757,6 +760,9 @@ pub fn build_store() -> anyhow::Result<Store> {
                 flags: 0,
                 begin_ts: 0,
                 end_ts: 0,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             });
         }
         // Add edge to distant node 7
@@ -767,6 +773,9 @@ pub fn build_store() -> anyhow::Result<Store> {
                 flags: 0,
                 begin_ts: 0,
                 end_ts: 0,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             });
         }
         adj.insert(i as u64, node_edges);
@@ -862,6 +871,9 @@ pub fn build_store() -> anyhow::Result<Store> {
                 flags: 0,
                 begin_ts: 0,
                 end_ts: 0,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             };
 
             eprintln!("[DEBUG] about to call node_store.append()");
