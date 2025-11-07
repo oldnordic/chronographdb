@@ -17,6 +17,18 @@ use crate::storage::manager::StorageManager;
 use crate::concurrency::epoch::{Epoch, EpochManager};
 use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
 
+/// Visibility constants for transaction states
+const VERSION_UNCOMMITTED: u8 = 0;
+const VERSION_COMMITTED: u8 = 1;
+const VERSION_ABORTED: u8 = 2;
+
+/// GC statistics for transaction cleanup
+#[derive(Debug, Clone)]
+pub struct GcStats {
+    pub versions_collected: usize,
+    pub bytes_reclaimed: usize,
+}
+
 /// A temporal slice containing data from a specific epoch range
 #[derive(Debug)]
 pub struct TemporalSlice {
@@ -133,6 +145,8 @@ pub enum LogOperation {
         node_id: u64,
         node: NodeRec,
         epoch: Epoch,
+        tx_id: u64,
+        visibility: u8,
     },
     /// Edge creation/update
     EdgeWrite {
@@ -140,17 +154,23 @@ pub enum LogOperation {
         dst_id: u64,
         edge: EdgeRec,
         epoch: Epoch,
+        tx_id: u64,
+        visibility: u8,
     },
     /// Node deletion (tombstone)
     NodeDelete {
         node_id: u64,
         epoch: Epoch,
+        tx_id: u64,
+        visibility: u8,
     },
     /// Edge deletion (tombstone)
     EdgeDelete {
         src_id: u64,
         dst_id: u64,
         epoch: Epoch,
+        tx_id: u64,
+        visibility: u8,
     },
 }
 
@@ -270,6 +290,12 @@ pub struct TemporalSliceManager {
 
     /// Spatial bounds for slice octrees
     octree_bounds: BoundingBox,
+
+    /// Uncommitted operations tracked by transaction ID
+    uncommitted_ops: parking_lot::RwLock<HashMap<u64, Vec<LogOperation>>>,
+
+    /// Aborted operations tracked for GC
+    aborted_ops: parking_lot::RwLock<Vec<LogOperation>>,
 }
 
 impl TemporalSliceManager {
@@ -284,6 +310,8 @@ impl TemporalSliceManager {
             epoch_manager,
             next_slice_id: AtomicU64::new(0),
             octree_bounds,
+            uncommitted_ops: parking_lot::RwLock::new(HashMap::new()),
+            aborted_ops: parking_lot::RwLock::new(Vec::new()),
         }
     }
     
@@ -476,14 +504,19 @@ impl TemporalSliceManager {
         // Sort operations by epoch for replay
         all_operations.sort_by_key(|op| op.epoch());
 
-        // Apply operations to the new slice
+        // Apply operations to the new slice (only committed operations)
         for operation in all_operations {
             match operation {
-                LogOperation::NodeWrite { node, .. } => {
-                    new_slice.add_node(node)?;
+                LogOperation::NodeWrite { node, visibility, .. } => {
+                    // Only merge committed operations
+                    if visibility == VERSION_COMMITTED {
+                        new_slice.add_node(node)?;
+                    }
                 }
-                LogOperation::EdgeWrite { src_id, dst_id, edge, .. } => {
-                    new_slice.add_edge(src_id, dst_id, edge)?;
+                LogOperation::EdgeWrite { src_id, dst_id, edge, visibility, .. } => {
+                    if visibility == VERSION_COMMITTED {
+                        new_slice.add_edge(src_id, dst_id, edge)?;
+                    }
                 }
                 // Note: Deletions are handled implicitly by not including deleted items
                 LogOperation::NodeDelete { .. } => {}
@@ -561,6 +594,148 @@ impl TemporalSliceManager {
 
         // Return efficiency (1.0 - overlap_ratio)
         (1.0 - overlap_ratio).max(0.0).min(1.0)
+    }
+
+    // ========== TRANSACTION API (Task 42) ==========
+
+    /// Create uncommitted log operation
+    pub fn create_version_uncommitted(&self, node: NodeRec, epoch: Epoch) -> Result<()> {
+        let operation = LogOperation::NodeWrite {
+            node_id: node.id,
+            node,
+            epoch,
+            tx_id: node.tx_id,
+            visibility: VERSION_UNCOMMITTED,
+        };
+
+        let mut uncommitted = self.uncommitted_ops.write();
+        uncommitted.entry(node.tx_id).or_insert_with(Vec::new).push(operation);
+        Ok(())
+    }
+
+    /// Publish transaction (make operations visible)
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        let mut uncommitted = self.uncommitted_ops.write();
+        if let Some(operations) = uncommitted.remove(&tx_id) {
+            drop(uncommitted); // Release lock
+
+            // Apply operations to appropriate slices/logs
+            for mut operation in operations {
+                // Update visibility to COMMITTED and apply to slice
+                match &mut operation {
+                    LogOperation::NodeWrite { visibility, node, epoch, .. } => {
+                        *visibility = VERSION_COMMITTED;
+                        // Update node visibility
+                        let mut updated_node = *node;
+                        updated_node.visibility = VERSION_COMMITTED;
+
+                        // Write to slice
+                        let slice = self.get_or_create_current_slice(*epoch)?;
+                        slice.add_node(updated_node)?;
+                    }
+                    LogOperation::EdgeWrite { visibility, src_id, dst_id, edge, epoch, .. } => {
+                        *visibility = VERSION_COMMITTED;
+                        // Update edge and write to slice
+                        let slice = self.get_or_create_current_slice(*epoch)?;
+                        slice.add_edge(*src_id, *dst_id, *edge)?;
+                    }
+                    LogOperation::NodeDelete { visibility, .. } => {
+                        *visibility = VERSION_COMMITTED;
+                        // Node deletes are handled by visibility filtering
+                    }
+                    LogOperation::EdgeDelete { visibility, .. } => {
+                        *visibility = VERSION_COMMITTED;
+                        // Edge deletes are handled by visibility filtering
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Rollback transaction (mark operations as aborted)
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        let mut uncommitted = self.uncommitted_ops.write();
+        if let Some(operations) = uncommitted.remove(&tx_id) {
+            // Mark as aborted and store for GC
+            let mut aborted = self.aborted_ops.write();
+            for mut operation in operations {
+                // Update visibility to ABORTED
+                match &mut operation {
+                    LogOperation::NodeWrite { visibility, .. } => {
+                        *visibility = VERSION_ABORTED;
+                    }
+                    LogOperation::EdgeWrite { visibility, .. } => {
+                        *visibility = VERSION_ABORTED;
+                    }
+                    LogOperation::NodeDelete { visibility, .. } => {
+                        *visibility = VERSION_ABORTED;
+                    }
+                    LogOperation::EdgeDelete { visibility, .. } => {
+                        *visibility = VERSION_ABORTED;
+                    }
+                }
+                aborted.push(operation);
+            }
+        }
+        Ok(())
+    }
+
+    /// Garbage collect aborted operations
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        let mut aborted = self.aborted_ops.write();
+        let versions_collected = aborted.len();
+        let bytes_reclaimed = versions_collected * std::mem::size_of::<LogOperation>();
+
+        // Clear aborted operations
+        aborted.clear();
+
+        Ok(GcStats {
+            versions_collected,
+            bytes_reclaimed,
+        })
+    }
+
+    // ========== HELPER METHODS FOR TESTING (Task 42) ==========
+
+    /// Write a committed node to a temporal slice
+    pub fn write_node(&self, node_id: u64, node: NodeRec, epoch: Epoch) -> Result<()> {
+        let slice = self.get_or_create_current_slice(epoch)?;
+        slice.add_node(node)
+    }
+
+    /// Read a node from temporal slices (with visibility filtering)
+    pub fn read_node(&self, node_id: u64, query_epoch: Epoch) -> Option<NodeRec> {
+        let slices = self.find_slices_for_epoch(query_epoch);
+        for slice in slices {
+            if let Some(node) = slice.get_node(node_id) {
+                // Filter by visibility - only return committed nodes
+                if node.visibility == VERSION_COMMITTED {
+                    return Some(node);
+                }
+            }
+        }
+        None
+    }
+
+    /// Query nodes in temporal range (with visibility filtering)
+    pub fn query_temporal_range(&self, start_epoch: Epoch, end_epoch: Epoch) -> Vec<NodeRec> {
+        let slices = self.find_slices_in_range(start_epoch, end_epoch);
+        let mut results = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+
+        for slice in slices {
+            let nodes = slice.nodes.read();
+            for (node_id, node) in nodes.iter() {
+                // Only include VERSION_COMMITTED nodes
+                if node.visibility == VERSION_COMMITTED && !seen_ids.contains(node_id) {
+                    results.push(*node);
+                    seen_ids.insert(*node_id);
+                }
+            }
+        }
+
+        results
     }
 }
 
@@ -773,20 +948,29 @@ impl TemporalView {
         // Sort by epoch for proper replay order
         all_operations.sort_by_key(|op| op.epoch());
 
-        // Replay operations
+        // Replay operations (only committed ones)
         for operation in all_operations {
             match operation {
-                LogOperation::NodeWrite { node_id, node, .. } => {
-                    nodes.insert(node_id, node);
+                LogOperation::NodeWrite { node_id, node, visibility, .. } => {
+                    // Only apply committed operations
+                    if visibility == VERSION_COMMITTED {
+                        nodes.insert(node_id, node);
+                    }
                 }
-                LogOperation::EdgeWrite { src_id, dst_id, edge, .. } => {
-                    edges.insert((src_id, dst_id), edge);
+                LogOperation::EdgeWrite { src_id, dst_id, edge, visibility, .. } => {
+                    if visibility == VERSION_COMMITTED {
+                        edges.insert((src_id, dst_id), edge);
+                    }
                 }
-                LogOperation::NodeDelete { node_id, .. } => {
-                    nodes.remove(&node_id);
+                LogOperation::NodeDelete { node_id, visibility, .. } => {
+                    if visibility == VERSION_COMMITTED {
+                        nodes.remove(&node_id);
+                    }
                 }
-                LogOperation::EdgeDelete { src_id, dst_id, .. } => {
-                    edges.remove(&(src_id, dst_id));
+                LogOperation::EdgeDelete { src_id, dst_id, visibility, .. } => {
+                    if visibility == VERSION_COMMITTED {
+                        edges.remove(&(src_id, dst_id));
+                    }
                 }
             }
         }
@@ -1044,6 +1228,8 @@ mod tests {
             node_id: 100,
             node,
             epoch: Epoch::new(5),
+            tx_id: 0,
+            visibility: VERSION_COMMITTED,
         };
 
         // Append operation
@@ -1081,6 +1267,8 @@ mod tests {
                 node_id: i,
                 node,
                 epoch: Epoch::new(i * 10),
+                tx_id: 0,
+                visibility: VERSION_COMMITTED,
             })
             .unwrap();
         }
@@ -1172,6 +1360,8 @@ mod tests {
                     node_id: 2,
                     node: node2,
                     epoch: Epoch::new(15),
+                    tx_id: 0,
+                    visibility: VERSION_COMMITTED,
                 },
             )
             .unwrap();
@@ -1225,6 +1415,8 @@ mod tests {
                         node_id: i,
                         node,
                         epoch: Epoch::new(i * 5),
+                        tx_id: 0,
+                        visibility: VERSION_COMMITTED,
                     },
                 )
                 .unwrap();
@@ -1264,6 +1456,8 @@ mod tests {
             node_id: 100,
             node,
             epoch: Epoch::new(5),
+            tx_id: 0,
+            visibility: VERSION_COMMITTED,
         })
         .unwrap();
 
@@ -1271,6 +1465,8 @@ mod tests {
         log.append(LogOperation::NodeDelete {
             node_id: 100,
             epoch: Epoch::new(10),
+            tx_id: 0,
+            visibility: VERSION_COMMITTED,
         })
         .unwrap();
 
@@ -1333,6 +1529,8 @@ mod tests {
                     node_id: 2,
                     node: node2,
                     epoch: Epoch::new(15),
+                    tx_id: 0,
+                    visibility: VERSION_COMMITTED,
                 },
             )
             .unwrap();
@@ -1344,6 +1542,8 @@ mod tests {
                 LogOperation::NodeDelete {
                     node_id: 1,
                     epoch: Epoch::new(16),
+                    tx_id: 0,
+                    visibility: VERSION_COMMITTED,
                 },
             )
             .unwrap();

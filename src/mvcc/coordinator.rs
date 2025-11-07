@@ -973,6 +973,8 @@ impl ModeCoordinator for LstsMvccCoordinator {
             node_id,
             node,
             epoch,
+            tx_id: node.tx_id,
+            visibility: 1, // VERSION_COMMITTED
         };
         self.lsts_mvcc.write_to_log(epoch, operation)
     }
