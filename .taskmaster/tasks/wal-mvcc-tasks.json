@@ -1,0 +1,1255 @@
+{
+  "tasks": [
+    {
+      "id": 38,
+      "title": "Phase 1: Extend Storage Format for Transaction Tracking",
+      "description": "Add transaction ID and visibility state fields to NodeRec and EdgeRec structs. Update serialization/deserialization. NodeRec expands from 56→72 bytes. Ensure backward compatibility with existing data files.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "storage", "data-structures"],
+      "subtasks": [
+        {
+          "id": "38.1",
+          "description": "Add tx_id and visibility fields to NodeRec struct",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "38.2",
+          "description": "Add tx_id and visibility fields to EdgeRec struct",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "38.3",
+          "description": "Update bytemuck Pod/Zeroable traits for new fields",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "38.4",
+          "description": "Update storage manager to handle expanded record size",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "38.5",
+          "description": "Create migration logic for existing data files",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "title": "Phase 1: Implement MVCC Coordinator Transaction API (Tuple-MVCC)",
+      "description": "Extend Tuple-MVCC coordinator with transaction-aware methods: create_version_uncommitted(), publish(), rollback(), gc_aborted_versions(). Implement version visibility checking in snapshot isolation.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [38],
+      "estimatedHours": 16,
+      "tags": ["wal-mvcc", "mvcc", "tuple-mvcc"],
+      "subtasks": [
+        {
+          "id": "39.1",
+          "description": "Implement create_version_uncommitted() for Tuple-MVCC",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "39.2",
+          "description": "Implement publish() to make versions visible atomically",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "39.3",
+          "description": "Implement rollback() to remove uncommitted versions",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "39.4",
+          "description": "Implement gc_aborted_versions() for cleanup",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "39.5",
+          "description": "Update snapshot isolation to skip uncommitted versions",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "title": "Phase 1: Implement MVCC Coordinator Transaction API (A+D-MVCC)",
+      "description": "Extend Anchor+Delta MVCC coordinator with transaction awareness. Handle anchor vs delta visibility coordination. Implement transactional delta application.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [39],
+      "estimatedHours": 14,
+      "tags": ["wal-mvcc", "mvcc", "anchor-delta"],
+      "subtasks": [
+        {
+          "id": "40.1",
+          "description": "Implement create_version_uncommitted() for A+D-MVCC",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "40.2",
+          "description": "Implement publish() with anchor/delta visibility coordination",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "40.3",
+          "description": "Implement rollback() for delta cleanup",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "40.4",
+          "description": "Implement gc_aborted_versions() with delta management",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "title": "Phase 1: Implement MVCC Coordinator Transaction API (RCU-SI)",
+      "description": "Extend RCU-SI coordinator with transaction semantics. Handle lock-free RCU pointer updates with transactional visibility. Coordinate generation publishing with transaction commit.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [40],
+      "estimatedHours": 16,
+      "tags": ["wal-mvcc", "mvcc", "rcu-si", "lock-free"],
+      "subtasks": [
+        {
+          "id": "41.1",
+          "description": "Implement create_version_uncommitted() for RCU-SI",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "41.2",
+          "description": "Implement publish() with RCU generation swap",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "41.3",
+          "description": "Implement rollback() for generation cleanup",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "41.4",
+          "description": "Implement gc_aborted_versions() with quiescent state GC",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "title": "Phase 1: Implement MVCC Coordinator Transaction API (LSTS-MVCC)",
+      "description": "Extend LSTS-MVCC coordinator with transaction tracking. Implement visibility flags in log-structured store. Handle transaction-based filtering during historical queries.",
+      "status": "pending",
+      "priority": "medium",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [41],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "mvcc", "lsts"],
+      "subtasks": [
+        {
+          "id": "42.1",
+          "description": "Implement create_version_uncommitted() for LSTS",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "42.2",
+          "description": "Implement publish() with log visibility updates",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "42.3",
+          "description": "Implement rollback() for log segment cleanup",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "42.4",
+          "description": "Implement gc_aborted_versions() with compaction integration",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "title": "Phase 1: Implement MVCC Coordinator Transaction API (sCRDT-MVCC)",
+      "description": "Extend sCRDT-MVCC coordinator with transaction semantics for distributed writes. Handle CRDT merge with transactional visibility. Implement conflict-free visibility propagation.",
+      "status": "pending",
+      "priority": "medium",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [42],
+      "estimatedHours": 14,
+      "tags": ["wal-mvcc", "mvcc", "scrdt", "distributed"],
+      "subtasks": [
+        {
+          "id": "43.1",
+          "description": "Implement create_version_uncommitted() for sCRDT",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "43.2",
+          "description": "Implement publish() with CRDT merge visibility",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "43.3",
+          "description": "Implement rollback() for CRDT state cleanup",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "43.4",
+          "description": "Implement gc_aborted_versions() with merge tombstones",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 44,
+      "title": "Phase 1: Create MVCC Coordinator Trait for Transaction API",
+      "description": "Define common trait for transaction operations across all MVCC modes. Ensure consistent API for TransactionManager integration. Document per-mode behavior differences.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [43],
+      "estimatedHours": 8,
+      "tags": ["wal-mvcc", "mvcc", "api-design"],
+      "subtasks": [
+        {
+          "id": "44.1",
+          "description": "Define TransactionalMvcc trait with all methods",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "44.2",
+          "description": "Implement trait for all 5 MVCC coordinators",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "44.3",
+          "description": "Add documentation for per-mode semantics",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "title": "Phase 1: Unit Tests for MVCC Transaction Operations",
+      "description": "Create comprehensive unit tests for all 5 MVCC modes' transaction operations. Test create_uncommitted → publish → read paths. Test rollback cleanup. Test GC of aborted versions.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 1: MVCC Extension",
+      "dependencies": [44],
+      "estimatedHours": 16,
+      "tags": ["wal-mvcc", "testing", "mvcc"],
+      "subtasks": [
+        {
+          "id": "45.1",
+          "description": "Create test suite for Tuple-MVCC transaction ops",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "45.2",
+          "description": "Create test suite for A+D-MVCC transaction ops",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "45.3",
+          "description": "Create test suite for RCU-SI transaction ops",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "45.4",
+          "description": "Create test suite for LSTS-MVCC transaction ops",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "45.5",
+          "description": "Create test suite for sCRDT-MVCC transaction ops",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 46,
+      "title": "Phase 2: Extend WAL Entry Schema with Transaction Boundaries",
+      "description": "Add WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX entry types. Add tx_id and lsn fields to WalEntry struct. Update WAL append/replay logic for new entry types.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 2: WAL Integration",
+      "dependencies": [45],
+      "estimatedHours": 10,
+      "tags": ["wal-mvcc", "wal", "schema"],
+      "subtasks": [
+        {
+          "id": "46.1",
+          "description": "Add tx_id and lsn fields to WalEntry struct",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "46.2",
+          "description": "Define BEGIN_TX, COMMIT_TX, ABORT_TX entry types",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "46.3",
+          "description": "Update WAL append logic to handle new entry types",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "46.4",
+          "description": "Update WalEntry serialization for new fields",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "title": "Phase 2: Implement 2-Phase Commit Protocol in TransactionManager",
+      "description": "Implement Phase 1 (Prepare): append BEGIN_TX, operation entries, validate conflicts. Implement Phase 2 (Commit): append COMMIT_TX, fsync WAL, call mvcc.publish(), update manifest. Handle abort path.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 2: WAL Integration",
+      "dependencies": [46],
+      "estimatedHours": 20,
+      "tags": ["wal-mvcc", "transaction-manager", "2pc"],
+      "subtasks": [
+        {
+          "id": "47.1",
+          "description": "Implement Phase 1 (Prepare): WAL writes without fsync",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "47.2",
+          "description": "Implement Phase 2 (Commit): fsync → publish → manifest",
+          "status": "pending",
+          "estimatedHours": 6
+        },
+        {
+          "id": "47.3",
+          "description": "Implement abort path: ABORT_TX → rollback MVCC",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "47.4",
+          "description": "Add durability point validation (fsync before publish)",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "47.5",
+          "description": "Update TransactionManager tests for WAL integration",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "title": "Phase 2: Integrate TransactionManager Operations with WAL Logging",
+      "description": "Modify apply_operations() to append WAL entries for each operation with tx_id. Ensure operations are logged before storage writes. Maintain LSN ordering.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 2: WAL Integration",
+      "dependencies": [47],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "transaction-manager", "wal"],
+      "subtasks": [
+        {
+          "id": "48.1",
+          "description": "Update apply_operations() to log NodeCreate operations",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "48.2",
+          "description": "Update apply_operations() to log EdgeCreate operations",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "48.3",
+          "description": "Update apply_operations() to log Delete operations",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "48.4",
+          "description": "Implement LSN generation and ordering",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "title": "Phase 2: Implement Transaction Error Handling",
+      "description": "Define TransactionError enum with FsyncFailed, PublishFailed, CorruptedWalEntry variants. Handle partial failures with clean abort. Implement retry logic for publish failures.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 2: WAL Integration",
+      "dependencies": [48],
+      "estimatedHours": 10,
+      "tags": ["wal-mvcc", "error-handling"],
+      "subtasks": [
+        {
+          "id": "49.1",
+          "description": "Define TransactionError enum with all variants",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "49.2",
+          "description": "Implement fsync failure handling (abort transaction)",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "49.3",
+          "description": "Implement publish failure handling (retry on recovery)",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "49.4",
+          "description": "Add error tests for all failure scenarios",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "title": "Phase 2: Update Lock Ordering Policy for Transaction Hierarchy",
+      "description": "Document new lock ordering: TxManager → WAL → Manifest → MVCC → Stores → Spatial. Add debug assertions for lock order violations. Update LOCK-ORDERING-POLICY.md.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 2: WAL Integration",
+      "dependencies": [49],
+      "estimatedHours": 6,
+      "tags": ["wal-mvcc", "lock-ordering", "documentation"],
+      "subtasks": [
+        {
+          "id": "50.1",
+          "description": "Add TxManager to lock hierarchy enum",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "50.2",
+          "description": "Add debug assertions for lock order in commit path",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "50.3",
+          "description": "Update LOCK-ORDERING-POLICY.md documentation",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 51,
+      "title": "Phase 2: Implement Group Commit Optimization",
+      "description": "Batch multiple transaction commit records into single fsync. Implement commit batching with timeout. Measure throughput improvement (target 10-100x for write-heavy workload).",
+      "status": "pending",
+      "priority": "medium",
+      "phase": "Phase 2: WAL Integration",
+      "dependencies": [50],
+      "estimatedHours": 14,
+      "tags": ["wal-mvcc", "performance", "optimization"],
+      "subtasks": [
+        {
+          "id": "51.1",
+          "description": "Implement commit queue for batching",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "51.2",
+          "description": "Implement batch fsync with timeout",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "51.3",
+          "description": "Implement atomic visibility for batched transactions",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "51.4",
+          "description": "Measure and document throughput improvements",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 52,
+      "title": "Phase 2: Integration Tests for TransactionManager-WAL",
+      "description": "Test end-to-end transaction lifecycle with WAL. Verify BEGIN → operations → COMMIT sequence in WAL. Test abort path. Test concurrent transactions with WAL coordination.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 2: WAL Integration",
+      "dependencies": [51],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "testing", "integration"],
+      "subtasks": [
+        {
+          "id": "52.1",
+          "description": "Test single transaction commit with WAL verification",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "52.2",
+          "description": "Test transaction abort with WAL cleanup",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "52.3",
+          "description": "Test concurrent transactions with WAL coordination",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "52.4",
+          "description": "Test group commit batching",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "title": "Phase 3: Implement ARIES Recovery Analysis Phase",
+      "description": "Scan WAL from last checkpoint. Build transaction map tracking state (Active/Committed/Aborted). Identify committed vs uncommitted transactions. Handle partial transactions.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 3: Recovery Protocol",
+      "dependencies": [52],
+      "estimatedHours": 16,
+      "tags": ["wal-mvcc", "recovery", "aries"],
+      "subtasks": [
+        {
+          "id": "53.1",
+          "description": "Implement WAL scanning from checkpoint",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "53.2",
+          "description": "Build transaction state map (Active/Committed/Aborted)",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "53.3",
+          "description": "Identify partial transactions (missing COMMIT_TX)",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "53.4",
+          "description": "Handle CRC validation and corruption detection",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "title": "Phase 3: Implement ARIES Recovery Redo Phase",
+      "description": "Replay operations from committed transactions in LSN order. Skip operations from uncommitted transactions. Apply to storage and MVCC coordinators. Maintain idempotency.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 3: Recovery Protocol",
+      "dependencies": [53],
+      "estimatedHours": 18,
+      "tags": ["wal-mvcc", "recovery", "aries"],
+      "subtasks": [
+        {
+          "id": "54.1",
+          "description": "Implement operation replay logic for committed txs",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "54.2",
+          "description": "Implement LSN ordering for replay",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "54.3",
+          "description": "Implement idempotent replay (check existing versions)",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "54.4",
+          "description": "Apply operations to storage manager",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "54.5",
+          "description": "Reconstruct MVCC versions with tx metadata",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 55,
+      "title": "Phase 3: Implement ARIES Recovery Undo Phase",
+      "description": "Identify uncommitted transactions (Active state in tx map). Call mvcc.rollback() for each. Remove uncommitted versions from all MVCC modes. Garbage collect transaction metadata.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 3: Recovery Protocol",
+      "dependencies": [54],
+      "estimatedHours": 14,
+      "tags": ["wal-mvcc", "recovery", "aries"],
+      "subtasks": [
+        {
+          "id": "55.1",
+          "description": "Identify uncommitted transactions from tx map",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "55.2",
+          "description": "Call mvcc.rollback() for all 5 MVCC modes",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "55.3",
+          "description": "Remove uncommitted versions from storage",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "55.4",
+          "description": "Garbage collect transaction metadata",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 56,
+      "title": "Phase 3: Handle Recovery Edge Case - Crash During Fsync",
+      "description": "Detect incomplete COMMIT_TX entries (missing or corrupt). Treat transactions as aborted if no valid COMMIT_TX. Rollback all operations. Validate with crash simulation tests.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 3: Recovery Protocol",
+      "dependencies": [55],
+      "estimatedHours": 10,
+      "tags": ["wal-mvcc", "recovery", "edge-cases"],
+      "subtasks": [
+        {
+          "id": "56.1",
+          "description": "Detect missing COMMIT_TX for active transactions",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "56.2",
+          "description": "Implement abort logic for incomplete transactions",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "56.3",
+          "description": "Create crash simulation test for fsync failure",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "title": "Phase 3: Handle Recovery Edge Case - Crash After Fsync Before Publish",
+      "description": "Detect COMMIT_TX exists but versions not published. Complete commit during recovery by calling mvcc.publish(). Reconstruct commit timestamp. Ensure idempotency.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 3: Recovery Protocol",
+      "dependencies": [56],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "recovery", "edge-cases"],
+      "subtasks": [
+        {
+          "id": "57.1",
+          "description": "Detect committed transactions needing publish",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "57.2",
+          "description": "Reconstruct commit timestamp from COMMIT_TX entry",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "57.3",
+          "description": "Call mvcc.publish() to complete commit",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "57.4",
+          "description": "Create crash simulation test for post-fsync crash",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 58,
+      "title": "Phase 3: Implement Checkpoint Integration for Incremental Recovery",
+      "description": "Record last successfully replayed LSN in checkpoint. Update manifest with checkpoint marker. Enable recovery to start from checkpoint instead of WAL beginning.",
+      "status": "pending",
+      "priority": "medium",
+      "phase": "Phase 3: Recovery Protocol",
+      "dependencies": [57],
+      "estimatedHours": 10,
+      "tags": ["wal-mvcc", "recovery", "checkpoint"],
+      "subtasks": [
+        {
+          "id": "58.1",
+          "description": "Add checkpoint LSN to manifest",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "58.2",
+          "description": "Update checkpoint after successful recovery",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "58.3",
+          "description": "Implement recovery from checkpoint LSN",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 59,
+      "title": "Phase 3: Recovery Protocol Integration Tests",
+      "description": "Test 3-phase recovery with various WAL states. Test idempotent recovery (run twice, same result). Test partial WAL entries. Test interleaved concurrent transactions.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 3: Recovery Protocol",
+      "dependencies": [58],
+      "estimatedHours": 14,
+      "tags": ["wal-mvcc", "testing", "recovery"],
+      "subtasks": [
+        {
+          "id": "59.1",
+          "description": "Test recovery with clean committed transactions",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "59.2",
+          "description": "Test recovery with uncommitted transactions",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "59.3",
+          "description": "Test idempotent recovery (run twice)",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "59.4",
+          "description": "Test recovery with partial WAL entries",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "59.5",
+          "description": "Test recovery with interleaved concurrent transactions",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 60,
+      "title": "Phase 4: Comprehensive Crash Recovery Test Suite - Timing Scenarios",
+      "description": "Create 7 crash timing scenarios: before BEGIN_TX, after BEGIN_TX, after operations, during COMMIT_TX write, during fsync, after fsync before publish, after publish before manifest.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [59],
+      "estimatedHours": 20,
+      "tags": ["wal-mvcc", "testing", "crash-recovery"],
+      "subtasks": [
+        {
+          "id": "60.1",
+          "description": "Test crash before BEGIN_TX written",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "60.2",
+          "description": "Test crash after BEGIN_TX, before operations",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "60.3",
+          "description": "Test crash after operations, before COMMIT_TX",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "60.4",
+          "description": "Test crash during COMMIT_TX write",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "60.5",
+          "description": "Test crash during fsync",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "60.6",
+          "description": "Test crash after fsync, before MVCC publish",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "60.7",
+          "description": "Test crash after publish, before manifest update",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 61,
+      "title": "Phase 4: Comprehensive Crash Recovery Test Suite - Concurrent Scenarios",
+      "description": "Test concurrent transaction crashes: 2 txs with 1 commit before crash, 10 concurrent txs during commit storm, interleaved commits and aborts.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [60],
+      "estimatedHours": 14,
+      "tags": ["wal-mvcc", "testing", "crash-recovery", "concurrency"],
+      "subtasks": [
+        {
+          "id": "61.1",
+          "description": "Test 2 transactions, 1 commits before crash",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "61.2",
+          "description": "Test 10 concurrent transactions, crash during commit storm",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "61.3",
+          "description": "Test interleaved commits and aborts with crash",
+          "status": "pending",
+          "estimatedHours": 5
+        }
+      ]
+    },
+    {
+      "id": 62,
+      "title": "Phase 4: Crash Recovery Data Integrity Tests",
+      "description": "Verify committed transaction data survives crash. Verify uncommitted transaction data absent after recovery. Verify no phantom reads. Verify no lost updates.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [61],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "testing", "data-integrity"],
+      "subtasks": [
+        {
+          "id": "62.1",
+          "description": "Verify committed data survives crash",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "62.2",
+          "description": "Verify uncommitted data absent after recovery",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "62.3",
+          "description": "Verify no phantom reads from aborted transactions",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "62.4",
+          "description": "Verify no lost updates from committed transactions",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 63,
+      "title": "Phase 4: Crash Recovery Edge Case Tests",
+      "description": "Test empty transaction (BEGIN→COMMIT with no ops), large transaction (1000+ ops), WAL full during commit, corrupt WAL entry (CRC mismatch).",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [62],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "testing", "edge-cases"],
+      "subtasks": [
+        {
+          "id": "63.1",
+          "description": "Test empty transaction recovery",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "63.2",
+          "description": "Test large transaction (1000+ ops) recovery",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "63.3",
+          "description": "Test WAL full during commit",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "63.4",
+          "description": "Test corrupt WAL entry (CRC mismatch)",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 64,
+      "title": "Phase 4: Kani Formal Verification Proofs",
+      "description": "Prove: publish() called iff COMMIT_TX exists AND fsync succeeded. Prove: version visibility state machine correctness. Prove: no visibility without matching commit record. Prove: arithmetic safety in LSN calculations.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [63],
+      "estimatedHours": 16,
+      "tags": ["wal-mvcc", "verification", "kani"],
+      "subtasks": [
+        {
+          "id": "64.1",
+          "description": "Kani proof: publish() iff COMMIT_TX + fsync",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "64.2",
+          "description": "Kani proof: version visibility state machine",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "64.3",
+          "description": "Kani proof: no visibility without commit record",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "64.4",
+          "description": "Kani proof: LSN arithmetic safety",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 65,
+      "title": "Phase 4: Loom Concurrency Verification Tests",
+      "description": "Loom test: concurrent commit of 2 txs with shared entities. Race between commit and abort. Race between crash and publish. Interleaved fsync operations.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [64],
+      "estimatedHours": 16,
+      "tags": ["wal-mvcc", "verification", "loom", "concurrency"],
+      "subtasks": [
+        {
+          "id": "65.1",
+          "description": "Loom test: concurrent commit with shared entities",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "65.2",
+          "description": "Loom test: commit vs abort race",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "65.3",
+          "description": "Loom test: crash vs publish race",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "65.4",
+          "description": "Loom test: interleaved fsync operations",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 66,
+      "title": "Phase 4: Performance Baseline and WAL Overhead Measurement",
+      "description": "Measure transaction throughput before WAL integration. Measure single-transaction commit latency baseline. Measure WAL overhead with and without group commit. Target: <10% overhead with group commit.",
+      "status": "pending",
+      "priority": "medium",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [65],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "performance", "benchmarking"],
+      "subtasks": [
+        {
+          "id": "66.1",
+          "description": "Measure baseline transaction throughput (no WAL)",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "66.2",
+          "description": "Measure WAL overhead without group commit",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "66.3",
+          "description": "Measure WAL overhead with group commit",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "66.4",
+          "description": "Document performance metrics and improvements",
+          "status": "pending",
+          "estimatedHours": 3
+        }
+      ]
+    },
+    {
+      "id": 67,
+      "title": "Phase 4: Recovery Performance Benchmarks",
+      "description": "Measure recovery time for 1000/10000/100000 WAL entries. Profile bottlenecks in recovery phases. Target: <1s per 10,000 entries. Optimize if needed.",
+      "status": "pending",
+      "priority": "medium",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [66],
+      "estimatedHours": 10,
+      "tags": ["wal-mvcc", "performance", "recovery"],
+      "subtasks": [
+        {
+          "id": "67.1",
+          "description": "Benchmark recovery with 1,000 WAL entries",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "67.2",
+          "description": "Benchmark recovery with 10,000 WAL entries",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "67.3",
+          "description": "Benchmark recovery with 100,000 WAL entries",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "67.4",
+          "description": "Profile and optimize recovery bottlenecks",
+          "status": "pending",
+          "estimatedHours": 4
+        }
+      ]
+    },
+    {
+      "id": 68,
+      "title": "Phase 4: Integration with Existing Test Suites",
+      "description": "Run all 5 MVCC mode tests with WAL enabled. Run benchmark suite (mvcc_performance.rs) with transactions. Test cross-mode transactions. Ensure all existing tests pass.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [67],
+      "estimatedHours": 12,
+      "tags": ["wal-mvcc", "testing", "integration"],
+      "subtasks": [
+        {
+          "id": "68.1",
+          "description": "Run all MVCC mode tests with WAL enabled",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "68.2",
+          "description": "Run mvcc_performance.rs benchmark with transactions",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "68.3",
+          "description": "Test cross-mode transactions (one tx, multiple modes)",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "68.4",
+          "description": "Verify all existing tests still pass",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 69,
+      "title": "Phase 4: Comprehensive Documentation",
+      "description": "Update LOCK-ORDERING-POLICY.md with Transaction hierarchy. Create WAL-MVCC-TRANSACTION-ARCHITECTURE.md. Create CRASH-RECOVERY-PROTOCOL.md. Update 03-Storage-Engine-Architecture.md. Update 24-USER-MANUAL.md with transaction examples.",
+      "status": "pending",
+      "priority": "high",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [68],
+      "estimatedHours": 16,
+      "tags": ["wal-mvcc", "documentation"],
+      "subtasks": [
+        {
+          "id": "69.1",
+          "description": "Update LOCK-ORDERING-POLICY.md with Transaction→WAL hierarchy",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "69.2",
+          "description": "Create WAL-MVCC-TRANSACTION-ARCHITECTURE.md",
+          "status": "pending",
+          "estimatedHours": 5
+        },
+        {
+          "id": "69.3",
+          "description": "Create CRASH-RECOVERY-PROTOCOL.md with 3-phase details",
+          "status": "pending",
+          "estimatedHours": 4
+        },
+        {
+          "id": "69.4",
+          "description": "Update 03-Storage-Engine-Architecture.md with transactions",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "69.5",
+          "description": "Update 24-USER-MANUAL.md with transaction examples",
+          "status": "pending",
+          "estimatedHours": 2
+        }
+      ]
+    },
+    {
+      "id": 70,
+      "title": "Phase 4: Final Validation and Production Readiness Sign-Off",
+      "description": "Run complete test suite (15+ crash tests, Kani proofs, Loom tests). Validate all acceptance criteria. Performance requirements met. Documentation complete. Sign-off for production readiness.",
+      "status": "pending",
+      "priority": "critical",
+      "phase": "Phase 4: Testing & Verification",
+      "dependencies": [69],
+      "estimatedHours": 8,
+      "tags": ["wal-mvcc", "validation", "production-readiness"],
+      "subtasks": [
+        {
+          "id": "70.1",
+          "description": "Run complete test suite and collect results",
+          "status": "pending",
+          "estimatedHours": 3
+        },
+        {
+          "id": "70.2",
+          "description": "Validate all functional acceptance criteria",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "70.3",
+          "description": "Validate all performance acceptance criteria",
+          "status": "pending",
+          "estimatedHours": 2
+        },
+        {
+          "id": "70.4",
+          "description": "Create production readiness report and sign-off",
+          "status": "pending",
+          "estimatedHours": 1
+        }
+      ]
+    }
+  ]
+}
