@@ -83,6 +83,7 @@ nix = { version = "0.29", features = ["fs"] }  # Unix fsync operations
 [dev-dependencies]
 float-cmp = "0.9"
 tempfile = "3.10"
+criterion = { version = "0.5", features = ["html_reports"] }
 
 [features]
 # Enable formal verification features
@@ -98,3 +99,7 @@ gpu-acceleration = ["ash", "gpu-allocator", "shaderc"]
 rocm-acceleration = []
 
 default = []
+
+[[bench]]
+name = "mvcc_performance"
+harness = false

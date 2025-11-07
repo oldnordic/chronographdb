@@ -228,7 +228,7 @@
         "id": 14,
         "title": "Add LSTS Verification (Lean/Dafny)",
         "description": "Create Lean proofs for slice ⊕ roll-forward equivalence. Implement Dafny specifications for log monotonicity and termination. Verify temporal reconstruction guarantees.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "phase": "Phase 2.2: LSTS-MVCC",
         "dependencies": [
@@ -239,7 +239,8 @@
           "lsts",
           "verification",
           "testing"
-        ]
+        ],
+        "subtasks": []
       },
       {
         "id": 15,
@@ -502,7 +503,7 @@
         "id": 30,
         "title": "End-to-End Integration Tests (All Five Modes)",
         "description": "Test cross-mode transactions reading/writing across all five MVCC modes. Validate automatic placement and migration. Test all spatial algorithms with mixed mode configurations. Verify zero compilation errors.",
-        "status": "pending",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 2.5: Integration",
         "dependencies": [
@@ -519,7 +520,7 @@
         "id": 31,
         "title": "Performance Benchmarking Suite",
         "description": "Benchmark RCU-SI read throughput (10x+ target), LSTS time-travel latency (<10ms target), sCRDT merge overhead (<100ms target), cross-mode snapshot overhead (<5% target). Compare against Phase 1 baseline.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "phase": "Phase 2.5: Integration",
         "dependencies": [
@@ -655,7 +656,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-06T22:57:29.378Z"
+      "updated": "2025-11-06T23:56:35.706Z"
     }
   }
 }

@@ -723,7 +723,7 @@ impl Ord for OrderedF32 {
     }
 }
 
-fn build_store() -> anyhow::Result<Store> {
+pub fn build_store() -> anyhow::Result<Store> {
     let mut adj: BTreeMap<u64, Vec<EdgeRec>> = BTreeMap::new();
 
     let positions = [
