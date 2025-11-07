@@ -23,6 +23,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,              // Added for Task 38
+        visibility: 1,         // VERSION_COMMITTED
+        _padding: [0; 7],      // Added for alignment
     }
 }
 

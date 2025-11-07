@@ -9,6 +9,7 @@ pub mod delta;
 pub mod snapshot;
 pub mod transaction_manager;
 pub mod garbage_collector;
+pub mod lock_ordering;
 
 #[cfg(test)]
 mod transaction_tests;
@@ -22,3 +23,4 @@ pub use delta::{DeltaBuffer, PendingOperation};
 pub use snapshot::{ReadSnapshot, TransactionBuilder, Transaction};
 pub use transaction_manager::{TransactionManager, TransactionId, TransactionStatus, ManagedTransaction, WriteSet};
 pub use garbage_collector::{GarbageCollector, GcConfig, GcStatistics, VersionChainEntry, VersionChainManager};
+pub use lock_ordering::{LockLevel, check_lock_order, release_lock};

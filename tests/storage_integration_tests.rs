@@ -36,6 +36,9 @@ fn wal_replay_restores_nodes_after_truncation() -> Result<()> {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,              // Added for Task 38
+        visibility: 1,         // VERSION_COMMITTED
+        _padding: [0; 7],      // Added for alignment
     };
     let node_id = node_store.append_octree(&mut storage_manager, &mut octree, &mut node)?;
 
@@ -88,6 +91,9 @@ fn wal_replay_restores_edges_after_crash_during_edge_creation() -> Result<()> {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,              // Added for Task 38
+        visibility: 1,         // VERSION_COMMITTED
+        _padding: [0; 7],      // Added for alignment
     };
     let node_id = node_store.append_octree(&mut storage_manager, &mut octree, &mut node)?;
     let dst_node_id = 2; 
@@ -104,6 +110,8 @@ fn wal_replay_restores_edges_after_crash_during_edge_creation() -> Result<()> {
         edge_w: edge_weight,
         entry_type: WAL_ENTRY_NODE_CREATE,
         _padding: [0; 7],
+        tx_id: 0,              // Added for Task 38 - auto-commit mode
+        lsn: 0,                // Added for Task 38
     };
     storage_manager.append_wal_entry(&node_wal_entry)?;
     
@@ -117,6 +125,8 @@ fn wal_replay_restores_edges_after_crash_during_edge_creation() -> Result<()> {
         edge_w: edge_weight,
         entry_type: WAL_ENTRY_EDGE_CREATE,
         _padding: [0; 7],
+        tx_id: 0,              // Added for Task 38 - auto-commit mode
+        lsn: 0,                // Added for Task 38
     };
     storage_manager.append_wal_entry(&edge_wal_entry)?;
 
@@ -174,6 +184,9 @@ fn wal_replay_restores_edges_after_crash_during_edge_deletion() -> Result<()> {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,              // Added for Task 38
+        visibility: 1,         // VERSION_COMMITTED
+        _padding: [0; 7],      // Added for alignment
     };
     let node1_id = node_store.append_octree(&mut storage_manager, &mut octree, &mut node1)?;
     let mut node2 = NodeRec {
@@ -187,6 +200,9 @@ fn wal_replay_restores_edges_after_crash_during_edge_deletion() -> Result<()> {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,              // Added for Task 38
+        visibility: 1,         // VERSION_COMMITTED
+        _padding: [0; 7],      // Added for alignment
     };
     let node2_id = node_store.append_octree(&mut storage_manager, &mut octree, &mut node2)?;
 
@@ -211,6 +227,8 @@ fn wal_replay_restores_edges_after_crash_during_edge_deletion() -> Result<()> {
         edge_w: 0.0,
         entry_type: WAL_ENTRY_EDGE_DELETE,
         _padding: [0; 7],
+        tx_id: 0,              // Added for Task 38 - auto-commit mode
+        lsn: 0,                // Added for Task 38
     };
     storage_manager.append_wal_entry(&edge_tombstone_wal_entry)?;
 
@@ -264,6 +282,9 @@ fn wal_replay_restores_nodes_after_crash_during_node_deletion() -> Result<()> {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,              // Added for Task 38
+        visibility: 1,         // VERSION_COMMITTED
+        _padding: [0; 7],      // Added for alignment
     };
     let node_id = node_store.append_octree(&mut storage_manager, &mut octree, &mut node)?;
 
@@ -291,6 +312,8 @@ fn wal_replay_restores_nodes_after_crash_during_node_deletion() -> Result<()> {
         edge_w: 0.0,
         entry_type: WAL_ENTRY_NODE_DELETE,
         _padding: [0; 7],
+        tx_id: 0,              // Added for Task 38 - auto-commit mode
+        lsn: 0,                // Added for Task 38
     };
     storage_manager.append_wal_entry(&node_tombstone_wal_entry)?;
 

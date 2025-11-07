@@ -17,6 +17,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,              // Added for Task 38
+        visibility: 1,         // VERSION_COMMITTED
+        _padding: [0; 7],      // Added for alignment
     }
 }
 
@@ -58,6 +61,8 @@ fn test_recovery_after_crash_with_wal() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,              // Added for Task 38 - auto-commit mode
+            lsn: 0,                // Added for Task 38
         };
 
         storage.append_wal_entry(&wal_entry).unwrap();
@@ -153,6 +158,8 @@ fn test_recovery_with_edges() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,              // Added for Task 38 - auto-commit mode
+            lsn: 0,                // Added for Task 38
         };
         storage.append_wal_entry(&node_wal).unwrap();
 
@@ -167,6 +174,8 @@ fn test_recovery_with_edges() {
             edge_w: 2.5,
             entry_type: WAL_ENTRY_EDGE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,              // Added for Task 38 - auto-commit mode
+            lsn: 0,                // Added for Task 38
         };
         storage.append_wal_entry(&edge_wal).unwrap();
 
@@ -246,6 +255,8 @@ fn test_recovery_partial_wal() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,              // Added for Task 38 - auto-commit mode
+            lsn: 0,                // Added for Task 38
         };
         storage.append_wal_entry(&wal1).unwrap();
         storage.sync_all().unwrap();
@@ -261,6 +272,8 @@ fn test_recovery_partial_wal() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,              // Added for Task 38 - auto-commit mode
+            lsn: 0,                // Added for Task 38
         };
         storage.append_wal_entry(&wal2).unwrap();
         storage.sync_all().unwrap();

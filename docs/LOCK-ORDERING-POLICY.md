@@ -2,7 +2,7 @@
 
 ## 🔒 CRITICAL: Global Lock Ordering Rules
 
-**Last Updated**: 2025-11-07 (Session 5 - Bug #5 Fix)
+**Last Updated**: 2025-11-07 (Session 5 - Task 50: Transaction Hierarchy)
 
 ---
 
@@ -11,7 +11,7 @@
 **All code MUST acquire locks in this order:**
 
 ```
-WAL → Manifest → Stores (Nodes/Edges/Octree) → Spatial Indexes
+TxManager → WAL → Manifest → MVCC → Stores (Nodes/Edges/Octree) → Spatial Indexes
 ```
 
 **Violating this order causes deadlocks!**
@@ -113,6 +113,95 @@ let mut lock = self.lock_manifest();  // Detects recursive locks in debug builds
 
 // ⚠️ NOT RECOMMENDED (No safety check)
 let mut lock = self.manifest.lock();  // Silent deadlock in debug builds
+```
+
+---
+
+## Transaction Manager Lock Hierarchy
+
+### TxManager Locks (Highest Priority)
+
+**TxManager locks** (highest priority in the hierarchy):
+- `next_tx_id: Mutex<u64>` - Transaction ID allocation
+- `next_lsn: Mutex<u64>` - Log Sequence Number allocation
+- `active_transactions: RwLock<HashMap<...>>` - Transaction registry
+
+**Lock order within TxManager operations**:
+```rust
+// ✅ CORRECT: TxManager locks before WAL
+let tx_id = self.next_tx_id.lock();
+let lsn = self.next_lsn.lock();
+self.storage.append_wal_entry(entry)?;  // WAL locked inside
+
+// ❌ INCORRECT: WAL before TxManager
+self.storage.append_wal_entry(entry)?;  // WAL locked
+let tx_id = self.next_tx_id.lock();      // 💥 Deadlock risk!
+```
+
+### Transaction Commit Path
+
+**Lock ordering during transaction commit** (follows full hierarchy):
+
+```rust
+fn commit_transaction(&self, ...) -> Result<()> {
+    // Phase 1: TxManager locks (validation)
+    {
+        let mut meta = metadata.write();  // TxManager level
+        validate_transaction(...)?;
+        meta.status = TransactionStatus::Committing;
+    }
+
+    // Phase 2: WAL locks (write log entries)
+    {
+        for op in &operations {
+            storage.append_wal_entry(...)?;  // WAL level
+        }
+        storage.sync_all()?;  // Fsync durability
+    }
+
+    // Phase 3: Stores locks (apply to storage)
+    {
+        apply_operations(&operations)?;  // Stores level
+    }
+
+    // Phase 4: TxManager locks (update status)
+    {
+        let mut meta = metadata.write();  // TxManager level again
+        meta.status = TransactionStatus::Committed;
+        active_transactions.remove(&tx_id);
+    }
+}
+```
+
+**Key insight**: TxManager locks can be acquired multiple times in the same function, but only if:
+1. Each lock is **explicitly released** before the next phase
+2. Locks are released using explicit scope blocks `{ ... }`
+3. No other locks are held between TxManager lock acquisitions
+
+### Debug Assertions for Lock Ordering
+
+**Lock ordering infrastructure** (`src/concurrency/lock_ordering.rs`):
+- Tracks current lock level per thread (thread-local)
+- Panics immediately if ordering is violated (debug builds only)
+- Zero cost in release builds
+
+```rust
+#[cfg(debug_assertions)]
+check_lock_order(LockLevel::TxManager);
+
+let tx_id = self.next_tx_id.lock();
+// ... use lock ...
+
+#[cfg(debug_assertions)]
+release_lock(LockLevel::TxManager);
+```
+
+**Panic message on violation**:
+```
+🚨 LOCK ORDERING VIOLATION! 🚨
+Attempting to acquire Wal while holding Manifest.
+Lock order must be: TxManager → WAL → Manifest → MVCC → Stores → Spatial
+This will cause deadlock!
 ```
 
 ---
@@ -260,11 +349,13 @@ self.mark_dirty()?;         // Safe - no lock held
 
 Before committing code that acquires locks, verify:
 
-- [ ] **Lock order follows global policy** (WAL → Manifest → Stores → Spatial)
+- [ ] **Lock order follows global policy** (TxManager → WAL → Manifest → MVCC → Stores → Spatial)
 - [ ] **No recursive locks** (same lock not acquired twice by same thread)
 - [ ] **_inner functions take lock as parameter** (don't acquire their parent lock)
 - [ ] **Locks dropped before calling functions** that might acquire same lock
 - [ ] **lock_manifest() used** instead of direct self.manifest.lock()
+- [ ] **check_lock_order() added** for critical lock acquisitions in TransactionManager
+- [ ] **release_lock() called** after lock is dropped (debug assertions)
 - [ ] **Critical sections minimized** (lock held for shortest time possible)
 - [ ] **Deadlock tested** with concurrent access tests
 
@@ -302,15 +393,16 @@ cargo test --profile=dev
 ## Summary
 
 **Golden Rules**:
-1. **Global order**: WAL → Manifest → Stores → Spatial
+1. **Global order**: TxManager → WAL → Manifest → MVCC → Stores → Spatial
 2. **No re-entrance**: Same lock cannot be acquired twice by same thread
 3. **_inner pattern**: Internal helpers take locks as parameters
 4. **Explicit drops**: Drop locks before calling functions that might lock
-5. **use lock_manifest()**: Get debug safety for manifest locks
+5. **Use lock_manifest()**: Get debug safety for manifest locks
+6. **Use check_lock_order()**: Add debug assertions for all critical lock acquisitions
 
 **Remember**: Deadlocks are **silent** in release builds but **panic** in debug builds with our safety guard.
 
 ---
 
-**Last Updated**: 2025-11-07 (Session 4)
-**Status**: ✅ Complete with Bug #4 fix applied
+**Last Updated**: 2025-11-07 (Session 5 - Task 50)
+**Status**: ✅ Complete with TransactionManager lock hierarchy added

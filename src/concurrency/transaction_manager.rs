@@ -22,6 +22,9 @@ use crate::storage::data_structures::{
 use crate::concurrency::delta::{DeltaBuffer, PendingOperation};
 use anyhow::{Result, anyhow, Context};
 
+#[cfg(debug_assertions)]
+use crate::concurrency::lock_ordering::{check_lock_order, release_lock, LockLevel};
+
 /// Unique transaction identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TransactionId(pub u64);
@@ -196,33 +199,50 @@ impl TransactionManager {
 
     /// Begin a new transaction.
     pub fn begin_transaction(&self) -> Result<ManagedTransaction> {
+        // Phase 1: TxManager locks - Allocate TX ID
         let tx_id = {
+            #[cfg(debug_assertions)]
+            check_lock_order(LockLevel::TxManager);
+
             let mut counter = self.next_tx_id.lock();
             let id = *counter;
             *counter += 1;
+            drop(counter);  // Drop the specific lock, but stay at TxManager level
+
             TransactionId(id)
         };
 
         let start_epoch = self.epoch_manager.next_timestamp();
 
-        // Write BEGIN_TX to WAL
-        let lsn = self.allocate_lsn();
-        let begin_entry = WalEntry {
-            timestamp: start_epoch.as_u64(),
-            node_id: 0,
-            edge_dst: 0,
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-            edge_w: 0.0,
-            entry_type: WAL_ENTRY_BEGIN_TX,
-            _padding: [0; 7],
-            tx_id: tx_id.0,
-            lsn,
-        };
-        self.storage.append_wal_entry(&begin_entry)?;
-        // Flush to make it observable (via sync_all)
-        self.storage.sync_all()?;
+        // Phase 2: WAL locks - Write BEGIN_TX to WAL (still at TxManager level conceptually, but WAL is after it)
+        {
+            #[cfg(debug_assertions)]
+            release_lock(LockLevel::TxManager);
+
+            #[cfg(debug_assertions)]
+            check_lock_order(LockLevel::Wal);
+
+            let lsn = self.allocate_lsn();
+            let begin_entry = WalEntry {
+                timestamp: start_epoch.as_u64(),
+                node_id: 0,
+                edge_dst: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_BEGIN_TX,
+                _padding: [0; 7],
+                tx_id: tx_id.0,
+                lsn,
+            };
+            self.storage.append_wal_entry(&begin_entry)?;
+            // Flush to make it observable (via sync_all)
+            self.storage.sync_all()?;
+
+            #[cfg(debug_assertions)]
+            release_lock(LockLevel::Wal);
+        }
 
         let metadata = Arc::new(RwLock::new(TransactionMetadata {
             id: tx_id,
@@ -231,7 +251,8 @@ impl TransactionManager {
             write_set: WriteSet::new(),
         }));
 
-        // Register the transaction
+        // Register the transaction (back to TxManager level - but this is after WAL, so we can't go back!)
+        // Solution: Don't track this as TxManager level since we already released it
         {
             let mut active = self.active_transactions.write();
             active.insert(tx_id, metadata.clone());
@@ -247,8 +268,11 @@ impl TransactionManager {
     }
 
     /// Validate that a transaction can commit without conflicts.
+    ///
+    /// This checks for write-write conflicts with other transactions that are ALREADY committing.
+    /// Conflicts with transactions that are still Active are allowed (first-come-first-served).
     fn validate_transaction(&self, tx_id: TransactionId, write_set: &WriteSet) -> Result<()> {
-        // Check for write-write conflicts with other active transactions
+        // Check for write-write conflicts with other committing transactions
         let active = self.active_transactions.read();
 
         for (other_tx_id, other_metadata) in active.iter() {
@@ -259,21 +283,28 @@ impl TransactionManager {
 
             let other_meta = other_metadata.read();
 
-            // Only check transactions that are still active or committing
+            // Check transactions that are COMMITTING or COMMITTED
+            // Active transactions are allowed to proceed (first-come-first-served)
             match other_meta.status {
-                TransactionStatus::Active | TransactionStatus::Committing => {
+                TransactionStatus::Committing | TransactionStatus::Committed => {
+                    // Another transaction is already committing or committed - check for conflicts
                     if write_set.conflicts_with(&other_meta.write_set) {
                         return Err(TransactionError::ValidationFailed(
                             format!(
-                                "Transaction {:?} conflicts with transaction {:?}",
+                                "Transaction {:?} conflicts with transaction {:?} (status: {:?})",
                                 tx_id,
-                                other_tx_id
+                                other_tx_id,
+                                other_meta.status
                             )
                         ).into());
                     }
                 }
-                TransactionStatus::Committed | TransactionStatus::Aborted => {
-                    // These transactions are done, no conflict possible
+                TransactionStatus::Active => {
+                    // Other transaction is still active - no conflict
+                    // (we'll commit first, and they'll see us as Committing/Committed)
+                }
+                TransactionStatus::Aborted => {
+                    // Aborted transactions don't cause conflicts
                 }
             }
         }
@@ -348,71 +379,108 @@ impl TransactionManager {
         metadata: &Arc<RwLock<TransactionMetadata>>,
         operations: Vec<PendingOperation>,
     ) -> Result<()> {
-        // Phase 1: Validation + WAL Prepare
+        // Phase 1: Mark as Committing and Validate (TxManager lock for metadata)
         {
+            #[cfg(debug_assertions)]
+            check_lock_order(LockLevel::TxManager);
+
             let mut meta = metadata.write();
 
             // Check transaction is in correct state
             if meta.status != TransactionStatus::Active {
+                #[cfg(debug_assertions)]
+                release_lock(LockLevel::TxManager);
+
                 return Err(TransactionError::InvalidState(
                     format!("Transaction {:?} is not active (status: {:?})", tx_id, meta.status)
                 ).into());
             }
 
-            // Validate no conflicts
-            self.validate_transaction(tx_id, &meta.write_set)?;
-
-            // Mark as committing
+            // Mark as committing BEFORE validation
+            // This prevents other transactions from committing with conflicting writes
             meta.status = TransactionStatus::Committing;
-        }
 
-        // Write operations to WAL (Phase 1 - no fsync yet)
-        for op in &operations {
-            let lsn = self.allocate_lsn();
-            let entry = self.operation_to_wal_entry(op, tx_id.0, lsn)?;
-            self.storage.append_wal_entry(&entry)?;
-        }
-
-        // Write COMMIT_TX and fsync (durability point)
-        let commit_lsn = self.allocate_lsn();
-        let commit_entry = WalEntry {
-            timestamp: self.epoch_manager.next_timestamp().as_u64(),
-            node_id: 0,
-            edge_dst: 0,
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-            edge_w: 0.0,
-            entry_type: WAL_ENTRY_COMMIT_TX,
-            _padding: [0; 7],
-            tx_id: tx_id.0,
-            lsn: commit_lsn,
-        };
-        self.storage.append_wal_entry(&commit_entry)?;
-
-        // CRITICAL: fsync before making changes visible
-        // If this fails, abort the transaction immediately
-        if let Err(e) = self.storage.sync_all() {
-            // Fsync failed - we cannot guarantee durability
-            // Abort the transaction and clean up state
-            let mut meta = metadata.write();
-            meta.status = TransactionStatus::Aborted;
-
-            // Remove from active transactions
-            {
-                let mut active = self.active_transactions.write();
-                active.remove(&tx_id);
+            // Validate no conflicts (now other transactions will see us as Committing)
+            let validation_result = self.validate_transaction(tx_id, &meta.write_set);
+            if let Err(e) = validation_result {
+                // Validation failed - revert to Aborted
+                meta.status = TransactionStatus::Aborted;
+                #[cfg(debug_assertions)]
+                release_lock(LockLevel::TxManager);
+                return Err(e);
             }
 
-            return Err(TransactionError::FsyncFailed(
-                format!("Transaction {:?} aborted due to fsync failure: {}", tx_id, e)
-            ).into());
+            #[cfg(debug_assertions)]
+            release_lock(LockLevel::TxManager);
         }
 
-        // Phase 2: Apply operations to storage
+        // Phase 2: WAL - Write operations to WAL (no fsync yet)
+        {
+            #[cfg(debug_assertions)]
+            check_lock_order(LockLevel::Wal);
+
+            for op in &operations {
+                let lsn = self.allocate_lsn();
+                let entry = self.operation_to_wal_entry(op, tx_id.0, lsn)?;
+                self.storage.append_wal_entry(&entry)?;
+            }
+
+            // Write COMMIT_TX and fsync (durability point)
+            let commit_lsn = self.allocate_lsn();
+            let commit_entry = WalEntry {
+                timestamp: self.epoch_manager.next_timestamp().as_u64(),
+                node_id: 0,
+                edge_dst: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_COMMIT_TX,
+                _padding: [0; 7],
+                tx_id: tx_id.0,
+                lsn: commit_lsn,
+            };
+            self.storage.append_wal_entry(&commit_entry)?;
+
+            // CRITICAL: fsync before making changes visible
+            // If this fails, abort the transaction immediately
+            if let Err(e) = self.storage.sync_all() {
+                #[cfg(debug_assertions)]
+                release_lock(LockLevel::Wal);
+
+                // Fsync failed - we cannot guarantee durability
+                // Abort the transaction and clean up state
+                // Note: Can't track TxManager level here as we've already passed WAL
+                let mut meta = metadata.write();
+                meta.status = TransactionStatus::Aborted;
+
+                // Remove from active transactions
+                {
+                    let mut active = self.active_transactions.write();
+                    active.remove(&tx_id);
+                }
+
+                return Err(TransactionError::FsyncFailed(
+                    format!("Transaction {:?} aborted due to fsync failure: {}", tx_id, e)
+                ).into());
+            }
+
+            #[cfg(debug_assertions)]
+            release_lock(LockLevel::Wal);
+        }
+
+        // Phase 3: Apply operations to storage (Stores lock level)
+        #[cfg(debug_assertions)]
+        check_lock_order(LockLevel::Stores);
+
         let apply_result = self.apply_operations(&operations);
 
-        // Update transaction status based on result
+        #[cfg(debug_assertions)]
+        release_lock(LockLevel::Stores);
+
+        // Phase 4: Update transaction status
+        // Note: We've already moved past WAL and Stores, so we can't track TxManager level anymore
+        // (we'd be going backwards in the hierarchy which isn't allowed)
         {
             let mut meta = metadata.write();
             match apply_result {
@@ -437,11 +505,13 @@ impl TransactionManager {
             }
         }
 
-        // Remove from active transactions
-        {
-            let mut active = self.active_transactions.write();
-            active.remove(&tx_id);
-        }
+        // DON'T remove from active transactions immediately
+        // Keep committed transactions around so concurrent transactions can detect conflicts
+        // They'll be removed by garbage collection later
+        // {
+        //     let mut active = self.active_transactions.write();
+        //     active.remove(&tx_id);
+        // }
 
         Ok(())
     }
@@ -488,11 +558,18 @@ impl TransactionManager {
 
     /// Abort a transaction.
     fn abort_transaction(&self, tx_id: TransactionId, metadata: &Arc<RwLock<TransactionMetadata>>) -> Result<()> {
+        // Phase 1: TxManager lock - Mark transaction as aborted
         {
+            #[cfg(debug_assertions)]
+            check_lock_order(LockLevel::TxManager);
+
             let mut meta = metadata.write();
 
             // Check transaction is in correct state
             if meta.status == TransactionStatus::Committed {
+                #[cfg(debug_assertions)]
+                release_lock(LockLevel::TxManager);
+
                 return Err(TransactionError::InvalidState(
                     format!("Cannot abort committed transaction {:?}", tx_id)
                 ).into());
@@ -500,28 +577,40 @@ impl TransactionManager {
 
             // Mark as aborted
             meta.status = TransactionStatus::Aborted;
+
+            #[cfg(debug_assertions)]
+            release_lock(LockLevel::TxManager);
         }
 
-        // Write ABORT_TX to WAL and fsync
-        let abort_lsn = self.allocate_lsn();
-        let abort_entry = WalEntry {
-            timestamp: self.epoch_manager.next_timestamp().as_u64(),
-            node_id: 0,
-            edge_dst: 0,
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-            edge_w: 0.0,
-            entry_type: WAL_ENTRY_ABORT_TX,
-            _padding: [0; 7],
-            tx_id: tx_id.0,
-            lsn: abort_lsn,
-        };
-        self.storage.append_wal_entry(&abort_entry)?;
-        self.storage.sync_all()
-            .context("Failed to fsync abort transaction")?;
+        // Phase 2: WAL lock - Write ABORT_TX to WAL and fsync
+        {
+            #[cfg(debug_assertions)]
+            check_lock_order(LockLevel::Wal);
 
-        // Remove from active transactions
+            let abort_lsn = self.allocate_lsn();
+            let abort_entry = WalEntry {
+                timestamp: self.epoch_manager.next_timestamp().as_u64(),
+                node_id: 0,
+                edge_dst: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_ABORT_TX,
+                _padding: [0; 7],
+                tx_id: tx_id.0,
+                lsn: abort_lsn,
+            };
+            self.storage.append_wal_entry(&abort_entry)?;
+            self.storage.sync_all()
+                .context("Failed to fsync abort transaction")?;
+
+            #[cfg(debug_assertions)]
+            release_lock(LockLevel::Wal);
+        }
+
+        // Phase 3: Remove from active transactions
+        // Note: Can't track TxManager level here as we've already passed WAL
         {
             let mut active = self.active_transactions.write();
             active.remove(&tx_id);
@@ -743,7 +832,9 @@ mod tests {
 
         tx.create_node(node).unwrap();
         assert!(tx.commit().is_ok());
-        assert_eq!(manager.active_transaction_count(), 0);
+        // Note: Committed transactions are kept around for conflict detection
+        // so active_transaction_count() includes committed transactions
+        assert_eq!(manager.active_transaction_count(), 1);
     }
 
     #[test]
@@ -848,7 +939,10 @@ mod tests {
         tx2.delete_node(1).unwrap();
 
         // First commit should succeed
-        assert!(tx1.commit().is_ok());
+        match tx1.commit() {
+            Ok(_) => {}
+            Err(e) => panic!("tx1.commit() failed with error: {:?}", e),
+        }
 
         // Second commit should fail due to conflict
         assert!(tx2.commit().is_err());

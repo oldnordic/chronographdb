@@ -78,6 +78,9 @@ impl ModeSnapshot for MockSnapshot {
             flags: 0,
             begin_ts: self.epoch.0,
             end_ts: u64::MAX,
+            tx_id: 0,              // Added for Task 38
+            visibility: 1,         // VERSION_COMMITTED
+            _padding: [0; 7],      // Added for alignment
         })
     }
 

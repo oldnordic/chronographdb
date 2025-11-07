@@ -119,6 +119,9 @@ fn test_compute_context_integration() {
             edge_off: 0, edge_len: 0,
             morton_code: 0, flags: 0,
             begin_ts: 0, end_ts: 0,
+            tx_id: 0,              // Added for Task 38
+            visibility: 1,         // VERSION_COMMITTED
+            _padding: [0; 7],      // Added for alignment
         },
         NodeRec {
             id: 2,
@@ -126,6 +129,9 @@ fn test_compute_context_integration() {
             edge_off: 0, edge_len: 0,
             morton_code: 0, flags: 0,
             begin_ts: 0, end_ts: 0,
+            tx_id: 0,              // Added for Task 38
+            visibility: 1,         // VERSION_COMMITTED
+            _padding: [0; 7],      // Added for alignment
         },
         NodeRec {
             id: 3,
@@ -133,6 +139,9 @@ fn test_compute_context_integration() {
             edge_off: 0, edge_len: 0,
             morton_code: 0, flags: 0,
             begin_ts: 0, end_ts: 0,
+            tx_id: 0,              // Added for Task 38
+            visibility: 1,         // VERSION_COMMITTED
+            _padding: [0; 7],      // Added for alignment
         },
     ];
 
@@ -168,15 +177,15 @@ fn test_gpu_pathfinding_integration() {
     context.initialize().ok();
 
     let nodes = vec![
-        NodeRec { id: 0, x: 0.0, y: 0.0, z: 0.0, edge_off: 0, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0 },
-        NodeRec { id: 1, x: 1.0, y: 0.0, z: 0.0, edge_off: 1, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0 },
-        NodeRec { id: 2, x: 2.0, y: 0.0, z: 0.0, edge_off: 2, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0 },
+        NodeRec { id: 0, x: 0.0, y: 0.0, z: 0.0, edge_off: 0, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        NodeRec { id: 1, x: 1.0, y: 0.0, z: 0.0, edge_off: 1, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        NodeRec { id: 2, x: 2.0, y: 0.0, z: 0.0, edge_off: 2, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
     ];
 
     let edges = vec![
-        EdgeRec { dst: 1, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0 },
-        EdgeRec { dst: 2, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0 },
-        EdgeRec { dst: 0, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0 },
+        EdgeRec { dst: 1, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        EdgeRec { dst: 2, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        EdgeRec { dst: 0, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
     ];
 
     let path = context.accelerate_pathfinding(0, 2, &nodes, &edges);
@@ -192,15 +201,15 @@ fn test_gpu_k_hop_integration() {
     context.initialize().ok();
 
     let nodes = vec![
-        NodeRec { id: 0, x: 0.0, y: 0.0, z: 0.0, edge_off: 0, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0 },
-        NodeRec { id: 1, x: 1.0, y: 0.0, z: 0.0, edge_off: 1, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0 },
-        NodeRec { id: 2, x: 2.0, y: 0.0, z: 0.0, edge_off: 2, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0 },
+        NodeRec { id: 0, x: 0.0, y: 0.0, z: 0.0, edge_off: 0, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        NodeRec { id: 1, x: 1.0, y: 0.0, z: 0.0, edge_off: 1, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        NodeRec { id: 2, x: 2.0, y: 0.0, z: 0.0, edge_off: 2, edge_len: 1, morton_code: 0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
     ];
 
     let edges = vec![
-        EdgeRec { dst: 1, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0 },
-        EdgeRec { dst: 2, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0 },
-        EdgeRec { dst: 0, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0 },
+        EdgeRec { dst: 1, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        EdgeRec { dst: 2, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
+        EdgeRec { dst: 0, w: 1.0, flags: 0, begin_ts: 0, end_ts: 0, tx_id: 0, visibility: 1, _padding: [0; 7] },
     ];
 
     let neighbors = context.k_hop_neighborhood(0, 2, &nodes, &edges);
