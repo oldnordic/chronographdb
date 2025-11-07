@@ -632,7 +632,7 @@ impl RcusiMvcc {
     // ========== TRANSACTION API (Task 41) ==========
 
     /// Create an uncommitted generation for a transaction
-    pub fn create_version_uncommitted(&mut self, tx_id: u64) -> Result<()> {
+    pub fn create_version_uncommitted(&self, tx_id: u64) -> Result<()> {
         self.gen_manager.create_uncommitted_generation(tx_id)?;
         Ok(())
     }

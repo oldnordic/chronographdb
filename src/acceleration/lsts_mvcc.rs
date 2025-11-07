@@ -853,6 +853,28 @@ impl LstsMvcc {
     pub fn slice_manager(&self) -> &Arc<TemporalSliceManager> {
         &self.slice_manager
     }
+
+    // ========== TRANSACTION API (Task 44) - Delegation to TemporalSliceManager ==========
+
+    /// Create uncommitted version (delegate to slice manager)
+    pub fn create_version_uncommitted(&self, node: NodeRec, epoch: Epoch) -> Result<()> {
+        self.slice_manager.create_version_uncommitted(node, epoch)
+    }
+
+    /// Publish transaction (delegate to slice manager)
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        self.slice_manager.publish(tx_id)
+    }
+
+    /// Rollback transaction (delegate to slice manager)
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.slice_manager.rollback(tx_id)
+    }
+
+    /// Garbage collect aborted versions (delegate to slice manager)
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        self.slice_manager.gc_aborted_versions()
+    }
 }
 
 /// Historical data representation for temporal queries

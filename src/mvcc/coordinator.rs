@@ -173,6 +173,64 @@ pub trait ModeSnapshot: Send + Sync {
     fn read_edges(&self, node_id: u64) -> Result<Vec<EdgeRec>>;
 }
 
+/// Transaction API trait for all MVCC modes
+///
+/// Provides unified interface for:
+/// - Creating uncommitted versions (invisible to snapshots)
+/// - Publishing transactions (making versions visible atomically)
+/// - Rolling back transactions (marking versions as aborted)
+/// - Garbage collecting aborted versions
+pub trait TransactionalMvcc: Send + Sync {
+    /// Create an uncommitted version (invisible to snapshots until published).
+    ///
+    /// The node must have:
+    /// - `tx_id` set to the transaction ID
+    /// - `visibility` set to VERSION_UNCOMMITTED (0)
+    ///
+    /// # Arguments
+    /// * `node` - NodeRec with tx_id and visibility=VERSION_UNCOMMITTED
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    /// * `Err` if validation or storage fails
+    fn create_version_uncommitted(&self, node: NodeRec) -> Result<()>;
+
+    /// Atomically publish all uncommitted versions for a transaction.
+    ///
+    /// Changes visibility from VERSION_UNCOMMITTED (0) to VERSION_COMMITTED (1)
+    /// for all versions created by the specified transaction.
+    ///
+    /// # Arguments
+    /// * `tx_id` - Transaction ID to publish
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    /// * `Err` if any storage operation fails
+    fn publish(&self, tx_id: u64) -> Result<()>;
+
+    /// Rollback all uncommitted versions for a transaction.
+    ///
+    /// Changes visibility from VERSION_UNCOMMITTED (0) to VERSION_ABORTED (2)
+    /// for all versions created by the specified transaction.
+    ///
+    /// # Arguments
+    /// * `tx_id` - Transaction ID to rollback
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    /// * `Err` if any storage operation fails
+    fn rollback(&self, tx_id: u64) -> Result<()>;
+
+    /// Garbage collect all aborted versions.
+    ///
+    /// Removes or marks for removal all versions with visibility=VERSION_ABORTED (2).
+    /// These versions are never visible to any snapshot.
+    ///
+    /// # Returns
+    /// * `GcStats` with count of collected versions and bytes reclaimed
+    fn gc_aborted_versions(&self) -> Result<GcStats>;
+}
+
 /// GC statistics
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GcStats {
@@ -662,6 +720,42 @@ impl ModeCoordinator for TupleMvccCoordinator {
     }
 }
 
+/// TransactionalMvcc implementation for Tuple-MVCC
+///
+/// **Mode Semantics:**
+/// - **Storage Model**: Full tuple versioning with complete NodeRec records
+/// - **Granularity**: Record-level versioning (entire NodeRec per version)
+/// - **create_version_uncommitted**: Writes complete NodeRec to storage with visibility=UNCOMMITTED
+/// - **publish**: Scans all nodes, atomically flips visibility UNCOMMITTED→COMMITTED for matching tx_id
+/// - **rollback**: Scans all nodes, marks visibility UNCOMMITTED→ABORTED for matching tx_id
+/// - **gc_aborted_versions**: Scans for ABORTED versions, marks tombstones, triggers checkpoint
+///
+/// **Performance Characteristics:**
+/// - Write overhead: High (full record copy per version)
+/// - Read overhead: Low (direct storage access)
+/// - GC overhead: Medium (requires checkpoint for physical reclamation)
+/// - Space amplification: High (complete tuple duplication)
+///
+/// **Best For:** General-purpose MVCC, simple access patterns, unknown workloads
+impl TransactionalMvcc for TupleMvccCoordinator {
+    fn create_version_uncommitted(&self, node: NodeRec) -> Result<()> {
+        // Delegate to existing implementation
+        self.create_version_uncommitted(node)
+    }
+
+    fn publish(&self, tx_id: u64) -> Result<()> {
+        self.publish(tx_id)
+    }
+
+    fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.rollback(tx_id)
+    }
+
+    fn gc_aborted_versions(&self) -> Result<GcStats> {
+        self.gc_aborted_versions()
+    }
+}
+
 struct TupleMvccSnapshot {
     epoch: Epoch,
     storage: Arc<StorageManager>,
@@ -807,6 +901,62 @@ impl ModeCoordinator for AdMvccCoordinator {
     }
 }
 
+/// TransactionalMvcc implementation for Anchor+Delta MVCC
+///
+/// **Mode Semantics:**
+/// - **Storage Model**: Immutable spatial anchors + versioned property deltas
+/// - **Granularity**: Delta-level versioning (only changed properties, not full records)
+/// - **create_version_uncommitted**: Auto-registers anchor if needed, creates property delta with visibility=UNCOMMITTED
+/// - **publish**: Marks matching property deltas UNCOMMITTED→COMMITTED (anchors unchanged)
+/// - **rollback**: Marks matching property deltas UNCOMMITTED→ABORTED (anchors unchanged)
+/// - **gc_aborted_versions**: Removes aborted property deltas while preserving anchors
+///
+/// **Performance Characteristics:**
+/// - Write overhead: Low (only delta storage, anchors immutable)
+/// - Read overhead: Medium (reconstruct from anchor + delta chain)
+/// - GC overhead: Low (only clean property deltas, no anchor reclamation)
+/// - Space amplification: Low (delta compression, stable anchors)
+///
+/// **Anchor-Delta Separation:**
+/// - Spatial properties (position, morton_code) stored in immutable anchors
+/// - Non-spatial properties (flags, weights) stored in versioned deltas
+/// - Octree uses anchors directly for spatial queries (no MVCC overhead)
+/// - Transactions only affect delta layer, never anchors
+///
+/// **Best For:** Hot data with frequent updates, stable spatial layout, property-heavy workloads
+impl TransactionalMvcc for AdMvccCoordinator {
+    fn create_version_uncommitted(&self, node: NodeRec) -> Result<()> {
+        let mut ad_mvcc = self.ad_mvcc.write();
+
+        // Check if anchor exists, if not, register it first
+        if ad_mvcc.get_anchor(node.id).is_none() {
+            ad_mvcc.register_anchor(
+                node.id,
+                [node.x, node.y, node.z],
+                node.morton_code,
+            )?;
+        }
+
+        // Convert NodeRec to A+D MVCC delta
+        ad_mvcc.create_version_uncommitted(node.id, node.flags as u32, 1.0, node.tx_id)
+    }
+
+    fn publish(&self, tx_id: u64) -> Result<()> {
+        let mut ad_mvcc = self.ad_mvcc.write();
+        ad_mvcc.publish(tx_id)
+    }
+
+    fn rollback(&self, tx_id: u64) -> Result<()> {
+        let mut ad_mvcc = self.ad_mvcc.write();
+        ad_mvcc.rollback(tx_id)
+    }
+
+    fn gc_aborted_versions(&self) -> Result<GcStats> {
+        let mut ad_mvcc = self.ad_mvcc.write();
+        ad_mvcc.gc_aborted_versions()
+    }
+}
+
 struct AdMvccSnapshot {
     ad_mvcc: Arc<RwLock<AdMvcc>>,
     epoch: Epoch,
@@ -903,6 +1053,53 @@ impl ModeCoordinator for RcuSiCoordinator {
     }
 }
 
+/// TransactionalMvcc implementation for RCU-SI (Read-Copy-Update Snapshot Isolation)
+///
+/// **Mode Semantics:**
+/// - **Storage Model**: Generation-based versioning with atomic pointer swaps
+/// - **Granularity**: Generation-level versioning (entire octree copied on write)
+/// - **create_version_uncommitted**: Creates new generation (octree copy) with visibility=UNCOMMITTED
+/// - **publish**: Atomic pointer swap to make generation visible (RCU pattern)
+/// - **rollback**: Marks generation as ABORTED, eligible for GC
+/// - **gc_aborted_versions**: Removes aborted generations using epoch-based reclamation
+///
+/// **Performance Characteristics:**
+/// - Write overhead: High (full generation copy, but copy-on-write optimized)
+/// - Read overhead: Very Low (lock-free reads via RCU, zero contention)
+/// - GC overhead: Low (epoch-based reclamation, background cleanup)
+/// - Space amplification: Medium (generation duplication, but temporal sharing)
+///
+/// **RCU Semantics:**
+/// - Readers hold generation references with zero blocking
+/// - Writers create new generations via copy-on-write
+/// - publish() uses atomic pointer swap for instant visibility
+/// - Old generations reclaimed when all readers advance epochs
+///
+/// **Best For:** Read-heavy workloads, cold data, infrequent updates, high concurrency
+impl TransactionalMvcc for RcuSiCoordinator {
+    fn create_version_uncommitted(&self, node: NodeRec) -> Result<()> {
+        // RCU-SI uses generation-based snapshots, create uncommitted generation
+        self.rcu_si.create_version_uncommitted(node.tx_id)
+    }
+
+    fn publish(&self, tx_id: u64) -> Result<()> {
+        self.rcu_si.publish(tx_id)
+    }
+
+    fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.rcu_si.rollback(tx_id)
+    }
+
+    fn gc_aborted_versions(&self) -> Result<GcStats> {
+        // Convert RCU-SI GcStats to coordinator GcStats
+        let rcu_stats = self.rcu_si.gc_aborted_versions()?;
+        Ok(GcStats {
+            versions_collected: rcu_stats.versions_collected,
+            bytes_reclaimed: rcu_stats.bytes_reclaimed,
+        })
+    }
+}
+
 struct RcuSiSnapshot {
     snapshot: crate::acceleration::rcu_si::SpatialSnapshot,
     epoch: Epoch,
@@ -993,6 +1190,54 @@ impl ModeCoordinator for LstsMvccCoordinator {
     }
 }
 
+/// TransactionalMvcc implementation for LSTS-MVCC (Log-Structured Temporal Slices)
+///
+/// **Mode Semantics:**
+/// - **Storage Model**: Log-structured storage organized into temporal slices by epoch ranges
+/// - **Granularity**: Operation-level versioning (log entries for NodeWrite/EdgeWrite/etc.)
+/// - **create_version_uncommitted**: Appends LogOperation to uncommitted buffer with visibility=UNCOMMITTED
+/// - **publish**: Moves log operations from uncommitted→committed within matching slices
+/// - **rollback**: Moves log operations to aborted buffer (removed from slices)
+/// - **gc_aborted_versions**: Purges aborted operations from logs and slices
+///
+/// **Performance Characteristics:**
+/// - Write overhead: Very Low (append-only log, no random access)
+/// - Read overhead: High (materialize view from log replay)
+/// - GC overhead: Low (compact slices, truncate old logs)
+/// - Space amplification: Low (append-only, no duplication)
+///
+/// **Temporal Slice Organization:**
+/// - Slices group operations by epoch ranges (e.g., epochs 0-1000, 1000-2000)
+/// - Historical queries directly access relevant slices (no full scan)
+/// - Roll-forward log provides append-only durability
+/// - Materialized views cached for recent slices
+///
+/// **Best For:** Historical queries, time-series data, temporal analytics, archive workloads
+impl TransactionalMvcc for LstsMvccCoordinator {
+    fn create_version_uncommitted(&self, node: NodeRec) -> Result<()> {
+        // LSTS-MVCC uses epoch from the node's begin_ts
+        let epoch = Epoch::new(node.begin_ts);
+        self.lsts_mvcc.create_version_uncommitted(node, epoch)
+    }
+
+    fn publish(&self, tx_id: u64) -> Result<()> {
+        self.lsts_mvcc.publish(tx_id)
+    }
+
+    fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.lsts_mvcc.rollback(tx_id)
+    }
+
+    fn gc_aborted_versions(&self) -> Result<GcStats> {
+        // Convert LSTS GcStats to coordinator GcStats
+        let lsts_stats = self.lsts_mvcc.gc_aborted_versions()?;
+        Ok(GcStats {
+            versions_collected: lsts_stats.versions_collected,
+            bytes_reclaimed: lsts_stats.bytes_reclaimed,
+        })
+    }
+}
+
 struct LstsSnapshot {
     view: crate::acceleration::lsts_mvcc::TemporalView,
     epoch: Epoch,
@@ -1059,6 +1304,74 @@ impl ModeCoordinator for ScrdtMvccCoordinator {
 
     fn mode(&self) -> MvccMode {
         self.mode
+    }
+}
+
+/// TransactionalMvcc implementation for sCRDT-MVCC (Spatial CRDTs with Fenced Merges)
+///
+/// **Mode Semantics:**
+/// - **Storage Model**: Conflict-free replicated data types with version vectors and spatial fencing
+/// - **Granularity**: Entity-level versioning (CRDT states per spatial entity)
+/// - **create_version_uncommitted**: Creates SpatialEntityState with visibility=UNCOMMITTED, validates spatial fence
+/// - **publish**: Applies CRDT merge semantics using version vector causality, respects spatial fences
+/// - **rollback**: Marks CRDT states as ABORTED, removed from merge consideration
+/// - **gc_aborted_versions**: Purges aborted CRDT states from all replicas
+///
+/// **Performance Characteristics:**
+/// - Write overhead: Medium (version vector updates, merge conflict resolution)
+/// - Read overhead: Low (direct entity access, no log replay)
+/// - GC overhead: Medium (distributed GC coordination across replicas)
+/// - Space amplification: Medium (version vectors, tombstones for deletions)
+///
+/// **CRDT & Spatial Fencing:**
+/// - Version vectors track causality across distributed replicas
+/// - LWW (Last-Writer-Wins) semantics for conflicting updates
+/// - Spatial fences constrain entity positions (reject moves outside bounds)
+/// - Fenced merges: Only accept updates within spatial boundaries
+/// - Eventual consistency with strong spatial invariants
+///
+/// **Transaction Semantics with CRDTs:**
+/// - Uncommitted states are replica-local, not yet merged
+/// - publish() triggers CRDT merge with version vector advancement
+/// - rollback() prevents merge, maintains causal consistency
+/// - GC removes aborted states from all replicas
+///
+/// **Best For:** Distributed writes, edge computing, geo-replicated data, eventual consistency workloads
+impl TransactionalMvcc for ScrdtMvccCoordinator {
+    fn create_version_uncommitted(&self, node: NodeRec) -> Result<()> {
+        // Convert NodeRec to SpatialEntityState
+        let position = Vec3::new(node.x, node.y, node.z);
+        let fence = BoundingBox::new(
+            Vec3::new(node.x - 10.0, node.y - 10.0, node.z - 10.0),
+            Vec3::new(node.x + 10.0, node.y + 10.0, node.z + 10.0),
+        );
+        let mut entity = crate::acceleration::scrdt_mvcc::SpatialEntityState::new(
+            node.id,
+            position,
+            "main_replica",
+            fence,
+        );
+        entity.tx_id = node.tx_id;
+        entity.visibility = node.visibility;
+
+        self.scrdt_mvcc.create_version_uncommitted(entity)
+    }
+
+    fn publish(&self, tx_id: u64) -> Result<()> {
+        self.scrdt_mvcc.publish(tx_id)
+    }
+
+    fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.scrdt_mvcc.rollback(tx_id)
+    }
+
+    fn gc_aborted_versions(&self) -> Result<GcStats> {
+        // Convert sCRDT GcStats to coordinator GcStats
+        let scrdt_stats = self.scrdt_mvcc.gc_aborted_versions()?;
+        Ok(GcStats {
+            versions_collected: scrdt_stats.versions_collected,
+            bytes_reclaimed: scrdt_stats.bytes_reclaimed,
+        })
     }
 }
 

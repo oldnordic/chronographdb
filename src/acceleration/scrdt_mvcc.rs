@@ -906,6 +906,28 @@ impl ScrdtMvcc {
         let partitions = self.edge_partitions.read();
         partitions.values().cloned().collect()
     }
+
+    // ========== TRANSACTION API (Task 44) ==========
+
+    /// Create uncommitted CRDT state (delegate to crdt_manager)
+    pub fn create_version_uncommitted(&self, entity: SpatialEntityState) -> Result<()> {
+        self.crdt_manager.create_version_uncommitted(entity)
+    }
+
+    /// Publish transaction (delegate to crdt_manager)
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        self.crdt_manager.publish(tx_id)
+    }
+
+    /// Rollback transaction (delegate to crdt_manager)
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.crdt_manager.rollback(tx_id)
+    }
+
+    /// Garbage collect aborted CRDT states (delegate to crdt_manager)
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        self.crdt_manager.gc_aborted_versions()
+    }
 }
 
 // ========== MVCC Mode Coordinator Implementation ==========
