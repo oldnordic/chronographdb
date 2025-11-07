@@ -993,11 +993,15 @@ impl StorageManager {
         let entry_bytes = bytes_of(entry);
         let entry_size = entry_bytes.len() as u64;
 
+        // Bug #6 Fix: Inline capacity check instead of calling wal_data_capacity()
+        // which would try to lock WAL again (recursive lock deadlock)
         {
             let wal_lock = self.wal.lock();
             if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
                 let header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
-                if header.logical_len + entry_size > self.wal_data_capacity() as u64 {
+                // Inline capacity calculation to avoid recursive lock
+                let wal_capacity = wal_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64;
+                if header.logical_len + entry_size > wal_capacity {
                     // Need to resize, but we'll handle this in a more complex scenario
                     // For now, let's just return an error if resize is needed
                     if header.logical_len + entry_size > (wal_lock.mmap.len() - SEGMENT_HEADER_LEN) as u64 {
@@ -1486,13 +1490,16 @@ impl StorageManager {
 
     pub fn append_edge_record(&self, record: &EdgeRec) -> Result<u32> {
         let edge_size = std::mem::size_of::<EdgeRec>() as u64;
-        
-        // Check capacity
+
+        // Bug #7 Fix: Inline capacity check instead of calling edges_data_capacity()
+        // which would try to lock edges again (recursive lock deadlock)
         {
             let edges_lock = self.edges.lock();
             if edges_lock.mmap.len() > std::mem::size_of::<EdgesHeader>() {
                 let header: EdgesHeader = *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
-                if header.logical_len + edge_size > self.edges_data_capacity() as u64 {
+                // Inline capacity calculation to avoid recursive lock
+                let edges_capacity = edges_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64;
+                if header.logical_len + edge_size > edges_capacity {
                     return Err(anyhow!("Edge storage full"));
                 }
             }
