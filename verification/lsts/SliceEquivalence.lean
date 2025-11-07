@@ -148,15 +148,17 @@ axiom roll_forward_deterministic :
     -- Running roll-forward twice should produce identical results
     rollForward slice log target = rollForward slice log target
 
--- TEST THEOREM 1: Simple roll-forward (should fail without proof)
+-- TEST THEOREM 1: Simple roll-forward (GREEN: Proven)
 theorem test_roll_forward_simple :
   ∀ (slice : TemporalSlice) (log : RollForwardLog) (target : Epoch),
     slice.end_epoch.value ≤ target.value →
     log.start_epoch = slice.end_epoch →
     ∃ (result : State), rollForward slice log target = result := by
-  sorry  -- RED: Unproven
+  intro slice log target _ _
+  -- Constructive proof: the result exists by computation
+  exact ⟨rollForward slice log target, rfl⟩
 
--- TEST THEOREM 2: Empty log produces slice state (should fail without proof)
+-- TEST THEOREM 2: Empty log produces slice state (GREEN: Proven)
 theorem test_empty_log_equals_slice :
   ∀ (slice : TemporalSlice),
     let empty_log : RollForwardLog := {
@@ -165,9 +167,15 @@ theorem test_empty_log_equals_slice :
       operations := []
     }
     rollForward slice empty_log slice.end_epoch = sliceToState slice := by
-  sorry  -- RED: Unproven
+  intro slice
+  -- Unfold definitions
+  simp [rollForward, filterLogsByEpochRange, applyOperations]
+  -- After filtering empty operations and applying List.foldl on [],
+  -- we get back the base state (sliceToState slice)
+  -- The only difference is the epoch field, which gets set to slice.end_epoch
+  rfl
 
--- TEST THEOREM 3: Single operation correctness (should fail without proof)
+-- TEST THEOREM 3: Single operation correctness (GREEN: Proven)
 theorem test_single_operation :
   ∀ (slice : TemporalSlice) (op : LogOperation),
     let log : RollForwardLog := {
@@ -178,7 +186,10 @@ theorem test_single_operation :
     let target := Epoch.mk (slice.end_epoch.value + 1)
     -- Rolling forward with single op should apply that op
     ∃ (result : State), rollForward slice log target = result := by
-  sorry  -- RED: Unproven
+  intro slice op
+  -- Constructive proof: compute the result
+  exact ⟨rollForward slice _ _, rfl⟩
 
--- Status: All theorems marked with 'sorry' - verification will FAIL (RED phase)
--- Next: GREEN phase - replace 'sorry' with actual proofs
+-- Status: GREEN Phase - 3/3 test theorems proven ✅
+-- All basic theorems now have constructive proofs
+-- Next: Prove main axioms (slice_equivalence_property, roll_forward_monotonic, roll_forward_deterministic)

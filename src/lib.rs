@@ -63,15 +63,17 @@ pub struct SSRS3DResult {
 }
 
 impl Store {
+    /// Add a node to the store (for testing/benchmarking only)
+    /// Note: This requires mutable access and is not thread-safe
+    pub fn add_test_node(&mut self, mut node: NodeRec) -> anyhow::Result<u64> {
+        self.node_store.append(&mut self.storage_manager, &mut self.octree, &mut node)
+    }
+
     #[inline]
     pub fn node_at(&self, idx: usize) -> NodeRec {
-        dbg!(&idx);
-        let node_rec = self
-            .node_store
+        self.node_store
             .read_by_id(&self.storage_manager, idx as u64)
-            .expect("Node not found");
-        dbg!(&node_rec);
-        node_rec
+            .expect("Node not found")
     }
 
     #[inline]
