@@ -16,11 +16,17 @@ impl NodeStore {
         octree: &mut crate::spatial::octree::Octree,
         node: &mut NodeRec,
     ) -> Result<u64> {
+        eprintln!("[NODESTORE] About to call reserve_node_slot()");
         let node_id = storage_manager.reserve_node_slot()?;
+        eprintln!("[NODESTORE] reserve_node_slot() returned node_id={}", node_id);
         node.id = node_id;
 
+        eprintln!("[NODESTORE] About to call epoch_manager().next_timestamp()");
+        let timestamp = storage_manager.epoch_manager().next_timestamp().as_u64();
+        eprintln!("[NODESTORE] next_timestamp() returned {}", timestamp);
+
         let wal_entry = WalEntry {
-            timestamp: storage_manager.epoch_manager().next_timestamp().as_u64(), // Use timestamp from storage manager's epoch system
+            timestamp,
             node_id: node.id,
             edge_dst: 0, // Not applicable for node creation
             x: node.x,
@@ -31,10 +37,14 @@ impl NodeStore {
             _padding: [0; 7],
         };
 
+        eprintln!("[NODESTORE] About to call append_wal_entry()");
         storage_manager.append_wal_entry(&wal_entry)?;
+        eprintln!("[NODESTORE] append_wal_entry() returned");
 
         node.flags = 0;
+        eprintln!("[NODESTORE] About to call write_node_at()");
         storage_manager.write_node_at(node)?;
+        eprintln!("[NODESTORE] write_node_at() returned");
 
         let point = NodePoint {
             id: node.id,
@@ -42,7 +52,9 @@ impl NodeStore {
             y: node.y,
             z: node.z,
         };
+        eprintln!("[NODESTORE] About to call octree.insert()");
         octree.insert(point);
+        eprintln!("[NODESTORE] octree.insert() returned");
 
         Ok(node_id)
     }

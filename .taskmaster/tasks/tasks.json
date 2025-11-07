@@ -228,7 +228,7 @@
         "id": 14,
         "title": "Add LSTS Verification (Lean/Dafny)",
         "description": "Create Lean proofs for slice ⊕ roll-forward equivalence. Implement Dafny specifications for log monotonicity and termination. Verify temporal reconstruction guarantees.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "high",
         "phase": "Phase 2.2: LSTS-MVCC",
         "dependencies": [
@@ -531,7 +531,8 @@
           "integration",
           "benchmarking",
           "performance"
-        ]
+        ],
+        "subtasks": []
       },
       {
         "id": 32,
@@ -656,7 +657,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-06T23:56:35.706Z"
+      "updated": "2025-11-07T01:06:03.244Z"
     }
   }
 }

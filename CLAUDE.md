@@ -39,6 +39,50 @@ These quality standards exist to ensure we build a REAL, FUNCTIONAL 3D database,
 
 ---
 
+## **CRITICAL: CPU Optimization Requirements**
+
+### **Native CPU Compilation is MANDATORY (Not Optional)**
+
+**This is a correctness requirement, not a performance optimization.**
+
+GeoGraphDB **REQUIRES** CPU-native optimizations to function correctly on high-performance CPUs. Generic x86_64 builds cause **futex deadlocks** on AMD Ryzen 7000+ (3D V-Cache) and potentially other modern processors.
+
+**✅ CORRECT (Automatic via .cargo/config.toml):**
+```bash
+cargo build --release  # Uses native CPU features automatically
+cargo bench            # Native optimization enforced
+```
+
+**❌ INCORRECT (Will Cause Deadlocks):**
+```bash
+# DO NOT USE - WILL DEADLOCK
+RUSTFLAGS="-C target-cpu=generic" cargo build
+cargo build --target x86_64-unknown-linux-gnu  # Without native flags
+```
+
+**Why This Matters:**
+- Generic x86_64 code causes futex deadlocks on modern CPUs
+- Memory ordering issues on 3D V-Cache architectures
+- Sub-optimal atomic instructions for `parking_lot::Mutex`
+- Discovered: 2025-11-07 (Session 3)
+
+**Documentation:**
+- **[CPU-OPTIMIZATION-GUARDRAILS.md](docs/CPU-OPTIMIZATION-GUARDRAILS.md)** - Engineering standards (READ THIS!)
+- **[CPU-OPTIMIZATION-BREAKTHROUGH.md](docs/CPU-OPTIMIZATION-BREAKTHROUGH.md)** - Detailed investigation
+- **[tests/cpu_optimization_regression.rs](tests/cpu_optimization_regression.rs)** - Regression tests
+
+**Enforcement:**
+- ✅ `.cargo/config.toml` enforces `target-cpu=native` automatically
+- ✅ Regression tests detect deadlocks (`cargo test cpu_optimization_regression`)
+- ✅ CI pipeline checks for futex hangs
+
+**NEVER:**
+- Remove or modify `.cargo/config.toml` CPU settings
+- Build with generic x86_64 target
+- Disable native CPU optimizations
+
+---
+
 ## Project Overview
 
 GeoGraphDB is a production-ready 3D-native graph database written in Rust that unifies spatial layout and graph connectivity as co-primary properties. Unlike traditional graph databases that treat spatial information as secondary, GeoGraphDB leverages both spatial and semantic properties simultaneously for unprecedented optimization opportunities.

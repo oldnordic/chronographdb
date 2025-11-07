@@ -14,6 +14,39 @@ use crate::storage::data_structures::{
 use crate::concurrency::epoch::EpochManager;
 use std::path::Path;
 
+// Debug-only recursive lock detector
+#[cfg(debug_assertions)]
+thread_local! {
+    static MANIFEST_LOCKED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+}
+
+/// RAII guard that resets the recursive lock detector flag on drop
+struct ManifestGuard<'a> {
+    guard: parking_lot::MutexGuard<'a, StorageManifest>,
+}
+
+impl<'a> std::ops::Deref for ManifestGuard<'a> {
+    type Target = StorageManifest;
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+impl<'a> std::ops::DerefMut for ManifestGuard<'a> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.guard
+    }
+}
+
+impl<'a> Drop for ManifestGuard<'a> {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            MANIFEST_LOCKED.with(|locked| locked.set(false));
+        }
+    }
+}
+
 const CURRENT_VERSION: u32 = 1;
 
 #[repr(C)]
@@ -58,6 +91,23 @@ const SEGMENT_MAGIC: u32 = 0x4747_4442; // b"GGDB"
 
 const MANIFEST_MAGIC: u32 = 0x4747_4d4e; // b"GGMN"
 const MANIFEST_VERSION: u32 = 1;
+
+// Compile-time invariants for safe WAL mmap decoding
+const _: () = {
+    use core::mem::{align_of, size_of};
+    use crate::storage::data_structures::WalEntry;
+
+    // If header and entries share the same segment, we require alignment
+    assert!(
+        SEGMENT_HEADER_LEN % align_of::<WalEntry>() == 0,
+        "SEGMENT_HEADER_LEN must be a multiple of WalEntry alignment"
+    );
+
+    assert!(
+        size_of::<WalEntry>() % align_of::<WalEntry>() == 0,
+        "WalEntry size must be a multiple of its alignment"
+    );
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SegmentKind {
@@ -537,12 +587,16 @@ impl StorageManager {
         if needs_replay {
             storage_manager.replay_wal()?;
         }
+        eprintln!("[DEBUG] WAL replay complete, acquiring manifest lock...");
 
         {
             let mut manifest_lock = storage_manager.manifest.lock();
+            eprintln!("[DEBUG] Manifest lock acquired, writing manifest...");
             manifest_lock.set_clean(false);
             write_manifest(&storage_manager.manifest_path, &manifest_lock)?;
+            eprintln!("[DEBUG] Manifest written successfully");
         }
+        eprintln!("[DEBUG] StorageManager::open() returning");
 
         Ok(storage_manager)
     }
@@ -550,6 +604,38 @@ impl StorageManager {
     /// Get a reference to the epoch manager for MVCC operations.
     pub fn epoch_manager(&self) -> &Arc<EpochManager> {
         &self.epoch_manager
+    }
+
+    /// Acquire the manifest lock with recursive lock detection in debug builds.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, panics if the manifest is already locked by the current thread.
+    /// This prevents recursive lock bugs.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the lock is released (dropped) before calling this again
+    /// on the same thread. The flag is automatically reset when the guard is dropped
+    /// via explicit drop() or scope exit.
+    #[inline]
+    fn lock_manifest(&self) -> ManifestGuard<'_> {
+        #[cfg(debug_assertions)]
+        {
+            MANIFEST_LOCKED.with(|locked| {
+                assert!(
+                    !locked.get(),
+                    "🚨 RECURSIVE MANIFEST LOCK DETECTED! 🚨\n\
+                     The manifest lock is already held by this thread.\n\
+                     This indicates a recursive lock bug that will deadlock in release builds.\n\
+                     Check the call stack for lock_manifest() → function → lock_manifest() patterns."
+                );
+                locked.set(true);
+            });
+        }
+
+        let guard = self.manifest.lock();
+        ManifestGuard { guard }
     }
 
     /// Create a consistent read snapshot for MVCC operations.
@@ -604,26 +690,35 @@ impl StorageManager {
         write_wal_header(&mut wal_lock, &header).expect("Failed to write wal header");
     }
 
-    fn update_manifest_lengths(&self) {
-        let mut manifest_lock = self.manifest.lock();
+    /// Internal helper - assumes manifest lock is already held
+    /// NEVER call this unless you already have the manifest lock!
+    fn update_manifest_lengths_inner(&self, manifest_lock: &mut parking_lot::MutexGuard<StorageManifest>) -> Result<()> {
         let nodes_lock = self.nodes.lock();
         let edges_lock = self.edges.lock();
         let wal_lock = self.wal.lock();
-        
+
         if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
             let header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
             manifest_lock.nodes_len = header.logical_len;
         }
-        
+
         if edges_lock.mmap.len() > std::mem::size_of::<EdgesHeader>() {
             let header: EdgesHeader = *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
             manifest_lock.edges_len = header.logical_len;
         }
-        
+
         if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
             let header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
             manifest_lock.wal_len = header.logical_len;
         }
+
+        Ok(())
+    }
+
+    /// Public helper - acquires its own manifest lock
+    fn update_manifest_lengths(&self) -> Result<()> {
+        let mut manifest_lock = self.lock_manifest();
+        self.update_manifest_lengths_inner(&mut manifest_lock.guard)
     }
 
     fn write_manifest_file(&self) -> Result<()> {
@@ -632,19 +727,23 @@ impl StorageManager {
     }
 
     fn mark_dirty(&self) -> Result<()> {
-        let mut manifest_lock = self.manifest.lock();
+        let mut manifest_lock = self.lock_manifest();
         manifest_lock.set_clean(false);
-        self.update_manifest_lengths();
+        // Use _inner variant to avoid recursive lock (Bug #4 fix)
+        // Need to convert ManifestGuard to MutexGuard reference
+        self.update_manifest_lengths_inner(&mut manifest_lock.guard)?;
         if self.is_replaying.load(Ordering::Relaxed) {
             return Ok(());
         }
+        drop(manifest_lock); // Explicit drop before calling write_manifest_file
         self.write_manifest_file()
     }
 
     fn persist_manifest(&self, clean: bool) -> Result<()> {
-        let mut manifest_lock = self.manifest.lock();
+        let mut manifest_lock = self.lock_manifest();
         manifest_lock.set_clean(clean);
-        self.update_manifest_lengths();
+        self.update_manifest_lengths_inner(&mut manifest_lock.guard)?;
+        drop(manifest_lock); // Explicit drop before calling write_manifest_file
         self.write_manifest_file()
     }
 
@@ -671,43 +770,78 @@ impl StorageManager {
             wal_lock.flush_all()?;
         }
         
-        self.update_manifest_lengths();
+        self.update_manifest_lengths()?;
         self.write_manifest_file()
     }
 
     fn ensure_node_capacity(&self, required_count: u64) -> Result<()> {
+        eprintln!("[ENSURE_CAP] Entry: required_count={}", required_count);
         let node_size = std::mem::size_of::<NodeRec>() as u64;
         let required_len = required_count * node_size;
-        if required_len > self.nodes_data_capacity() as u64 {
+        eprintln!("[ENSURE_CAP] Calling nodes_data_capacity()");
+        let capacity = self.nodes_data_capacity() as u64;
+        eprintln!("[ENSURE_CAP] nodes_data_capacity()={}, required_len={}", capacity, required_len);
+
+        if required_len > capacity {
             let new_size = required_len.next_power_of_two().max(node_size);
+            eprintln!("[ENSURE_CAP] About to call resize_nodes({})", new_size);
             self.resize_nodes(new_size)?;
+            eprintln!("[ENSURE_CAP] resize_nodes() returned");
         }
-        
-        let mut nodes_lock = self.nodes.lock();
-        if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
-            let mut header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
-            if required_len > header.logical_len {
-                header.logical_len = required_len;
-                let header_bytes = bytes_of(&header);
-                nodes_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
-                self.write_nodes_header();
-                self.mark_dirty()?;
-            }
+
+        eprintln!("[ENSURE_CAP] About to acquire nodes.lock()");
+        let needs_dirty = {
+            let mut nodes_lock = self.nodes.lock();
+            eprintln!("[ENSURE_CAP] nodes.lock() acquired");
+            let needs_update = if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
+                let mut header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+                eprintln!("[ENSURE_CAP] header.logical_len={}, required_len={}", header.logical_len, required_len);
+                if required_len > header.logical_len {
+                    header.logical_len = required_len;
+                    let header_bytes = bytes_of(&header);
+                    nodes_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
+                    // Header already written inline above - no need to call write_nodes_header()
+                    eprintln!("[ENSURE_CAP] Header updated, needs_dirty=true");
+                    true
+                } else {
+                    eprintln!("[ENSURE_CAP] Header OK, needs_dirty=false");
+                    false
+                }
+            } else {
+                eprintln!("[ENSURE_CAP] mmap too small, needs_dirty=false");
+                false
+            };
+            needs_update
+        }; // Drop nodes_lock here (RAII)
+        eprintln!("[ENSURE_CAP] nodes.lock() dropped, needs_dirty={}", needs_dirty);
+
+        // Call mark_dirty() AFTER dropping nodes_lock to avoid lock-ordering violation
+        if needs_dirty {
+            eprintln!("[ENSURE_CAP] About to call mark_dirty()");
+            self.mark_dirty()?;
+            eprintln!("[ENSURE_CAP] mark_dirty() returned");
         }
+        eprintln!("[ENSURE_CAP] Returning OK");
         Ok(())
     }
 
     pub fn reserve_node_slot(&self) -> Result<u64> {
+        eprintln!("[RESERVE] About to acquire manifest.lock()");
         let mut manifest_lock = self.manifest.lock();
+        eprintln!("[RESERVE] manifest.lock() acquired");
         let id = manifest_lock.next_node_id;
         manifest_lock.next_node_id += 1;
         drop(manifest_lock);
-        
+        eprintln!("[RESERVE] manifest.lock() dropped, id={}", id);
+
+        eprintln!("[RESERVE] About to re-acquire manifest.lock() for required_count");
         let required_count = {
             let manifest_lock = self.manifest.lock();
             manifest_lock.next_node_id
         };
+        eprintln!("[RESERVE] required_count={}, about to call ensure_node_capacity()", required_count);
         self.ensure_node_capacity(required_count)?;
+        eprintln!("[RESERVE] ensure_node_capacity() returned");
         Ok(id)
     }
 
@@ -715,9 +849,13 @@ impl StorageManager {
         self.ensure_node_capacity(record.id + 1)?;
         let node_size = std::mem::size_of::<NodeRec>() as u64;
         let offset = SEGMENT_HEADER_LEN as u64 + record.id * node_size;
-        let mut nodes_lock = self.nodes.lock();
-        let mmap_slice = &mut nodes_lock.mmap[offset as usize..(offset + node_size) as usize];
-        mmap_slice.copy_from_slice(bytes_of(record));
+        {
+            let mut nodes_lock = self.nodes.lock();
+            let mmap_slice = &mut nodes_lock.mmap[offset as usize..(offset + node_size) as usize];
+            mmap_slice.copy_from_slice(bytes_of(record));
+        } // Drop nodes_lock here (RAII)
+
+        // Call mark_dirty() AFTER dropping nodes_lock to avoid lock-ordering violation
         self.mark_dirty()
     }
 
@@ -870,20 +1008,22 @@ impl StorageManager {
         }
 
         let data_offset = SEGMENT_HEADER_LEN as u64;
-        let mut wal_lock = self.wal.lock();
-        let wal_header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
-        let actual_offset = data_offset + wal_header.logical_len;
-        
-        let mmap_slice = &mut wal_lock.mmap[actual_offset as usize..(actual_offset + entry_size) as usize];
-        mmap_slice.copy_from_slice(entry_bytes);
+        {
+            let mut wal_lock = self.wal.lock();
+            let wal_header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+            let actual_offset = data_offset + wal_header.logical_len;
 
-        // Update header
-        let mut new_header = wal_header;
-        new_header.logical_len += entry_size;
-        let header_bytes = bytes_of(&new_header);
-        wal_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
-        self.write_wal_header();
+            let mmap_slice = &mut wal_lock.mmap[actual_offset as usize..(actual_offset + entry_size) as usize];
+            mmap_slice.copy_from_slice(entry_bytes);
 
+            // Update header inline - no need to call write_wal_header()
+            let mut new_header = wal_header;
+            new_header.logical_len += entry_size;
+            let header_bytes = bytes_of(&new_header);
+            wal_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
+        } // Drop wal_lock here (RAII)
+
+        // Call mark_dirty() AFTER dropping wal_lock to avoid lock-ordering violation
         self.mark_dirty()
     }
 
@@ -1131,42 +1271,140 @@ impl StorageManager {
             *edges_lock = edges_file;
         }
 
-        self.update_manifest_lengths();
+        self.update_manifest_lengths()?;
         self.mark_dirty()?;
         Ok(())
     }
 
+    /// Compile-time invariants for safe WAL mmap decoding
+    ///
+    /// # Safety
+    ///
+    /// Must be called **only during startup** before any concurrent access.
+    /// This function acquires the WAL lock and then mutates storage/indexes.
+    /// If called while other threads can acquire storage locks and then the WAL
+    /// lock, deadlock is possible. The global lock order must be:
+    ///   WAL → catalog/index → stores/graphs
+    ///
+    /// # Invariants
+    ///
+    /// - `WalEntry` must be `#[repr(C)]` for stable layout (verified at compile-time)
+    /// - `SEGMENT_HEADER_LEN` must be multiple of `WalEntry` alignment (verified at compile-time)
+    /// - Memory-mapped file is guaranteed page-aligned by OS
     pub fn replay_wal(&self) -> Result<()> {
-        let was_replaying = self.is_replaying.load(Ordering::Relaxed);
-        self.is_replaying.store(true, Ordering::Relaxed);
-        
-        let wal_entry_size = std::mem::size_of::<WalEntry>();
+        use std::time::{Duration, Instant};
+        use std::sync::atomic::Ordering;
+        use anyhow::Context;
+
+        // ---- Header & file sanity checks -------------------------------------
         let wal_lock = self.wal.lock();
-        if wal_lock.mmap.len() <= std::mem::size_of::<WalHeader>() {
-            self.is_replaying.store(was_replaying, Ordering::Relaxed);
-            return Ok(());
+        let mmap_len = wal_lock.mmap.len();
+        let header_size = std::mem::size_of::<WalHeader>();
+
+        if mmap_len < header_size {
+            drop(wal_lock);
+            eprintln!("[WAL] WAL too small for header ({} bytes)", mmap_len);
+            return Ok(()); // Empty WAL is valid
         }
-        
-        let wal_header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
-        let usable_bytes = wal_header.logical_len as usize;
+
+        let wal_header: WalHeader = *from_bytes(&wal_lock.mmap[0..header_size]);
+        let reported_usable_bytes = wal_header.logical_len as usize;
+
+        // Validate usable_bytes doesn't exceed actual mmap bounds
+        let max_usable_bytes = mmap_len.saturating_sub(SEGMENT_HEADER_LEN);
+        let usable_bytes = if reported_usable_bytes > max_usable_bytes {
+            eprintln!(
+                "[WAL] WARNING: Header logical_len={} exceeds mmap bounds (max={}), clamping",
+                reported_usable_bytes, max_usable_bytes
+            );
+            max_usable_bytes
+        } else {
+            reported_usable_bytes
+        };
+
         drop(wal_lock);
 
-        let mut current_wal_offset: usize = 0; // Start from beginning of WAL data
+        // ---- Re-entrancy guard ------------------------------------------------
+        // Prevent recursive replay (e.g., if apply_* tries to touch WAL)
+        if self.is_replaying.swap(true, Ordering::SeqCst) {
+            bail!("replay_wal() called re-entrantly");
+        }
+
+        // RAII guard to reset flag on exit
+        struct ResetFlag<'a> {
+            flag: &'a std::sync::atomic::AtomicBool,
+        }
+        impl<'a> Drop for ResetFlag<'a> {
+            fn drop(&mut self) {
+                self.flag.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = ResetFlag {
+            flag: &self.is_replaying,
+        };
+
+        // ---- Entry size validation --------------------------------------------
+        let wal_entry_size = std::mem::size_of::<WalEntry>();
+        if wal_entry_size == 0 {
+            bail!("wal_entry_size evaluated to 0; aborting to avoid infinite loop");
+        }
+
+        // ---- Diagnostics ------------------------------------------------------
+        eprintln!("[WAL] Starting replay: usable_bytes={}, entry_size={}",
+                  usable_bytes, wal_entry_size);
+
+        let mut current_wal_offset: usize = 0;
+        let start_time = Instant::now();
+        let mut iteration_count: u32 = 0;
+        const TIMEOUT: Duration = Duration::from_secs(10);
+        const MAX_ITER: u32 = 100_000;
 
         while current_wal_offset + wal_entry_size <= usable_bytes {
+            // ---- Safety guards ------------------------------------------------
+            if start_time.elapsed() > TIMEOUT {
+                bail!("WAL replay timeout after {:?} at offset {}/{}",
+                      TIMEOUT, current_wal_offset, usable_bytes);
+            }
+
+            iteration_count = iteration_count.saturating_add(1);
+            if iteration_count > MAX_ITER {
+                bail!("WAL replay exceeded {} iterations at offset {}/{}",
+                      MAX_ITER, current_wal_offset, usable_bytes);
+            }
+
+            // ---- Read entry ---------------------------------------------------
             let start = SEGMENT_HEADER_LEN + current_wal_offset;
-            let wal_lock = self.wal.lock();
+            let end = start + wal_entry_size;
+
             let wal_entry = {
-                let wal_slice = &wal_lock.mmap[start..start + wal_entry_size];
+                let wal_lock = self.wal.lock();
+
+                // Extra bounds check per iteration
+                if end > wal_lock.mmap.len() {
+                    drop(wal_lock);
+                    bail!(
+                        "WAL entry overrun: [{}..{}) beyond mmap {} (offset={}, entry_size={})",
+                        start, end, mmap_len, current_wal_offset, wal_entry_size
+                    );
+                }
+
+                let wal_slice = &wal_lock.mmap[start..end];
                 *bytemuck::from_bytes::<WalEntry>(wal_slice)
             };
-            drop(wal_lock);
 
+            eprintln!(
+                "[WAL] Iter {} | Offset {}/{} | entry_type={} node_id={} edge_dst={}",
+                iteration_count, current_wal_offset, usable_bytes,
+                wal_entry.entry_type, wal_entry.node_id, wal_entry.edge_dst
+            );
+
+            // ---- Apply entry --------------------------------------------------
+            // Fixed: Single source of truth for offset advancement (no continue statements)
             match wal_entry.entry_type {
                 WAL_ENTRY_NODE_CREATE => {
                     let node_rec = NodeRec {
                         id: wal_entry.node_id,
-                        morton_code: 0, // This should be computed properly in a real implementation
+                        morton_code: 0,
                         x: wal_entry.x,
                         y: wal_entry.y,
                         z: wal_entry.z,
@@ -1177,49 +1415,62 @@ impl StorageManager {
                         end_ts: 0,
                     };
 
-                    self.write_node_from_wal(&node_rec)?;
+                    self.write_node_from_wal(&node_rec)
+                        .with_context(|| format!("apply_node_create @{}", current_wal_offset))?;
                 }
                 WAL_ENTRY_EDGE_CREATE => {
-                    // Check if the destination node is a tombstone before re-adding the edge
-                    let dst_node_res = self.read_node_raw(wal_entry.edge_dst);
-                    if let Ok(dst_node) = dst_node_res {
-                        if dst_node.flags & NODE_FLAG_TOMBSTONE != 0 {
-                            // If destination node is tombstoned, skip re-adding this edge
-                            current_wal_offset += wal_entry_size;
-                            continue;
+                    // Decide once; no early continue, keep flow linear
+                    let should_skip = match self.read_node_raw(wal_entry.edge_dst) {
+                        Ok(dst_node) if (dst_node.flags & NODE_FLAG_TOMBSTONE) != 0 => {
+                            eprintln!("[WAL] Skip edge → tombstoned dst {}", wal_entry.edge_dst);
+                            true
                         }
-                    } else {
-                        // If destination node doesn't exist, skip re-adding this edge
-                        current_wal_offset += wal_entry_size;
-                        continue;
-                    }
-
-                    let edge_rec = EdgeRec {
-                        dst: wal_entry.edge_dst,
-                        w: wal_entry.edge_w,
-                        flags: 0,
-                        begin_ts: 0,
-                        end_ts: 0,
+                        Err(_) => {
+                            eprintln!("[WAL] Skip edge → missing dst {}", wal_entry.edge_dst);
+                            true
+                        }
+                        Ok(_) => false,
                     };
 
-                    let edge_index = self.append_edge_record(&edge_rec)?;
-                    self.register_edge_for_node(wal_entry.node_id, edge_index)?;
+                    if !should_skip {
+                        let edge_rec = EdgeRec {
+                            dst: wal_entry.edge_dst,
+                            w: wal_entry.edge_w,
+                            flags: 0,
+                            begin_ts: 0,
+                            end_ts: 0,
+                        };
+
+                        let edge_index = self.append_edge_record(&edge_rec)
+                            .with_context(|| format!("append_edge @{}", current_wal_offset))?;
+                        self.register_edge_for_node(wal_entry.node_id, edge_index)
+                            .with_context(|| format!("register_edge @{}", current_wal_offset))?;
+                    }
                 }
                 WAL_ENTRY_NODE_DELETE => {
-                    self.tombstone_node(wal_entry.node_id)?;
+                    self.tombstone_node(wal_entry.node_id)
+                        .with_context(|| format!("tombstone_node @{}", current_wal_offset))?;
                 }
                 WAL_ENTRY_EDGE_DELETE => {
-                    self.tombstone_edge(wal_entry.node_id, wal_entry.edge_dst)?;
+                    self.tombstone_edge(wal_entry.node_id, wal_entry.edge_dst)
+                        .with_context(|| format!("tombstone_edge @{}", current_wal_offset))?;
                 }
-                _ => {}
+                _ => {
+                    eprintln!("[WAL] Unknown entry_type {} @{}", wal_entry.entry_type, current_wal_offset);
+                    bail!("Unknown WAL entry_type {} at offset {}", wal_entry.entry_type, current_wal_offset);
+                }
             }
 
+            // Single source of truth: advance exactly once per loop
             current_wal_offset += wal_entry_size;
         }
 
-        self.is_replaying.store(was_replaying, Ordering::Relaxed);
-        self.update_manifest_lengths();
+        eprintln!(
+            "[WAL] Replay complete: {} entries in {:?}",
+            iteration_count, start_time.elapsed()
+        );
 
+        self.update_manifest_lengths()?;
         Ok(())
     }
 
@@ -1263,9 +1514,11 @@ impl StorageManager {
         }
 
         let offset = SEGMENT_HEADER_LEN as u64 + (edge_index as u64) * edge_size;
-        let mut edges_lock = self.edges.lock();
-        let mmap_slice = &mut edges_lock.mmap[offset as usize..(offset + edge_size) as usize];
-        mmap_slice.copy_from_slice(bytes_of(record));
+        {
+            let mut edges_lock = self.edges.lock();
+            let mmap_slice = &mut edges_lock.mmap[offset as usize..(offset + edge_size) as usize];
+            mmap_slice.copy_from_slice(bytes_of(record));
+        } // Drop edges_lock before calling functions that might lock edges
 
         self.write_edges_header();
         self.mark_dirty()?;

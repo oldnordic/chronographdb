@@ -780,6 +780,7 @@ pub fn build_store() -> anyhow::Result<Store> {
         let _ = std::fs::remove_dir_all(&base_path);
     }
     let initial_file_size = 4096; // 4KB initial size for all files
+    eprintln!("[DEBUG] build_store: About to call StorageManager::open()...");
     let mut storage_manager = StorageManager::open(
         &base_path,
         initial_file_size,
@@ -787,13 +788,17 @@ pub fn build_store() -> anyhow::Result<Store> {
         initial_file_size,
         initial_file_size,
     )?;
+    eprintln!("[DEBUG] build_store: StorageManager::open() completed, storage_manager assigned");
 
     // Initialize Octree with appropriate bounds (larger than our test data)
+    eprintln!("[DEBUG] build_store: Creating octree bounds...");
     let octree_bounds = crate::spatial::octree::BoundingBox::new(
         Vec3::new(-20.0, -20.0, -20.0),
         Vec3::new(20.0, 20.0, 20.0),
     );
+    eprintln!("[DEBUG] build_store: Octree bounds created, calling Octree::new()...");
     let mut octree = Octree::new(octree_bounds); // Start with an empty Octree
+    eprintln!("[DEBUG] build_store: Octree created successfully");
 
     // TODO: Full MVCC coordinator mode registration requires StorageManager refactoring to Arc
     // For now, coordinator is None - integration tests use mock coordinator
@@ -824,14 +829,22 @@ pub fn build_store() -> anyhow::Result<Store> {
     let mut node_store = NodeStore::new();
     let mut edge_store = EdgeStore::new();
 
+    eprintln!("[DEBUG] build_store: About to call node_store.load_existing()...");
     node_store.load_existing(&storage_manager, &mut octree)?;
+    eprintln!("[DEBUG] build_store: node_store.load_existing() returned");
 
     let node_size = std::mem::size_of::<NodeRec>() as u64;
     let existing_nodes = storage_manager.nodes_logical_len() / node_size;
+    eprintln!("[DEBUG] build_store: existing_nodes = {}", existing_nodes);
+
+    eprintln!("[DEBUG] build_store: existing_nodes = 0, checking bootstrap data...");
+    eprintln!("[DEBUG] build_store: positions.len() = {}, adj.len() = {}", positions.len(), adj.len());
 
     if existing_nodes == 0 {
+        eprintln!("[DEBUG] build_store: Starting bootstrap data loading loop...");
         // Populate NodeStore and EdgeStore from in-memory bootstrap data
         for (i, &pos) in positions.iter().enumerate() {
+            eprintln!("[DEBUG] bootstrap: iteration {}", i);
             let node_edges = adj.get(&(i as u64)).unwrap_or(&Vec::new()).clone();
             let node_pos = positions[i];
 
@@ -850,21 +863,33 @@ pub fn build_store() -> anyhow::Result<Store> {
                 begin_ts: 0,
                 end_ts: 0,
             };
+
+            eprintln!("[DEBUG] about to call node_store.append()");
             let generated_node_id =
                 node_store.append(&mut storage_manager, &mut octree, &mut node_rec)?;
+            eprintln!("[DEBUG] node_store.append() returned {}", generated_node_id);
 
             // Append edges to EdgeStore
-            for edge in &node_edges {
+            eprintln!("[DEBUG] about to call edge_store.append() for {} edges", node_edges.len());
+            for (edge_idx, edge) in node_edges.iter().enumerate() {
+                eprintln!("[DEBUG] edge_store.append() edge {}", edge_idx);
                 edge_store.append(&mut storage_manager, generated_node_id, edge.dst, edge.w)?;
+                eprintln!("[DEBUG] edge_store.append() edge {} completed", edge_idx);
             }
+            eprintln!("[DEBUG] bootstrap: iteration {} complete", i);
         }
+        eprintln!("[DEBUG] build_store: Bootstrap data loading loop completed");
     }
 
     // After populating, sync all changes to disk
+    eprintln!("[DEBUG] build_store: About to call sync_all()...");
     storage_manager.sync_all()?;
+    eprintln!("[DEBUG] build_store: sync_all() completed");
 
     // Perform checkpoint
+    eprintln!("[DEBUG] build_store: About to call checkpoint()...");
     storage_manager.checkpoint()?;
+    eprintln!("[DEBUG] build_store: checkpoint() completed");
 
     // Initialize GPU backend if ROCm feature is enabled
     #[cfg(feature = "rocm-acceleration")]
@@ -891,7 +916,8 @@ pub fn build_store() -> anyhow::Result<Store> {
         }
     };
 
-    Ok(Store {
+    eprintln!("[DEBUG] build_store: About to construct and return Store struct...");
+    let store = Store {
         storage_manager,
         node_store,
         edge_store,
@@ -899,7 +925,9 @@ pub fn build_store() -> anyhow::Result<Store> {
         #[cfg(feature = "rocm-acceleration")]
         gpu_backend,
         mvcc_coordinator,
-    })
+    };
+    eprintln!("[DEBUG] build_store: Store struct constructed, returning...");
+    Ok(store)
 }
 
 fn main() -> anyhow::Result<()> {

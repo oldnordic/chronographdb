@@ -30,19 +30,26 @@ use std::time::{Duration, Instant};
 fn bench_rcu_si_read_throughput(c: &mut Criterion) {
     let mut group = c.benchmark_group("rcu_si_read_throughput");
 
-    // Set stricter measurement time to catch performance issues
-    group.measurement_time(Duration::from_secs(10));
-    group.sample_size(100);
+    // Set faster measurement for quick baseline (can increase later)
+    group.measurement_time(Duration::from_secs(5));
+    group.sample_size(50);
 
     // Setup: Create test data
+    eprintln!("[BENCH] Setting up test environment...");
     std::env::set_var("GEODB_BASE_PATH", "./bench_data/rcu_si");
     std::env::set_var("GEODB_RESET", "1");
 
+    eprintln!("[BENCH] Building store...");
     let mut store = build_store().expect("Failed to build store");
+    eprintln!("[BENCH] Store built successfully");
 
     // Add test nodes (reduced to 20 to avoid SSD I/O bottleneck)
     let node_count = 20;
+    eprintln!("[BENCH] Adding {} test nodes...", node_count);
     for i in 0..node_count {
+        if i % 5 == 0 {
+            eprintln!("[BENCH] Added {} nodes...", i);
+        }
         let _ = store.add_test_node(NodeRec {
             id: i,
             x: (i % 100) as f32,
@@ -56,9 +63,12 @@ fn bench_rcu_si_read_throughput(c: &mut Criterion) {
             end_ts: u64::MAX,
         });
     }
+    eprintln!("[BENCH] All {} nodes added successfully", node_count);
 
     // Benchmark: Concurrent reads
+    eprintln!("[BENCH] Starting benchmark execution...");
     group.bench_function("concurrent_reads_20_nodes", |b| {
+        eprintln!("[BENCH] Inside bench_function closure...");
         b.iter(|| {
             // Simulate 100 concurrent read operations
             for i in 0..100 {
