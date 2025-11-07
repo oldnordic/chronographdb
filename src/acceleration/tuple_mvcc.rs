@@ -224,6 +224,9 @@ mod tests {
             flags: 0,
             begin_ts: 100,
             end_ts: u64::MAX,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         tuple_mvcc.insert_node(node_v1).unwrap();
 
@@ -250,6 +253,9 @@ mod tests {
             flags: 0,
             begin_ts: 100,
             end_ts: u64::MAX,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         tuple_mvcc.insert_node(node_v1).unwrap();
 
@@ -266,6 +272,9 @@ mod tests {
             flags: 0,
             begin_ts: 200,
             end_ts: u64::MAX,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         {

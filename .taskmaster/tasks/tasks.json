@@ -690,7 +690,7 @@
         "id": 39,
         "title": "Phase 1: Implement MVCC Coordinator Transaction API (Tuple-MVCC)",
         "description": "Extend Tuple-MVCC coordinator with transaction-aware methods: create_version_uncommitted(), publish(), rollback(), gc_aborted_versions(). Implement version visibility checking in snapshot isolation.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "critical",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T12:15:09.073Z"
+      "updated": "2025-11-07T12:18:12.510Z"
     }
   }
 }

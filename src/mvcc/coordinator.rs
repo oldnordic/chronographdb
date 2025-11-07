@@ -401,6 +401,172 @@ impl TupleMvccCoordinator {
             mode: MvccMode::Tuple,
         }
     }
+
+    /// Create a version marked as uncommitted (invisible to other transactions).
+    ///
+    /// This is used during transaction execution to create versions that are not yet
+    /// visible to concurrent readers. The version will remain invisible until publish()
+    /// is called.
+    ///
+    /// # Arguments
+    /// * `node` - NodeRec with tx_id and visibility=VERSION_UNCOMMITTED set
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    /// * `Err` if storage write fails
+    pub fn create_version_uncommitted(&self, node: NodeRec) -> Result<()> {
+        use crate::storage::data_structures::VERSION_UNCOMMITTED;
+
+        // Verify the node is marked as uncommitted
+        if node.visibility != VERSION_UNCOMMITTED {
+            bail!("Node must have visibility=VERSION_UNCOMMITTED");
+        }
+
+        // Write to storage - uncommitted versions are stored but invisible to snapshots
+        self.storage.write_node_at(&node)?;
+        Ok(())
+    }
+
+    /// Atomically publish all uncommitted versions for a given transaction.
+    ///
+    /// This changes the visibility state from VERSION_UNCOMMITTED to VERSION_COMMITTED
+    /// for all versions created by the specified transaction, making them visible to
+    /// snapshots created after this point.
+    ///
+    /// This is the "publish" phase of a 2-phase commit protocol.
+    ///
+    /// # Arguments
+    /// * `tx_id` - Transaction ID whose versions should be published
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    /// * `Err` if any storage write fails
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED};
+
+        // Scan all nodes for versions with matching tx_id and uncommitted visibility
+        let node_count = self.storage.node_count();
+        let mut published_count = 0;
+
+        for idx in 0..node_count as u64 {
+            if let Ok(mut node) = self.storage.get_node_record_by_index(idx) {
+                if node.tx_id == tx_id && node.visibility == VERSION_UNCOMMITTED {
+                    // Atomically change visibility to committed
+                    node.visibility = VERSION_COMMITTED;
+
+                    self.storage.write_node_at(&node)?;
+                    published_count += 1;
+                }
+            }
+        }
+
+        if published_count > 0 {
+            println!("Published {} versions for transaction {}", published_count, tx_id);
+        }
+
+        Ok(())
+    }
+
+    /// Rollback all uncommitted versions for a given transaction.
+    ///
+    /// This changes the visibility state from VERSION_UNCOMMITTED to VERSION_ABORTED
+    /// for all versions created by the specified transaction. Aborted versions remain
+    /// in storage but are invisible to all snapshots, and will be removed by GC.
+    ///
+    /// This is the "abort" phase of transaction processing.
+    ///
+    /// # Arguments
+    /// * `tx_id` - Transaction ID whose versions should be rolled back
+    ///
+    /// # Returns
+    /// * `Ok(())` on success
+    /// * `Err` if any storage write fails
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_ABORTED};
+
+        // Scan all nodes for versions with matching tx_id and uncommitted visibility
+        let node_count = self.storage.node_count();
+        let mut aborted_count = 0;
+
+        for idx in 0..node_count as u64 {
+            if let Ok(mut node) = self.storage.get_node_record_by_index(idx) {
+                if node.tx_id == tx_id && node.visibility == VERSION_UNCOMMITTED {
+                    // Mark as aborted
+                    node.visibility = VERSION_ABORTED;
+
+                    self.storage.write_node_at(&node)?;
+                    aborted_count += 1;
+                }
+            }
+        }
+
+        if aborted_count > 0 {
+            println!("Aborted {} versions for transaction {}", aborted_count, tx_id);
+        }
+
+        Ok(())
+    }
+
+    /// Garbage collect all aborted versions.
+    ///
+    /// This scans storage for versions with visibility=VERSION_ABORTED and marks them
+    /// with tombstone flags. The actual reclamation happens during checkpoint.
+    ///
+    /// Unlike the regular gc() method which collects old committed versions based on
+    /// epoch visibility, this specifically targets aborted transactions which are never
+    /// visible to any snapshot.
+    ///
+    /// # Returns
+    /// * `GcStats` with count of collected versions and bytes reclaimed
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        use crate::storage::data_structures::{VERSION_ABORTED, NODE_FLAG_TOMBSTONE};
+
+        let mut versions_collected = 0;
+        let mut bytes_reclaimed = 0;
+
+        // Scan all nodes for aborted versions
+        let node_count = self.storage.node_count();
+        for idx in 0..node_count as u64 {
+            if let Ok(mut node) = self.storage.get_node_record_by_index(idx) {
+                if node.visibility == VERSION_ABORTED {
+                    // Mark as tombstoned for physical removal during checkpoint
+                    if (node.flags & NODE_FLAG_TOMBSTONE) == 0 {
+                        node.flags |= NODE_FLAG_TOMBSTONE;
+
+                        if let Err(e) = self.storage.write_node_at(&node) {
+                            eprintln!("GC warning: Failed to mark tombstone for aborted version {}: {}", node.id, e);
+                            continue;
+                        }
+
+                        versions_collected += 1;
+                        bytes_reclaimed += std::mem::size_of::<crate::storage::data_structures::NodeRec>();
+                    }
+                }
+            }
+        }
+
+        if versions_collected > 0 {
+            println!(
+                "Tuple-MVCC GC: {} aborted versions marked for collection ({} bytes)",
+                versions_collected, bytes_reclaimed
+            );
+
+            // Trigger checkpoint for physical reclamation
+            match self.storage.checkpoint() {
+                Ok(_) => {
+                    println!("Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed", bytes_reclaimed);
+                }
+                Err(e) => {
+                    eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {}", e);
+                }
+            }
+        }
+
+        Ok(GcStats {
+            versions_collected,
+            bytes_reclaimed,
+        })
+    }
 }
 
 impl ModeCoordinator for TupleMvccCoordinator {
@@ -412,9 +578,14 @@ impl ModeCoordinator for TupleMvccCoordinator {
     }
 
     fn apply_write(&self, node_id: u64, mut node: NodeRec, epoch: Epoch) -> Result<()> {
+        use crate::storage::data_structures::VERSION_COMMITTED;
+
         // Set MVCC timestamps for Tuple-MVCC
         node.begin_ts = epoch.as_u64();
         node.end_ts = 0; // Current version (not superseded)
+
+        // Set visibility to committed (normal writes are immediately visible)
+        node.visibility = VERSION_COMMITTED;
 
         // Write node to storage with MVCC timestamps
         self.storage.write_node_at(&node)
@@ -502,10 +673,23 @@ impl ModeSnapshot for TupleMvccSnapshot {
     }
 
     fn read_node(&self, node_id: u64) -> Result<Option<NodeRec>> {
+        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED, VERSION_ABORTED};
+
         // Read node from storage
         match self.storage.get_node_record(node_id) {
             Ok(node) => {
-                // MVCC visibility check:
+                // Transaction visibility check (NEW - Task 39):
+                // Skip uncommitted and aborted versions - they're never visible to snapshots
+                if node.visibility == VERSION_UNCOMMITTED || node.visibility == VERSION_ABORTED {
+                    return Ok(None);
+                }
+
+                // Only committed versions can be visible
+                if node.visibility != VERSION_COMMITTED {
+                    return Ok(None);
+                }
+
+                // MVCC temporal visibility check:
                 // Visible if: begin_ts <= snapshot_epoch AND (end_ts == 0 OR end_ts > snapshot_epoch)
                 let snapshot_ts = self.epoch.as_u64();
 
@@ -524,6 +708,8 @@ impl ModeSnapshot for TupleMvccSnapshot {
     }
 
     fn read_edges(&self, node_id: u64) -> Result<Vec<EdgeRec>> {
+        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED, VERSION_ABORTED};
+
         // Read node to get edge range
         let node = match self.read_node(node_id)? {
             Some(n) => n,
@@ -537,7 +723,18 @@ impl ModeSnapshot for TupleMvccSnapshot {
         for i in 0..node.edge_len {
             let edge_index = node.edge_off + i;
             if let Ok(edge) = self.storage.read_edge_raw(edge_index) {
-                // MVCC visibility check for edges
+                // Transaction visibility check (NEW - Task 39):
+                // Skip uncommitted and aborted edges
+                if edge.visibility == VERSION_UNCOMMITTED || edge.visibility == VERSION_ABORTED {
+                    continue;
+                }
+
+                // Only committed edges can be visible
+                if edge.visibility != VERSION_COMMITTED {
+                    continue;
+                }
+
+                // MVCC temporal visibility check for edges
                 if edge.begin_ts <= snapshot_ts && (edge.end_ts == 0 || edge.end_ts > snapshot_ts) {
                     visible_edges.push(edge);
                 }

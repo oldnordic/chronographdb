@@ -609,6 +609,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         let entry = create_node_entry(&node, 100);

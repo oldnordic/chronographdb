@@ -987,6 +987,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         lsts_mvcc.write_to_temporal_slice(Epoch::new(5), Some(node), None).unwrap();
         
@@ -1032,6 +1035,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         let operation = LogOperation::NodeWrite {
@@ -1066,6 +1072,9 @@ mod tests {
                 flags: 0,
                 begin_ts: 0,
                 end_ts: 0,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             };
 
             log.append(LogOperation::NodeWrite {
@@ -1133,6 +1142,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         lsts_mvcc.write_to_temporal_slice(Epoch::new(5), Some(node1), None).unwrap();
 
@@ -1148,6 +1160,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         lsts_mvcc
@@ -1198,6 +1213,9 @@ mod tests {
                 flags: 0,
                 begin_ts: 0,
                 end_ts: 0,
+                tx_id: 0,
+                visibility: 1,
+                _padding: [0; 7],
             };
 
             lsts_mvcc
@@ -1236,6 +1254,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         // Write node
@@ -1282,6 +1303,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         lsts_mvcc.write_to_temporal_slice(Epoch::new(5), Some(node1), None).unwrap();
 
@@ -1297,6 +1321,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
 
         lsts_mvcc

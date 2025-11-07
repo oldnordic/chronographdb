@@ -29,6 +29,9 @@ mod tests {
             flags: 0,
             begin_ts: id,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         }
     }
 
@@ -39,6 +42,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         }
     }
 

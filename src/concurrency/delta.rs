@@ -184,7 +184,7 @@ mod tests {
     fn test_delta_buffer_operations() {
         let buffer = DeltaBuffer::new();
         let tx_id = 1;
-        
+
         // Add a node creation
         let node = NodeRec {
             id: 42,
@@ -197,6 +197,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         buffer.add_node_create(node, tx_id);
         assert!(!buffer.is_empty());
@@ -219,7 +222,7 @@ mod tests {
     fn test_delta_buffer_drain() {
         let buffer = DeltaBuffer::new();
         let tx_id = 1;
-        
+
         // Add some operations
         let node = NodeRec {
             id: 42,
@@ -232,6 +235,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         buffer.add_node_create(node, tx_id);
         buffer.add_node_delete(43, tx_id);
@@ -261,7 +267,7 @@ mod tests {
     fn test_delta_buffer_clear() {
         let buffer = DeltaBuffer::new();
         let tx_id = 1;
-        
+
         // Add some operations
         let node = NodeRec {
             id: 42,
@@ -274,6 +280,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         buffer.add_node_create(node, tx_id);
         buffer.add_node_delete(43, tx_id);
