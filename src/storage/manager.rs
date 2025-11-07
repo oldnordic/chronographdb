@@ -1728,6 +1728,8 @@ mod tests {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
         manager.append_wal_entry(&node_create).expect("append node wal");
 
@@ -1741,6 +1743,8 @@ mod tests {
             edge_w: 2.5,
             entry_type: WAL_ENTRY_EDGE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
         manager.append_wal_entry(&edge_create).expect("append edge wal");
 

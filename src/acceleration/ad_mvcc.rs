@@ -207,6 +207,8 @@ impl AdMvcc {
                 edge_w: delta.weight,
                 entry_type: WAL_ENTRY_PROPERTY_UPDATE,
                 _padding: [0; 7],
+                tx_id: 0,
+                lsn: 0,
             };
             storage_manager.append_wal_entry(&wal_entry)?;
         }

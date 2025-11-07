@@ -67,6 +67,9 @@ pub const WAL_ENTRY_EDGE_CREATE: u8 = 2;
 pub const WAL_ENTRY_NODE_DELETE: u8 = 3;
 pub const WAL_ENTRY_EDGE_DELETE: u8 = 4;
 pub const WAL_ENTRY_PROPERTY_UPDATE: u8 = 5;
+pub const WAL_ENTRY_BEGIN_TX: u8 = 6;
+pub const WAL_ENTRY_COMMIT_TX: u8 = 7;
+pub const WAL_ENTRY_ABORT_TX: u8 = 8;
 
 pub const NODE_FLAG_TOMBSTONE: u32 = 0x1;
 pub const EDGE_FLAG_TOMBSTONE: u32 = 0x1;
@@ -79,13 +82,15 @@ pub const VERSION_ABORTED: u8 = 2;      // Rolled back, should be GC'd
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct WalEntry {
-    pub timestamp: u64,
-    pub node_id: u64,
-    pub edge_dst: u64,
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub edge_w: f32,
-    pub entry_type: u8,
-    pub _padding: [u8; 7], // Pad to 8 bytes for Pod compatibility
+    pub timestamp: u64,       // 8 bytes - Epoch when entry was created
+    pub node_id: u64,         // 8 bytes - Node ID for node operations
+    pub edge_dst: u64,        // 8 bytes - Edge destination for edge operations
+    pub x: f32,               // 4 bytes - X coordinate
+    pub y: f32,               // 4 bytes - Y coordinate
+    pub z: f32,               // 4 bytes - Z coordinate
+    pub edge_w: f32,          // 4 bytes - Edge weight
+    pub entry_type: u8,       // 1 byte - Entry type (NODE_CREATE, BEGIN_TX, etc.)
+    pub _padding: [u8; 7],    // 7 bytes - Padding for alignment
+    pub tx_id: u64,           // 8 bytes - Transaction ID (0 = auto-commit)
+    pub lsn: u64,             // 8 bytes - Log Sequence Number
 }

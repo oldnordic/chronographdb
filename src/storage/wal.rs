@@ -26,13 +26,14 @@ use crate::storage::data_structures::{
     WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
     WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
     WAL_ENTRY_PROPERTY_UPDATE,
+    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
 };
 
 /// WAL magic number for validation
 const WAL_MAGIC: u32 = 0x57414C47; // "WALG"
 
 /// WAL version for backward compatibility
-const WAL_VERSION: u32 = 1;
+const WAL_VERSION: u32 = 2;  // Incremented for tx_id/lsn schema change
 
 /// WAL file header
 #[repr(C)]
@@ -404,6 +405,8 @@ pub fn create_node_entry(node: &NodeRec, timestamp: u64) -> WalEntry {
         edge_w: 0.0,
         entry_type: WAL_ENTRY_NODE_CREATE,
         _padding: [0; 7],
+        tx_id: 0,  // 0 = auto-commit
+        lsn: 0,    // Will be assigned by WAL
     }
 }
 
@@ -418,6 +421,8 @@ pub fn delete_node_entry(node_id: u64, timestamp: u64) -> WalEntry {
         edge_w: 0.0,
         entry_type: WAL_ENTRY_NODE_DELETE,
         _padding: [0; 7],
+        tx_id: 0,  // 0 = auto-commit
+        lsn: 0,    // Will be assigned by WAL
     }
 }
 
@@ -432,6 +437,8 @@ pub fn create_edge_entry(node_id: u64, edge: &EdgeRec, timestamp: u64) -> WalEnt
         edge_w: edge.w,
         entry_type: WAL_ENTRY_EDGE_CREATE,
         _padding: [0; 7],
+        tx_id: 0,  // 0 = auto-commit
+        lsn: 0,    // Will be assigned by WAL
     }
 }
 
@@ -446,6 +453,8 @@ pub fn delete_edge_entry(node_id: u64, dst_id: u64, timestamp: u64) -> WalEntry 
         edge_w: 0.0,
         entry_type: WAL_ENTRY_EDGE_DELETE,
         _padding: [0; 7],
+        tx_id: 0,  // 0 = auto-commit
+        lsn: 0,    // Will be assigned by WAL
     }
 }
 
@@ -481,6 +490,8 @@ mod tests {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         wal.append(entry).unwrap();
@@ -505,6 +516,8 @@ mod tests {
                 edge_w: 0.0,
                 entry_type: WAL_ENTRY_NODE_CREATE,
                 _padding: [0; 7],
+                tx_id: 0,
+                lsn: 0,
             };
             wal.append(entry).unwrap();
         }
@@ -538,6 +551,8 @@ mod tests {
                 edge_w: 0.0,
                 entry_type: WAL_ENTRY_NODE_CREATE,
                 _padding: [0; 7],
+                tx_id: 0,
+                lsn: 0,
             };
             wal.append(entry).unwrap();
         }
@@ -556,6 +571,8 @@ mod tests {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
         wal.append(entry).unwrap();
 
@@ -579,6 +596,8 @@ mod tests {
                 edge_w: 0.0,
                 entry_type: WAL_ENTRY_NODE_CREATE,
                 _padding: [0; 7],
+                tx_id: 0,
+                lsn: 0,
             };
             wal.append(entry).unwrap();
         }
@@ -636,6 +655,8 @@ mod tests {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         let entry_with_crc = WalEntryWithCrc::new(entry);

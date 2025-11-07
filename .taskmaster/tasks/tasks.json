@@ -913,7 +913,7 @@
         "id": 44,
         "title": "Phase 1: Create MVCC Coordinator Trait for Transaction API",
         "description": "Define common trait for transaction operations across all MVCC modes. Ensure consistent API for TransactionManager integration. Document per-mode behavior differences.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -929,19 +929,19 @@
           {
             "id": 1,
             "description": "Define TransactionalMvcc trait with all methods",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Implement trait for all 5 MVCC coordinators",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Add documentation for per-mode semantics",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           }
         ]
@@ -950,7 +950,7 @@
         "id": 45,
         "title": "Phase 1: Unit Tests for MVCC Transaction Operations",
         "description": "Create comprehensive unit tests for all 5 MVCC modes' transaction operations. Test create_uncommitted → publish → read paths. Test rollback cleanup. Test GC of aborted versions.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 1: MVCC Extension",
         "dependencies": [
@@ -966,31 +966,31 @@
           {
             "id": 1,
             "description": "Create test suite for Tuple-MVCC transaction ops",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 2,
             "description": "Create test suite for A+D-MVCC transaction ops",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Create test suite for RCU-SI transaction ops",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 4,
             "description": "Create test suite for LSTS-MVCC transaction ops",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 5,
             "description": "Create test suite for sCRDT-MVCC transaction ops",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T12:58:44.966Z"
+      "updated": "2025-11-07T13:42:33.518Z"
     }
   }
 }

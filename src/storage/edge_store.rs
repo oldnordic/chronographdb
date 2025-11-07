@@ -35,6 +35,8 @@ impl EdgeStore {
             edge_w: weight,
             entry_type: WAL_ENTRY_EDGE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         storage_manager.append_wal_entry(&wal_entry)?;
@@ -69,6 +71,8 @@ impl EdgeStore {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_EDGE_DELETE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         storage_manager.append_wal_entry(&wal_entry)?;

@@ -35,6 +35,8 @@ impl NodeStore {
             edge_w: 0.0, // Not applicable for node creation
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         eprintln!("[NODESTORE] About to call append_wal_entry()");
@@ -78,6 +80,8 @@ impl NodeStore {
             edge_w: 0.0, // Not applicable for node creation
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         storage_manager.append_wal_entry(&wal_entry)?;
@@ -169,6 +173,8 @@ impl NodeStore {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_DELETE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         storage_manager.append_wal_entry(&wal_entry)?;
@@ -206,6 +212,8 @@ impl NodeStore {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_DELETE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         storage_manager.append_wal_entry(&wal_entry)?;
