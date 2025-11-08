@@ -115,3 +115,7 @@ proptest = "1.4"
 [[bench]]
 name = "temporal_query_scaling"
 harness = false
+
+[[bench]]
+name = "spatial_join_scaling"
+harness = false
