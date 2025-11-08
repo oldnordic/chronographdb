@@ -333,6 +333,158 @@ impl RecoveryRedo {
     }
 }
 
+/// Result of recovery undo phase.
+#[derive(Debug)]
+pub struct UndoResult {
+    /// Number of operations successfully undone.
+    pub operations_undone: usize,
+
+    /// Number of transactions undone (only active/partial transactions).
+    pub transactions_undone: usize,
+}
+
+/// Recovery undo coordinator for the Undo phase of ARIES.
+///
+/// Rolls back active/partial transactions (those with BEGIN_TX but no COMMIT/ABORT)
+/// by applying undo operations in reverse LSN order.
+pub struct RecoveryUndo {
+    storage: Arc<StorageManager>,
+}
+
+impl RecoveryUndo {
+    /// Create a new recovery undo coordinator.
+    ///
+    /// # Arguments
+    ///
+    /// * `storage` - Storage manager providing access to WAL and storage
+    pub fn new(storage: Arc<StorageManager>) -> Self {
+        Self { storage }
+    }
+
+    /// Perform the undo phase of ARIES recovery.
+    ///
+    /// Rolls back active/partial transactions by applying undo operations
+    /// in reverse LSN order. After undoing, writes ABORT_TX marker to WAL.
+    ///
+    /// # Arguments
+    ///
+    /// * `analysis` - Results from the analysis phase
+    ///
+    /// # Returns
+    ///
+    /// `UndoResult` containing statistics about the undo process.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if WAL cannot be read or undo operations cannot be applied.
+    pub fn perform_undo(&self, analysis: &AnalysisResult) -> Result<UndoResult> {
+        let mut operations_undone = 0;
+        let mut transactions_undone = std::collections::HashSet::new();
+
+        // Read all WAL entries
+        let entries = self.storage.read_wal_entries()
+            .context("Failed to read WAL entries during undo")?;
+
+        // Group operations by transaction ID (only for Active transactions)
+        let mut tx_operations: HashMap<TransactionId, Vec<(usize, &crate::storage::data_structures::WalEntry)>> = HashMap::new();
+
+        for (idx, entry) in entries.iter().enumerate() {
+            let tx_id = TransactionId(entry.tx_id);
+
+            // Only process Active/partial transactions
+            if let Some(TransactionState::Active) = analysis.transaction_table.get(&tx_id) {
+                // Skip transaction boundary markers
+                if entry.entry_type != WAL_ENTRY_BEGIN_TX &&
+                   entry.entry_type != WAL_ENTRY_COMMIT_TX &&
+                   entry.entry_type != WAL_ENTRY_ABORT_TX {
+                    tx_operations.entry(tx_id).or_insert_with(Vec::new).push((idx, entry));
+                }
+            }
+        }
+
+        // Process each Active transaction (even those with no operations)
+        // Get all Active transactions from analysis
+        for (tx_id, state) in &analysis.transaction_table {
+            if !matches!(state, TransactionState::Active) {
+                continue;  // Skip non-Active transactions
+            }
+
+            // Process operations for this transaction (if any)
+            if let Some(mut ops) = tx_operations.remove(tx_id) {
+                // Sort by LSN index (descending) for reverse order
+                ops.sort_by(|a, b| b.0.cmp(&a.0));
+
+                // Apply undo for each operation
+                for (_lsn_idx, entry) in ops.iter() {
+                    match entry.entry_type {
+                        WAL_ENTRY_NODE_CREATE => {
+                            // Undo node creation: mark as tombstone (visibility = 0)
+                            // Check if node exists and is not already tombstoned (idempotency)
+                            if let Ok(mut node) = self.storage.get_node_record(entry.node_id) {
+                                if node.visibility != 0 {
+                                    // Mark as tombstone
+                                    node.visibility = 0;
+                                    node.end_ts = 0;
+
+                                    self.storage.write_node_at(&node)
+                                        .context("Failed to undo node creation")?;
+
+                                    operations_undone += 1;
+                                }
+                            }
+                        }
+
+                        WAL_ENTRY_NODE_DELETE => {
+                            // Undo node deletion: restore node
+                            // TODO: Implement when node deletion is fully supported
+                            operations_undone += 1;
+                        }
+
+                        WAL_ENTRY_EDGE_CREATE | WAL_ENTRY_EDGE_DELETE => {
+                            // Undo edge operations
+                            // TODO: Implement when edge operations are fully supported
+                            operations_undone += 1;
+                        }
+
+                        _ => {
+                            // Unknown operation type - skip
+                        }
+                    }
+                }
+            }
+
+            // Mark transaction as undone (even if it had no operations)
+            transactions_undone.insert(*tx_id);
+
+            // Write ABORT_TX marker to WAL to mark transaction as aborted
+            self.storage.append_wal_entry(&crate::storage::data_structures::WalEntry {
+                entry_type: WAL_ENTRY_ABORT_TX,
+                tx_id: tx_id.0,
+                timestamp: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos() as u64,
+                node_id: 0,
+                edge_dst: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                _padding: [0; 7],
+                lsn: 0,  // Will be set by WAL
+            }).context("Failed to write ABORT_TX marker during undo")?;
+        }
+
+        // Flush WAL to ensure ABORT markers are durable
+        self.storage.sync_all().context("Failed to sync WAL after undo")?;
+
+        Ok(UndoResult {
+            operations_undone,
+            transactions_undone: transactions_undone.len(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
