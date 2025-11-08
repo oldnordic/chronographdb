@@ -21,6 +21,7 @@ use crate::storage::data_structures::{
     WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
     WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
     WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
+    VERSION_COMMITTED,
 };
 use crate::concurrency::delta::{DeltaBuffer, PendingOperation};
 use anyhow::{Result, anyhow, Context};
@@ -327,11 +328,12 @@ impl TransactionManager {
 
             let other_meta = other_metadata.read();
 
-            // Check transactions that are COMMITTING or COMMITTED
+            // Check transactions that are COMMITTING
             // Active transactions are allowed to proceed (first-come-first-served)
+            // Committed transactions don't cause conflicts (they're already done)
             match other_meta.status {
-                TransactionStatus::Committing | TransactionStatus::Committed => {
-                    // Another transaction is already committing or committed - check for conflicts
+                TransactionStatus::Committing => {
+                    // Another transaction is currently committing - check for conflicts
                     if write_set.conflicts_with(&other_meta.write_set) {
                         return Err(TransactionError::ValidationFailed(
                             format!(
@@ -342,6 +344,9 @@ impl TransactionManager {
                             )
                         ).into());
                     }
+                }
+                TransactionStatus::Committed => {
+                    // Already committed - no conflict (new transaction can modify same data)
                 }
                 TransactionStatus::Active => {
                     // Other transaction is still active - no conflict
@@ -859,7 +864,11 @@ impl TransactionManager {
         for op in operations {
             match op {
                 PendingOperation::NodeCreate(node_op) => {
-                    storage.write_node_at(&node_op.node)
+                    // Update visibility to COMMITTED before writing
+                    let mut committed_node = node_op.node;
+                    committed_node.visibility = VERSION_COMMITTED;
+
+                    storage.write_node_at(&committed_node)
                         .map_err(|e| anyhow!("Failed to create node: {}", e))?;
                 }
                 PendingOperation::NodeDelete(node_op) => {
