@@ -1551,7 +1551,7 @@
         "id": 59,
         "title": "Phase 3: Recovery Protocol Integration Tests",
         "description": "Test 3-phase recovery with various WAL states. Test idempotent recovery (run twice, same result). Test partial WAL entries. Test interleaved concurrent transactions.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 3: Recovery Protocol",
         "dependencies": [
@@ -1567,31 +1567,31 @@
           {
             "id": 1,
             "description": "Test recovery with clean committed transactions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Test recovery with uncommitted transactions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Test idempotent recovery (run twice)",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Test recovery with partial WAL entries",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 5,
             "description": "Test recovery with interleaved concurrent transactions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           }
         ]
@@ -1600,7 +1600,7 @@
         "id": 60,
         "title": "Phase 4: Comprehensive Crash Recovery Test Suite - Timing Scenarios",
         "description": "Create 7 crash timing scenarios: before BEGIN_TX, after BEGIN_TX, after operations, during COMMIT_TX write, during fsync, after fsync before publish, after publish before manifest.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "critical",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T03:15:12.353Z"
+      "updated": "2025-11-08T13:46:34.609Z"
     }
   }
 }
