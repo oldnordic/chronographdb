@@ -168,37 +168,58 @@ To enable LSTS integration:
 
 ## Recommendations
 
-### For Phase B Month 1 (Remaining Weeks)
+### ✅ Decision: Option A - Accept O(N) for Month 1
 
-**Option A: Accept O(N), Move to Spatial Joins (Recommended)**
-- ✅ Current implementation is **correct and sufficient** for Month 1 validation
-- ✅ Baseline performance data captured for future regression tracking
-- ✅ Can proceed with Week 3 spatial join API design
-- ✅ Schedule LSTS integration for Month 2 Performance work
+**Rationale:**
+- Current implementation is **correct and sufficient** for Month 1 validation
+- Baseline performance data captured for future regression tracking
+- Can proceed with Week 3 spatial join API design (primary Month 1 goal)
+- LSTS refactoring scheduled for Month 2 Performance work
 
-**Option B: Refactor Now for LSTS**
-- ⏱️ Requires 1-2 days for Arc<StorageManager> refactoring
-- ⚠️ Risk: Introduces changes to stable storage layer
-- ⚠️ May delay spatial join work (primary Month 1 goal)
-- ✅ Provides immediate O(log N) performance win
+### 📋 Approved Roadmap
 
-### Recommended Path Forward
+See **[PHASE-B-ROADMAP.md](./PHASE-B-ROADMAP.md)** for complete 3-month plan.
 
-1. **Week 2 (Current):**
-   - ✅ Document baseline performance (DONE)
-   - ✅ Document LSTS integration blockers (DONE)
-   - Document temporal query semantics and guarantees
+| Month | Focus | Key Deliverable |
+|-------|-------|-----------------|
+| **1** | Functionality | Temporal + spatial queries end-to-end |
+| **2** | Performance | Arc refactor + LSTS activation (O(log N)) |
+| **3** | Visualization | 3D temporal inspector + benchmarks |
 
-2. **Week 3:**
-   - Draft `spatial_join_distance()` API signature
-   - Design combined spatial+temporal join semantics
-   - Create property tests for spatial joins
+### Month 1 Remaining Work
 
-3. **Month 2 (Performance):**
-   - Refactor StorageManager → Arc<StorageManager>
-   - Uncomment and activate LSTS infrastructure
-   - Re-run benchmarks to validate O(log N) improvement
-   - Property test validation with LSTS active
+**Week 2 (Current):** ✅ COMPLETE
+- ✅ Document baseline performance
+- ✅ Document LSTS integration blockers
+- ✅ Benchmark infrastructure created
+
+**Week 3:** 🎯 NEXT MILESTONE
+- Draft `spatial_join_distance()` API signature
+- Design combined spatial+temporal join semantics
+- Implement basic spatial join with distance predicate
+- Property tests for spatial join correctness
+
+**Week 4:**
+- Complete temporal_query_properties.rs test suite
+- Create /docs/temporal_query_engine.md
+- Month 1 retrospective
+
+### Month 2 First Milestone (Week 5)
+
+**Arc<StorageManager> Refactoring** - Critical blocker for LSTS
+
+1. Change Store struct field:
+   ```rust
+   storage_manager: Arc<StorageManager>
+   ```
+
+2. Update all Store methods (~50+ call sites)
+
+3. Regression testing (11/11 concurrency tests must pass)
+
+4. Uncomment mvcc_coordinator initialization
+
+**Success Criteria:** All tests passing, no performance regressions, LSTS ready to activate
 
 ---
 
