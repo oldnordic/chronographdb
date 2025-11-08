@@ -25,4 +25,4 @@ pub use snapshot::{ReadSnapshot, TransactionBuilder, Transaction};
 pub use transaction_manager::{TransactionManager, TransactionId, TransactionStatus, ManagedTransaction, WriteSet};
 pub use garbage_collector::{GarbageCollector, GcConfig, GcStatistics, VersionChainEntry, VersionChainManager};
 pub use lock_ordering::{LockLevel, check_lock_order, release_lock};
-pub use recovery::{RecoveryAnalyzer, TransactionState, AnalysisResult};
+pub use recovery::{RecoveryAnalyzer, TransactionState, AnalysisResult, RecoveryRedo, RedoResult};
