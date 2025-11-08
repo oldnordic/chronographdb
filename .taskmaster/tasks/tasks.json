@@ -349,7 +349,7 @@
         "id": 21,
         "title": "Add sCRDT Verification (Lean/Shuttle)",
         "description": "Create Lean proofs for CRDT convergence properties. Implement Shuttle tests for merge storms and concurrent updates. Verify eventual→strong semantics at fences.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "high",
         "phase": "Phase 2.3: sCRDT-MVCC",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T14:38:09.710Z"
+      "updated": "2025-11-08T15:06:12.015Z"
     }
   }
 }

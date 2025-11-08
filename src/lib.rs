@@ -72,6 +72,12 @@ impl Store {
         self.node_store.append(&mut self.storage_manager, &mut self.octree, &mut node)
     }
 
+    /// Write a node directly without auto-assigning ID (for temporal testing only)
+    /// This bypasses normal append flow to allow creating specific temporal versions
+    pub fn write_node_raw(&mut self, node: &NodeRec) -> anyhow::Result<()> {
+        self.storage_manager.write_node_at(node)
+    }
+
     #[inline]
     pub fn node_at(&self, idx: usize) -> NodeRec {
         self.node_store
@@ -707,6 +713,86 @@ fn compute_distances_gpu(
     backend.free_device(distances_gpu)?;
 
     Ok(distances)
+}
+
+// ========== TEMPORAL QUERY ENGINE IMPLEMENTATION (Phase B) ==========
+
+use crate::engine::{EntityVersion, TemporalQueryEngine};
+use crate::storage::data_structures::VERSION_COMMITTED;
+
+impl TemporalQueryEngine for Store {
+    /// Query all committed versions of an entity within [start_ts, end_ts).
+    ///
+    /// TDD RED Phase: Simple scan implementation.
+    /// TODO: Optimize with LSTS slicing + sequential replay (GREEN phase).
+    fn query_range(
+        &self,
+        entity_id: u64,
+        start_ts: u64,
+        end_ts: u64,
+    ) -> anyhow::Result<Vec<EntityVersion>> {
+        let mut results = Vec::new();
+        let node_count = self.storage_manager.node_count();
+
+        // Scan all nodes looking for versions of this entity
+        for idx in 0..node_count {
+            // Try to read the node, skip if it fails
+            let node = match self.storage_manager.get_node_record(idx as u64) {
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+
+            // Filter by entity_id, temporal range, and MVCC visibility
+            if node.id == entity_id
+                && node.visibility == VERSION_COMMITTED
+                && node.begin_ts >= start_ts
+                && node.begin_ts < end_ts // Half-open interval [start, end)
+            {
+                results.push(EntityVersion::from(node));
+            }
+        }
+
+        // Sort by begin_ts to guarantee ordering property
+        results.sort_by_key(|v| v.begin_ts);
+
+        Ok(results)
+    }
+
+    /// Query entity versions intersecting both spatial and temporal predicates.
+    ///
+    /// TDD RED Phase: Octree spatial filter + temporal scan.
+    fn query_temporal_spatial(
+        &self,
+        bbox: &crate::spatial::octree::BoundingBox,
+        time_range: (u64, u64),
+    ) -> anyhow::Result<Vec<EntityVersion>> {
+        let mut results = Vec::new();
+
+        // 1. Octree spatial query for candidate nodes
+        let spatial_candidates = self.octree.query_aabb(bbox);
+
+        // 2. For each candidate, check temporal validity
+        for point in spatial_candidates {
+            // Get the latest version of this node
+            let node = match self.storage_manager.get_node_record(point.id) {
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+
+            // Filter by temporal range and MVCC visibility
+            if node.visibility == VERSION_COMMITTED
+                && node.begin_ts >= time_range.0
+                && node.begin_ts < time_range.1 // Half-open interval
+            {
+                results.push(EntityVersion::from(node));
+            }
+        }
+
+        // Sort by begin_ts
+        results.sort_by_key(|v| v.begin_ts);
+
+        Ok(results)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
