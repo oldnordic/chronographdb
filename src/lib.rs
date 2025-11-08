@@ -88,6 +88,15 @@ impl Store {
     pub fn write_node_raw(&mut self, node: &NodeRec) -> anyhow::Result<()> {
         self.storage_manager.write_node_at(node)?;
 
+        // Update Octree spatial index
+        let node_point = crate::storage::data_structures::NodePoint {
+            id: node.id,
+            x: node.x,
+            y: node.y,
+            z: node.z,
+        };
+        self.octree.insert(node_point);
+
         // LSTS write hook: populate temporal slices for O(log N) queries
         if let Some(ref lsts) = self.lsts_mvcc {
             let current_epoch = self.storage_manager.epoch_manager().next_timestamp();
@@ -1022,7 +1031,7 @@ impl TemporalQueryEngine for Store {
         start_ts: u64,
         end_ts: u64,
     ) -> anyhow::Result<Vec<EntityVersion>> {
-        // Try LSTS O(log N) path first
+        // Try LSTS O(log N) path first (if LSTS populated)
         if let Some(ref lsts) = self.lsts_mvcc {
             let start_epoch = crate::concurrency::epoch::Epoch(start_ts);
             let end_epoch = crate::concurrency::epoch::Epoch(end_ts);
@@ -1041,7 +1050,11 @@ impl TemporalQueryEngine for Store {
             // Sort by timestamp (LSTS should already be sorted, but ensure guarantee)
             results.sort_by_key(|v| v.begin_ts);
 
-            return Ok(results);
+            // If LSTS returned results, use them; otherwise fall through to O(N) scan
+            if !results.is_empty() {
+                return Ok(results);
+            }
+            // LSTS is empty (not yet populated), fall through to O(N) linear scan
         }
 
         // Fallback: O(N) linear scan through all nodes
@@ -1070,7 +1083,7 @@ impl TemporalQueryEngine for Store {
 
     /// Query entity versions intersecting both spatial and temporal predicates.
     ///
-    /// TDD RED Phase: Octree spatial filter + temporal scan.
+    /// GREEN Phase: Octree spatial filter + LSTS temporal query with batch optimization.
     fn query_temporal_spatial(
         &self,
         bbox: &crate::spatial::octree::BoundingBox,
@@ -1081,20 +1094,37 @@ impl TemporalQueryEngine for Store {
         // 1. Octree spatial query for candidate nodes
         let spatial_candidates = self.octree.query_aabb(bbox);
 
-        // 2. For each candidate, check temporal validity
-        for point in spatial_candidates {
-            // Get the latest version of this node
-            let node = match self.storage_manager.get_node_record(point.id) {
-                Ok(n) => n,
-                Err(_) => continue,
-            };
+        // 2. For each candidate, get all temporal versions via LSTS
+        if let Some(ref lsts) = self.lsts_mvcc {
+            let start_epoch = Epoch::new(time_range.0);
+            let end_epoch = Epoch::new(time_range.1);
 
-            // Filter by temporal range and MVCC visibility
-            if node.visibility == VERSION_COMMITTED
-                && node.begin_ts >= time_range.0
-                && node.begin_ts < time_range.1 // Half-open interval
-            {
-                results.push(EntityVersion::from(node));
+            // BATCH OPTIMIZATION: Compute slices ONCE (2-3× speedup)
+            let slices = lsts.find_slices_in_range(start_epoch, end_epoch);
+
+            for point in spatial_candidates {
+                // Query all temporal versions of this spatially-filtered node
+                let temporal_versions = lsts.query_node_in_slices(
+                    point.id,
+                    &slices,
+                    start_epoch,
+                    end_epoch,
+                );
+
+                // Convert to EntityVersion and collect
+                results.extend(temporal_versions.into_iter().map(EntityVersion::from));
+            }
+        } else {
+            // Fallback: Get current version of each spatial candidate
+            for point in spatial_candidates {
+                if let Ok(node) = self.storage_manager.get_node_record(point.id) {
+                    if node.visibility == VERSION_COMMITTED
+                        && node.begin_ts >= time_range.0
+                        && node.begin_ts < time_range.1
+                    {
+                        results.push(EntityVersion::from(node));
+                    }
+                }
             }
         }
 

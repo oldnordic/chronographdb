@@ -722,15 +722,17 @@ impl TemporalSliceManager {
     pub fn query_temporal_range(&self, start_epoch: Epoch, end_epoch: Epoch) -> Vec<NodeRec> {
         let slices = self.find_slices_in_range(start_epoch, end_epoch);
         let mut results = Vec::new();
-        let mut seen_ids = std::collections::HashSet::new();
+        // Deduplicate by (node_id, begin_ts) to allow multiple temporal versions
+        let mut seen_versions = std::collections::HashSet::new();
 
         for slice in slices {
             let nodes = slice.nodes.read();
-            for (node_id, node) in nodes.iter() {
-                // Only include VERSION_COMMITTED nodes
-                if node.visibility == VERSION_COMMITTED && !seen_ids.contains(node_id) {
+            for (_node_id, node) in nodes.iter() {
+                // Only include VERSION_COMMITTED nodes, deduplicate by (id, timestamp)
+                let version_key = (node.id, node.begin_ts);
+                if node.visibility == VERSION_COMMITTED && !seen_versions.contains(&version_key) {
                     results.push(*node);
-                    seen_ids.insert(*node_id);
+                    seen_versions.insert(version_key);
                 }
             }
         }
