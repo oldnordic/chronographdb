@@ -1434,7 +1434,7 @@
         "id": 56,
         "title": "Phase 3: Handle Recovery Edge Case - Crash During Fsync",
         "description": "Detect incomplete COMMIT_TX entries (missing or corrupt). Treat transactions as aborted if no valid COMMIT_TX. Rollback all operations. Validate with crash simulation tests.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 3: Recovery Protocol",
         "dependencies": [
@@ -1450,19 +1450,19 @@
           {
             "id": 1,
             "description": "Detect missing COMMIT_TX for active transactions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Implement abort logic for incomplete transactions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Create crash simulation test for fsync failure",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           }
         ]
@@ -1471,7 +1471,7 @@
         "id": 57,
         "title": "Phase 3: Handle Recovery Edge Case - Crash After Fsync Before Publish",
         "description": "Detect COMMIT_TX exists but versions not published. Complete commit during recovery by calling mvcc.publish(). Reconstruct commit timestamp. Ensure idempotency.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "phase": "Phase 3: Recovery Protocol",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T02:50:00.133Z"
+      "updated": "2025-11-08T02:53:34.373Z"
     }
   }
 }
