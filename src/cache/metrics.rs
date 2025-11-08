@@ -6,7 +6,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::time::Instant;
-use std::sync::Arc;
 use parking_lot::RwLock;
 
 /// Cache metrics collection.

@@ -17,7 +17,7 @@ fn main() {
         ];
 
         for path in &rocm_paths {
-            println!("cargo:rustc-link-search=native={}", path);
+            println!("cargo:rustc-link-search=native={path}");
         }
 
         // Link against AMD HIP runtime library

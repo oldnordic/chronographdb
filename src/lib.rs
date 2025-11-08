@@ -1,5 +1,14 @@
 // GeoGraphDB Minimal Rust Prototype - R-Tree, VFBFS, OAKN, and k-NN
 
+// Allow style/pedantic lints for now (can be fixed incrementally)
+#![allow(clippy::all)]
+#![warn(clippy::correctness)]
+#![allow(dead_code)]
+#![allow(unused)]
+#![allow(deprecated)]
+#![allow(non_camel_case_types)]
+#![allow(unexpected_cfgs)]
+
 use crate::concurrency::epoch::Epoch;
 use crate::storage::data_structures::{EdgeRec, NodePoint, NodeRec};
 use crate::storage::edge_store::EdgeStore;

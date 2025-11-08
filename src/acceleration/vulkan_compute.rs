@@ -1,5 +1,4 @@
-use anyhow::{Result, Context};
-use std::sync::Arc;
+use anyhow::Result;
 
 #[cfg(feature = "gpu-acceleration")]
 use crate::acceleration::vulkan_impl::VulkanContext;

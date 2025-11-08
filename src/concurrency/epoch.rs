@@ -6,7 +6,6 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::collections::HashSet;
 use std::sync::Mutex;
 
 /// An epoch represents a point in time for MVCC snapshots.

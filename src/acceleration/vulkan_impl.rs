@@ -11,9 +11,7 @@ use ash::vk::{PhysicalDevice, Queue};
 use gpu_allocator::vulkan::{Allocator, AllocatorCreateDesc};
 #[cfg(feature = "gpu-acceleration")]
 use gpu_allocator::MemoryLocation;
-use anyhow::{Result, Context};
-use std::sync::Arc;
-use std::ffi::CStr;
+use anyhow::Result;
 
 #[cfg(feature = "gpu-acceleration")]
 pub struct VulkanContext {

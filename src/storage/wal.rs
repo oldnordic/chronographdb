@@ -13,7 +13,7 @@
 // - Directory fsync for metadata durability
 
 use std::fs::{File, OpenOptions};
-use std::io::{Error, ErrorKind, Read, Result as IoResult, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use parking_lot::Mutex;
@@ -25,8 +25,6 @@ use crate::storage::data_structures::{
     WalEntry, NodeRec, EdgeRec,
     WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
     WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
-    WAL_ENTRY_PROPERTY_UPDATE,
-    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
 };
 
 /// WAL magic number for validation

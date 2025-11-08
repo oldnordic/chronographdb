@@ -2,6 +2,8 @@
 //!
 //! Simple CLI for the 3D-native graph database.
 
+#![allow(unused)]
+
 use std::io::{self, Write};
 use clap::{Parser, Subcommand};
 
