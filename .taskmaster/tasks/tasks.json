@@ -1471,7 +1471,7 @@
         "id": 57,
         "title": "Phase 3: Handle Recovery Edge Case - Crash After Fsync Before Publish",
         "description": "Detect COMMIT_TX exists but versions not published. Complete commit during recovery by calling mvcc.publish(). Reconstruct commit timestamp. Ensure idempotency.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 3: Recovery Protocol",
         "dependencies": [
@@ -1487,25 +1487,25 @@
           {
             "id": 1,
             "description": "Detect committed transactions needing publish",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Reconstruct commit timestamp from COMMIT_TX entry",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Call mvcc.publish() to complete commit",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Create crash simulation test for post-fsync crash",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -1514,7 +1514,7 @@
         "id": 58,
         "title": "Phase 3: Implement Checkpoint Integration for Incremental Recovery",
         "description": "Record last successfully replayed LSN in checkpoint. Update manifest with checkpoint marker. Enable recovery to start from checkpoint instead of WAL beginning.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "phase": "Phase 3: Recovery Protocol",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T02:53:34.373Z"
+      "updated": "2025-11-08T02:59:43.937Z"
     }
   }
 }

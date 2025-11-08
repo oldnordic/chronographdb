@@ -10,6 +10,7 @@ use anyhow::{anyhow, bail, Result};
 use crate::storage::data_structures::{
     EdgeRec, NodeRec, WalEntry, EDGE_FLAG_TOMBSTONE, NODE_FLAG_TOMBSTONE, WAL_ENTRY_EDGE_CREATE,
     WAL_ENTRY_EDGE_DELETE, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
+    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
 };
 use crate::concurrency::epoch::EpochManager;
 use std::path::Path;
@@ -245,6 +246,10 @@ struct StorageManifest {
     edges_len: u64,
     wal_len: u64,
     next_node_id: u64,
+    /// Last LSN (Log Sequence Number) successfully checkpointed.
+    /// Recovery can start from this LSN instead of replaying entire WAL.
+    /// LSN is the index of the last WAL entry processed (0 means no checkpoint).
+    checkpoint_lsn: u64,
 }
 
 impl StorageManifest {
@@ -258,6 +263,7 @@ impl StorageManifest {
             edges_len: 0,
             wal_len: 0,
             next_node_id: 0,
+            checkpoint_lsn: 0,
         }
     }
 
@@ -1037,7 +1043,19 @@ impl StorageManager {
     }
 
     fn clear_wal(&self) -> Result<()> {
-        self.resize_wal(0)?;
+        // Reset WAL logical length to 0 without resizing the file
+        // This preserves the WAL file capacity for future entries
+        let mut wal_lock = self.wal.lock();
+        if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
+            let mut header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+            header.logical_len = 0;
+            let header_bytes = bytes_of(&header);
+            wal_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
+        }
+        drop(wal_lock);
+
+        self.write_wal_header();
+        self.mark_dirty()?;
         Ok(())
     }
 
@@ -1473,6 +1491,11 @@ impl StorageManager {
                     self.tombstone_edge(wal_entry.node_id, wal_entry.edge_dst)
                         .with_context(|| format!("tombstone_edge @{}", current_wal_offset))?;
                 }
+                WAL_ENTRY_BEGIN_TX | WAL_ENTRY_COMMIT_TX | WAL_ENTRY_ABORT_TX => {
+                    // Transaction markers - skip during data replay
+                    // These are handled by RecoveryAnalyzer, not StorageManager replay
+                    eprintln!("[WAL] Skipping transaction marker type={} @{}", wal_entry.entry_type, current_wal_offset);
+                }
                 _ => {
                     eprintln!("[WAL] Unknown entry_type {} @{}", wal_entry.entry_type, current_wal_offset);
                     bail!("Unknown WAL entry_type {} at offset {}", wal_entry.entry_type, current_wal_offset);
@@ -1548,12 +1571,41 @@ impl StorageManager {
 
     pub fn checkpoint(&self) -> Result<()> {
         println!("Starting checkpoint...");
+
+        // Count WAL entries before replaying
+        let wal_entries = self.read_wal_entries()?;
+        let new_entries_count = wal_entries.len() as u64;
+
+        // Checkpoint LSN is cumulative across checkpoints
+        let prev_checkpoint_lsn = self.get_checkpoint_lsn();
+        let new_checkpoint_lsn = prev_checkpoint_lsn + new_entries_count;
+
         self.replay_wal()?;
-        self.compact()?;
+        // Note: compact() removed - compaction is orthogonal to checkpointing
+        // and can be done separately if needed
+
+        // Record cumulative checkpoint LSN before clearing WAL
+        self.set_checkpoint_lsn(new_checkpoint_lsn)?;
+
         self.clear_wal()?;
         self.sync_all()?;
         self.persist_manifest(true)?;
-        println!("Checkpoint finished.");
+        println!("Checkpoint finished. checkpoint_lsn={}", new_checkpoint_lsn);
+        Ok(())
+    }
+
+    /// Get the last checkpointed LSN from the manifest.
+    /// Returns 0 if no checkpoint has been taken.
+    pub fn get_checkpoint_lsn(&self) -> u64 {
+        let manifest_lock = self.lock_manifest();
+        manifest_lock.checkpoint_lsn
+    }
+
+    /// Set the checkpoint LSN in the manifest.
+    /// This should be called after successfully replaying WAL entries during checkpoint.
+    pub fn set_checkpoint_lsn(&self, lsn: u64) -> Result<()> {
+        let mut manifest_lock = self.lock_manifest();
+        manifest_lock.checkpoint_lsn = lsn;
         Ok(())
     }
 
