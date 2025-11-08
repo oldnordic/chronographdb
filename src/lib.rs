@@ -30,7 +30,7 @@ pub mod test_utils;  // Test utilities for recovery integrity testing
 
 // The Store now holds the Octree for spatial indexing and GPU backend for acceleration.
 pub struct Store {
-    storage_manager: StorageManager,
+    storage_manager: Arc<StorageManager>,  // ✅ Arc-wrapped for LSTS integration
     node_store: NodeStore,
     edge_store: EdgeStore,
     octree: Octree, // Using Octree instead of RTree
@@ -1172,7 +1172,7 @@ pub fn build_store() -> anyhow::Result<Store> {
 
     eprintln!("[DEBUG] build_store: About to construct and return Store struct...");
     let store = Store {
-        storage_manager,
+        storage_manager: Arc::new(storage_manager),  // ✅ Wrap in Arc for LSTS
         node_store,
         edge_store,
         octree, // Using Octree instead of RTree
