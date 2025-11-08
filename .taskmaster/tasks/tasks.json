@@ -349,7 +349,7 @@
         "id": 21,
         "title": "Add sCRDT Verification (Lean/Shuttle)",
         "description": "Create Lean proofs for CRDT convergence properties. Implement Shuttle tests for merge storms and concurrent updates. Verify eventual→strong semantics at fences.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "phase": "Phase 2.3: sCRDT-MVCC",
         "dependencies": [
@@ -1699,7 +1699,7 @@
         "id": 62,
         "title": "Phase 4: Crash Recovery Data Integrity Tests",
         "description": "Verify committed transaction data survives crash. Verify uncommitted transaction data absent after recovery. Verify no phantom reads. Verify no lost updates.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -1715,25 +1715,25 @@
           {
             "id": 1,
             "description": "Verify committed data survives crash",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 2,
             "description": "Verify uncommitted data absent after recovery",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Verify no phantom reads from aborted transactions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Verify no lost updates from committed transactions",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T14:11:50.292Z"
+      "updated": "2025-11-08T14:38:09.710Z"
     }
   }
 }

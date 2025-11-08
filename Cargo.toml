@@ -84,6 +84,7 @@ nix = { version = "0.29", features = ["fs"] }  # Unix fsync operations
 float-cmp = "0.9"
 tempfile = "3.10"
 criterion = { version = "0.5", features = ["html_reports"] }
+proptest = "1.4"
 
 [features]
 # Enable formal verification features
@@ -103,3 +104,4 @@ default = []
 [[bench]]
 name = "mvcc_performance"
 harness = false
+proptest = "1.4"
