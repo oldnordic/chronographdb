@@ -2,8 +2,6 @@
 //
 // Handles optional ROCm/HIP library linking when rocm-acceleration feature is enabled
 
-use std::env;
-
 fn main() {
     // Check if ROCm acceleration feature is enabled
     if cfg!(feature = "rocm-acceleration") {
