@@ -13,8 +13,8 @@ impl EdgeStore {
     }
 
     pub fn append(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         src_node_id: u64,
         dst_node_id: u64,
         weight: f32,
@@ -56,8 +56,8 @@ impl EdgeStore {
     }
 
     pub fn tombstone(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         src_node_id: u64,
         dst_node_id: u64,
     ) -> Result<()> {

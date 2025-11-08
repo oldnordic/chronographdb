@@ -69,7 +69,7 @@ impl Store {
     /// Add a node to the store (for testing/benchmarking only)
     /// Note: This requires mutable access and is not thread-safe
     pub fn add_test_node(&mut self, mut node: NodeRec) -> anyhow::Result<u64> {
-        self.node_store.append(&mut self.storage_manager, &mut self.octree, &mut node)
+        self.node_store.append(&self.storage_manager, &mut self.octree, &mut node)
     }
 
     /// Write a node directly without auto-assigning ID (for temporal testing only)
@@ -1120,14 +1120,14 @@ pub fn build_store() -> anyhow::Result<Store> {
 
             eprintln!("[DEBUG] about to call node_store.append()");
             let generated_node_id =
-                node_store.append(&mut storage_manager, &mut octree, &mut node_rec)?;
+                node_store.append(&storage_manager, &mut octree, &mut node_rec)?;
             eprintln!("[DEBUG] node_store.append() returned {}", generated_node_id);
 
             // Append edges to EdgeStore
             eprintln!("[DEBUG] about to call edge_store.append() for {} edges", node_edges.len());
             for (edge_idx, edge) in node_edges.iter().enumerate() {
                 eprintln!("[DEBUG] edge_store.append() edge {}", edge_idx);
-                edge_store.append(&mut storage_manager, generated_node_id, edge.dst, edge.w)?;
+                edge_store.append(&storage_manager, generated_node_id, edge.dst, edge.w)?;
                 eprintln!("[DEBUG] edge_store.append() edge {} completed", edge_idx);
             }
             eprintln!("[DEBUG] bootstrap: iteration {} complete", i);

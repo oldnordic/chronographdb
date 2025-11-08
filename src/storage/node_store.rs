@@ -11,8 +11,8 @@ impl NodeStore {
     }
 
     pub fn append(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         octree: &mut crate::spatial::octree::Octree,
         node: &mut NodeRec,
     ) -> Result<u64> {
@@ -62,8 +62,8 @@ impl NodeStore {
     }
 
     pub fn append_octree(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         octree: &mut Octree,
         node: &mut NodeRec,
     ) -> Result<u64> {
@@ -158,8 +158,8 @@ impl NodeStore {
 
     #[allow(dead_code)]
     pub fn tombstone(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         _octree: &mut Octree,
         node_id: u64,
     ) -> Result<()> {
@@ -197,8 +197,8 @@ impl NodeStore {
 
     #[allow(dead_code)]
     pub fn tombstone_octree(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         _octree: &mut Octree,
         node_id: u64,
     ) -> Result<()> {
