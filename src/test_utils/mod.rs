@@ -7,4 +7,4 @@ pub mod faults;
 pub mod oracle;
 
 pub use faults::{CrashPoint, FaultInjector};
-pub use oracle::{SnapshotOracle, VersionOracle, Checksum};
+pub use oracle::{SnapshotOracle, VersionOracle, Checksum, NodeSnapshot};

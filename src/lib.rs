@@ -25,7 +25,6 @@ pub mod auth;  // Authentication and authorization with RBAC
 pub mod tls;   // TLS/SSL encryption with certificate management
 pub mod encryption;  // Data encryption at rest with AES-256-GCM and key rotation
 
-#[cfg(test)]
 pub mod test_utils;  // Test utilities for recovery integrity testing
 
 // The Store now holds the Octree for spatial indexing and GPU backend for acceleration.
