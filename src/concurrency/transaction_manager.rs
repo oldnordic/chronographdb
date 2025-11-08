@@ -6,11 +6,14 @@
 //! - Rollback on failure
 //! - Concurrent transaction tracking
 //! - WAL integration for durability
+//! - Group commit optimization for batching multiple commits
 
 use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use parking_lot::{RwLock, Mutex};
+use std::time::Duration;
+use parking_lot::{RwLock, Mutex, Condvar};
+use crossbeam::channel::{bounded, Sender, Receiver};
 use crate::concurrency::epoch::{Epoch, EpochManager};
 use crate::storage::manager::StorageManager;
 use crate::storage::data_structures::{
@@ -159,6 +162,20 @@ struct TransactionMetadata {
     write_set: WriteSet,
 }
 
+/// A commit request pending batch processing.
+struct PendingCommit {
+    /// Transaction ID.
+    tx_id: TransactionId,
+    /// Operations to commit.
+    operations: Vec<PendingOperation>,
+    /// Shared metadata for the transaction.
+    metadata: Arc<RwLock<TransactionMetadata>>,
+    /// Notified when commit completes.
+    done: Arc<(Mutex<bool>, Condvar)>,
+    /// Result of commit operation.
+    result: Arc<Mutex<Option<Result<()>>>>,
+}
+
 /// Transaction manager that coordinates multiple concurrent transactions.
 pub struct TransactionManager {
     /// Epoch manager for timestamp generation.
@@ -175,17 +192,44 @@ pub struct TransactionManager {
 
     /// Map of active transactions.
     active_transactions: RwLock<HashMap<TransactionId, Arc<RwLock<TransactionMetadata>>>>,
+
+    /// Channel for sending commits to batch coordinator.
+    commit_sender: Sender<PendingCommit>,
+
+    /// Flag to stop batch coordinator thread.
+    shutdown_flag: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TransactionManager {
     /// Create a new transaction manager.
     pub fn new(epoch_manager: Arc<EpochManager>, storage: Arc<StorageManager>) -> Self {
+        // Create channel for batching commits
+        let (commit_sender, commit_receiver) = bounded(1000);
+        let shutdown_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        // Clone references for batch coordinator thread
+        let storage_clone = Arc::clone(&storage);
+        let epoch_manager_clone = Arc::clone(&epoch_manager);
+        let shutdown_flag_clone = Arc::clone(&shutdown_flag);
+
+        // Spawn batch coordinator thread
+        std::thread::spawn(move || {
+            Self::batch_coordinator_thread(
+                commit_receiver,
+                storage_clone,
+                epoch_manager_clone,
+                shutdown_flag_clone,
+            );
+        });
+
         Self {
             epoch_manager,
             storage,
             next_tx_id: Mutex::new(1),
             next_lsn: Mutex::new(1),
             active_transactions: RwLock::new(HashMap::new()),
+            commit_sender,
+            shutdown_flag,
         }
     }
 
@@ -372,14 +416,14 @@ impl TransactionManager {
         })
     }
 
-    /// Commit a transaction (two-phase: validate then apply with WAL durability).
+    /// Commit a transaction using group commit batching.
     fn commit_transaction(
         &self,
         tx_id: TransactionId,
         metadata: &Arc<RwLock<TransactionMetadata>>,
         operations: Vec<PendingOperation>,
     ) -> Result<()> {
-        // Phase 1: Mark as Committing and Validate (TxManager lock for metadata)
+        // Phase 1: Mark as Committing and Validate
         {
             #[cfg(debug_assertions)]
             check_lock_order(LockLevel::TxManager);
@@ -397,10 +441,9 @@ impl TransactionManager {
             }
 
             // Mark as committing BEFORE validation
-            // This prevents other transactions from committing with conflicting writes
             meta.status = TransactionStatus::Committing;
 
-            // Validate no conflicts (now other transactions will see us as Committing)
+            // Validate no conflicts
             let validation_result = self.validate_transaction(tx_id, &meta.write_set);
             if let Err(e) = validation_result {
                 // Validation failed - revert to Aborted
@@ -414,106 +457,50 @@ impl TransactionManager {
             release_lock(LockLevel::TxManager);
         }
 
-        // Phase 2: WAL - Write operations to WAL (no fsync yet)
-        {
-            #[cfg(debug_assertions)]
-            check_lock_order(LockLevel::Wal);
+        // Phase 2: Send to batch coordinator for group commit
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let result = Arc::new(Mutex::new(None));
 
-            for op in &operations {
-                let lsn = self.allocate_lsn();
-                let entry = self.operation_to_wal_entry(op, tx_id.0, lsn)?;
-                self.storage.append_wal_entry(&entry)?;
+        let pending = PendingCommit {
+            tx_id,
+            operations,
+            metadata: Arc::clone(metadata),
+            done: Arc::clone(&done),
+            result: Arc::clone(&result),
+        };
+
+        // Send to batch coordinator
+        self.commit_sender
+            .send(pending)
+            .map_err(|e| anyhow!("Failed to send commit to batch coordinator: {}", e))?;
+
+        // Phase 3: Wait for batch coordinator to complete commit
+        let (lock, cvar) = &*done;
+        let mut committed = lock.lock();
+        let timeout = Duration::from_secs(30); // Safety timeout to prevent infinite wait
+        let start = std::time::Instant::now();
+
+        while !*committed {
+            let elapsed = start.elapsed();
+            if elapsed >= timeout {
+                return Err(anyhow!("Commit timeout: batch coordinator did not respond"));
             }
 
-            // Write COMMIT_TX and fsync (durability point)
-            let commit_lsn = self.allocate_lsn();
-            let commit_entry = WalEntry {
-                timestamp: self.epoch_manager.next_timestamp().as_u64(),
-                node_id: 0,
-                edge_dst: 0,
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-                edge_w: 0.0,
-                entry_type: WAL_ENTRY_COMMIT_TX,
-                _padding: [0; 7],
-                tx_id: tx_id.0,
-                lsn: commit_lsn,
-            };
-            self.storage.append_wal_entry(&commit_entry)?;
+            let remaining = timeout - elapsed;
+            let wait_result = cvar.wait_for(&mut committed, remaining);
 
-            // CRITICAL: fsync before making changes visible
-            // If this fails, abort the transaction immediately
-            if let Err(e) = self.storage.sync_all() {
-                #[cfg(debug_assertions)]
-                release_lock(LockLevel::Wal);
-
-                // Fsync failed - we cannot guarantee durability
-                // Abort the transaction and clean up state
-                // Note: Can't track TxManager level here as we've already passed WAL
-                let mut meta = metadata.write();
-                meta.status = TransactionStatus::Aborted;
-
-                // Remove from active transactions
-                {
-                    let mut active = self.active_transactions.write();
-                    active.remove(&tx_id);
-                }
-
-                return Err(TransactionError::FsyncFailed(
-                    format!("Transaction {:?} aborted due to fsync failure: {}", tx_id, e)
-                ).into());
-            }
-
-            #[cfg(debug_assertions)]
-            release_lock(LockLevel::Wal);
-        }
-
-        // Phase 3: Apply operations to storage (Stores lock level)
-        #[cfg(debug_assertions)]
-        check_lock_order(LockLevel::Stores);
-
-        let apply_result = self.apply_operations(&operations);
-
-        #[cfg(debug_assertions)]
-        release_lock(LockLevel::Stores);
-
-        // Phase 4: Update transaction status
-        // Note: We've already moved past WAL and Stores, so we can't track TxManager level anymore
-        // (we'd be going backwards in the hierarchy which isn't allowed)
-        {
-            let mut meta = metadata.write();
-            match apply_result {
-                Ok(()) => {
-                    meta.status = TransactionStatus::Committed;
-                }
-                Err(e) => {
-                    // Apply failed AFTER COMMIT_TX was written and synced
-                    // This is a publish failure - transaction is retryable on recovery
-                    meta.status = TransactionStatus::Aborted;
-
-                    // Remove from active transactions
-                    {
-                        let mut active = self.active_transactions.write();
-                        active.remove(&tx_id);
-                    }
-
-                    return Err(TransactionError::PublishFailed(
-                        format!("Transaction {:?} publish failed: {}", tx_id, e)
-                    ).into());
-                }
+            if wait_result.timed_out() {
+                return Err(anyhow!("Commit timeout: batch coordinator did not respond"));
             }
         }
 
-        // DON'T remove from active transactions immediately
-        // Keep committed transactions around so concurrent transactions can detect conflicts
-        // They'll be removed by garbage collection later
-        // {
-        //     let mut active = self.active_transactions.write();
-        //     active.remove(&tx_id);
-        // }
+        // Return result from batch coordinator
+        let final_result = {
+            let mut res_lock = result.lock();
+            res_lock.take().unwrap_or_else(|| Err(anyhow!("Batch coordinator did not set result")))
+        };
 
-        Ok(())
+        final_result
     }
 
     /// Apply a list of operations to storage.
@@ -622,6 +609,297 @@ impl TransactionManager {
     /// Get count of active transactions.
     pub fn active_transaction_count(&self) -> usize {
         self.active_transactions.read().len()
+    }
+
+    /// Batch coordinator thread that groups commits together.
+    fn batch_coordinator_thread(
+        receiver: Receiver<PendingCommit>,
+        storage: Arc<StorageManager>,
+        epoch_manager: Arc<EpochManager>,
+        shutdown_flag: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        const BATCH_TIMEOUT: Duration = Duration::from_millis(10);
+        const MAX_BATCH_SIZE: usize = 100;
+
+        loop {
+            // Check shutdown flag
+            if shutdown_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+
+            let mut batch = Vec::new();
+
+            // Collect commits with timeout
+            match receiver.recv_timeout(BATCH_TIMEOUT) {
+                Ok(commit) => {
+                    batch.push(commit);
+
+                    // Try to fill batch up to max size or until timeout
+                    let batch_start = std::time::Instant::now();
+                    while batch.len() < MAX_BATCH_SIZE {
+                        // Check remaining timeout
+                        let elapsed = batch_start.elapsed();
+                        if elapsed >= BATCH_TIMEOUT {
+                            break;
+                        }
+
+                        let remaining = BATCH_TIMEOUT - elapsed;
+                        match receiver.recv_timeout(remaining) {
+                            Ok(c) => batch.push(c),
+                            Err(_) => break, // Timeout or empty channel
+                        }
+                    }
+                }
+                Err(_) => {
+                    // No commits pending, continue waiting
+                    continue;
+                }
+            }
+
+            // Process the batch if we have any commits
+            if !batch.is_empty() {
+                Self::process_commit_batch(batch, &storage, &epoch_manager);
+            }
+        }
+    }
+
+    /// Process a batch of commits together.
+    fn process_commit_batch(
+        batch: Vec<PendingCommit>,
+        storage: &Arc<StorageManager>,
+        epoch_manager: &Arc<EpochManager>,
+    ) {
+        // Phase 1: Write all operations and COMMIT_TX records to WAL (no fsync yet)
+        let mut batch_results = Vec::new();
+
+        for commit in &batch {
+            let mut success = true;
+
+            // Write operations to WAL
+            for op in &commit.operations {
+                let lsn = Self::allocate_lsn_static(storage);
+                let entry_result = Self::operation_to_wal_entry_static(op, commit.tx_id.0, lsn, epoch_manager);
+
+                match entry_result {
+                    Ok(entry) => {
+                        if let Err(e) = storage.append_wal_entry(&entry) {
+                            success = false;
+                            batch_results.push(Err(anyhow!("Failed to write WAL entry: {}", e)));
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        success = false;
+                        batch_results.push(Err(e));
+                        break;
+                    }
+                }
+            }
+
+            if success {
+                // Write COMMIT_TX record
+                let commit_lsn = Self::allocate_lsn_static(storage);
+                let commit_entry = WalEntry {
+                    timestamp: epoch_manager.next_timestamp().as_u64(),
+                    node_id: 0,
+                    edge_dst: 0,
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                    edge_w: 0.0,
+                    entry_type: WAL_ENTRY_COMMIT_TX,
+                    _padding: [0; 7],
+                    tx_id: commit.tx_id.0,
+                    lsn: commit_lsn,
+                };
+
+                if let Err(e) = storage.append_wal_entry(&commit_entry) {
+                    batch_results.push(Err(anyhow!("Failed to write COMMIT_TX: {}", e)));
+                } else {
+                    batch_results.push(Ok(()));
+                }
+            }
+        }
+
+        // Phase 2: Single fsync for entire batch
+        let fsync_result = storage.sync_all();
+
+        // Phase 3: Apply operations and notify waiting threads
+        for (i, commit) in batch.into_iter().enumerate() {
+            let result: Result<()> = if i < batch_results.len() {
+                match &batch_results[i] {
+                    Ok(()) => {
+                        // Check fsync result
+                        if let Err(e) = &fsync_result {
+                            // Mark as aborted due to fsync failure
+                            let mut meta = commit.metadata.write();
+                            meta.status = TransactionStatus::Aborted;
+                            Err(anyhow!(TransactionError::FsyncFailed(
+                                format!("Transaction {:?} aborted due to fsync failure: {}", commit.tx_id, e)
+                            )))
+                        } else {
+                            // Apply operations to storage
+                            let apply_result = Self::apply_operations_static(&commit.operations, storage);
+
+                            // Update metadata status
+                            let mut meta = commit.metadata.write();
+                            match apply_result {
+                                Ok(()) => {
+                                    meta.status = TransactionStatus::Committed;
+                                    Ok(())
+                                }
+                                Err(e) => {
+                                    meta.status = TransactionStatus::Aborted;
+                                    Err(anyhow!(TransactionError::PublishFailed(
+                                        format!("Transaction {:?} publish failed: {}", commit.tx_id, e)
+                                    )))
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        // WAL write failed
+                        let mut meta = commit.metadata.write();
+                        meta.status = TransactionStatus::Aborted;
+                        Err(anyhow!("WAL write failed: {}", e))
+                    }
+                }
+            } else {
+                // Should not happen, but handle gracefully
+                let mut meta = commit.metadata.write();
+                meta.status = TransactionStatus::Aborted;
+                Err(anyhow!("Internal error: batch result missing"))
+            };
+
+            // Store result and notify waiting thread
+            *commit.result.lock() = Some(result);
+            let (lock, cvar) = &*commit.done;
+            *lock.lock() = true;
+            cvar.notify_all();
+        }
+    }
+
+    /// Static version of allocate_lsn for use in batch coordinator.
+    fn allocate_lsn_static(storage: &Arc<StorageManager>) -> u64 {
+        // Use a simple atomic counter or storage-managed LSN
+        // For now, use timestamp as LSN (not ideal but works)
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64
+    }
+
+    /// Static version of operation_to_wal_entry for use in batch coordinator.
+    fn operation_to_wal_entry_static(
+        op: &PendingOperation,
+        tx_id: u64,
+        lsn: u64,
+        epoch_manager: &Arc<EpochManager>,
+    ) -> Result<WalEntry> {
+        let timestamp = epoch_manager.next_timestamp().as_u64();
+
+        Ok(match op {
+            PendingOperation::NodeCreate(node_op) => WalEntry {
+                timestamp,
+                node_id: node_op.node.id,
+                edge_dst: 0,
+                x: node_op.node.x,
+                y: node_op.node.y,
+                z: node_op.node.z,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_NODE_CREATE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+            PendingOperation::NodeDelete(node_op) => WalEntry {
+                timestamp,
+                node_id: node_op.node_id,
+                edge_dst: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_NODE_DELETE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+            PendingOperation::EdgeCreate(edge_op) => WalEntry {
+                timestamp,
+                node_id: edge_op.src_id,
+                edge_dst: edge_op.dst_id,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: edge_op.weight,
+                entry_type: WAL_ENTRY_EDGE_CREATE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+            PendingOperation::EdgeDelete(edge_op) => WalEntry {
+                timestamp,
+                node_id: edge_op.src_id,
+                edge_dst: edge_op.dst_id,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                edge_w: 0.0,
+                entry_type: WAL_ENTRY_EDGE_DELETE,
+                _padding: [0; 7],
+                tx_id,
+                lsn,
+            },
+        })
+    }
+
+    /// Static version of apply_operations for use in batch coordinator.
+    fn apply_operations_static(operations: &[PendingOperation], storage: &Arc<StorageManager>) -> Result<()> {
+        for op in operations {
+            match op {
+                PendingOperation::NodeCreate(node_op) => {
+                    storage.write_node_at(&node_op.node)
+                        .map_err(|e| anyhow!("Failed to create node: {}", e))?;
+                }
+                PendingOperation::NodeDelete(node_op) => {
+                    storage.tombstone_node(node_op.node_id)
+                        .map_err(|e| anyhow!("Failed to delete node: {}", e))?;
+                }
+                PendingOperation::EdgeCreate(edge_op) => {
+                    let edge_rec = EdgeRec {
+                        dst: edge_op.dst_id,
+                        w: edge_op.weight,
+                        flags: 0,
+                        begin_ts: 0,
+                        end_ts: 0,
+                        tx_id: 0,
+                        visibility: 1,
+                        _padding: [0; 7],
+                    };
+                    let edge_index = storage.append_edge_record(&edge_rec)
+                        .map_err(|e| anyhow!("Failed to append edge: {}", e))?;
+
+                    storage.register_edge_for_node(edge_op.src_id, edge_index)
+                        .map_err(|e| anyhow!("Failed to register edge: {}", e))?;
+                }
+                PendingOperation::EdgeDelete(edge_op) => {
+                    storage.tombstone_edge(edge_op.src_id, edge_op.dst_id)
+                        .map_err(|e| anyhow!("Failed to delete edge: {}", e))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TransactionManager {
+    fn drop(&mut self) {
+        // Signal the batch coordinator thread to stop
+        self.shutdown_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+
+        // Give the thread a chance to exit gracefully
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

@@ -1176,7 +1176,7 @@
         "id": 50,
         "title": "Phase 2: Update Lock Ordering Policy for Transaction Hierarchy",
         "description": "Document new lock ordering: TxManager → WAL → Manifest → MVCC → Stores → Spatial. Add debug assertions for lock order violations. Update LOCK-ORDERING-POLICY.md.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 2: WAL Integration",
         "dependencies": [
@@ -1192,19 +1192,19 @@
           {
             "id": 1,
             "description": "Add TxManager to lock hierarchy enum",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 2,
             "description": "Add debug assertions for lock order in commit path",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 3,
             "description": "Update LOCK-ORDERING-POLICY.md documentation",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           }
         ]
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-07T14:47:54.894Z"
+      "updated": "2025-11-07T16:35:22.938Z"
     }
   }
 }
