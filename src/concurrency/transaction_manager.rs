@@ -243,7 +243,7 @@ impl TransactionManager {
     }
 
     /// Begin a new transaction.
-    pub fn begin_transaction(&self) -> Result<ManagedTransaction> {
+    pub fn begin_transaction(&self) -> Result<ManagedTransaction<'_>> {
         // Phase 1: TxManager locks - Allocate TX ID
         let tx_id = {
             #[cfg(debug_assertions)]
