@@ -1600,7 +1600,7 @@
         "id": 60,
         "title": "Phase 4: Comprehensive Crash Recovery Test Suite - Timing Scenarios",
         "description": "Create 7 crash timing scenarios: before BEGIN_TX, after BEGIN_TX, after operations, during COMMIT_TX write, during fsync, after fsync before publish, after publish before manifest.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -1616,43 +1616,43 @@
           {
             "id": 1,
             "description": "Test crash before BEGIN_TX written",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 2,
             "description": "Test crash after BEGIN_TX, before operations",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 3,
             "description": "Test crash after operations, before COMMIT_TX",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Test crash during COMMIT_TX write",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 5,
             "description": "Test crash during fsync",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 6,
             "description": "Test crash after fsync, before MVCC publish",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 7,
             "description": "Test crash after publish, before manifest update",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -1661,7 +1661,7 @@
         "id": 61,
         "title": "Phase 4: Comprehensive Crash Recovery Test Suite - Concurrent Scenarios",
         "description": "Test concurrent transaction crashes: 2 txs with 1 commit before crash, 10 concurrent txs during commit storm, interleaved commits and aborts.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T13:46:34.609Z"
+      "updated": "2025-11-08T13:54:06.629Z"
     }
   }
 }
