@@ -71,13 +71,29 @@ impl Store {
     /// Add a node to the store (for testing/benchmarking only)
     /// Note: This requires mutable access and is not thread-safe
     pub fn add_test_node(&mut self, mut node: NodeRec) -> anyhow::Result<u64> {
-        self.node_store.append(&self.storage_manager, &mut self.octree, &mut node)
+        let node_id = self.node_store.append(&self.storage_manager, &mut self.octree, &mut node)?;
+
+        // LSTS write hook: populate temporal slices for O(log N) queries
+        if let Some(ref lsts) = self.lsts_mvcc {
+            let current_epoch = self.storage_manager.epoch_manager().next_timestamp();
+            lsts.write_to_temporal_slice(current_epoch, Some(node), None)?;
+        }
+
+        Ok(node_id)
     }
 
     /// Write a node directly without auto-assigning ID (for temporal testing only)
     /// This bypasses normal append flow to allow creating specific temporal versions
     pub fn write_node_raw(&mut self, node: &NodeRec) -> anyhow::Result<()> {
-        self.storage_manager.write_node_at(node)
+        self.storage_manager.write_node_at(node)?;
+
+        // LSTS write hook: populate temporal slices for O(log N) queries
+        if let Some(ref lsts) = self.lsts_mvcc {
+            let current_epoch = self.storage_manager.epoch_manager().next_timestamp();
+            lsts.write_to_temporal_slice(current_epoch, Some(*node), None)?;
+        }
+
+        Ok(())
     }
 
     #[inline]
