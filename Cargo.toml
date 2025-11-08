@@ -119,3 +119,15 @@ harness = false
 [[bench]]
 name = "spatial_join_scaling"
 harness = false
+
+[[bench]]
+name = "edge_query_scaling"
+harness = false
+
+[[bench]]
+name = "spatiotemporal_query_scaling"
+harness = false
+
+[[bench]]
+name = "batch_validation_minimal"
+harness = false
