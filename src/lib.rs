@@ -38,6 +38,8 @@ pub struct Store {
     gpu_backend: Option<crate::acceleration::amd_rocm::AmdRocmBackend>,
     // MVCC coordinator for cross-mode transaction management
     mvcc_coordinator: Option<Arc<crate::acceleration::mvcc_coordinator::MvccCoordinator>>,
+    // Direct LSTS reference for O(log N) temporal queries
+    lsts_mvcc: Option<Arc<crate::acceleration::lsts_mvcc::LstsMvcc>>,
 }
 
 // --- OAKN Types ---
@@ -723,26 +725,46 @@ use crate::storage::data_structures::VERSION_COMMITTED;
 impl TemporalQueryEngine for Store {
     /// Query all committed versions of an entity within [start_ts, end_ts).
     ///
-    /// TDD RED Phase: Simple scan implementation.
-    /// TODO: Optimize with LSTS slicing + sequential replay (GREEN phase).
+    /// GREEN Phase: O(log N) LSTS path with O(N) fallback.
+    /// Uses LSTS binary search when available, falls back to linear scan otherwise.
     fn query_range(
         &self,
         entity_id: u64,
         start_ts: u64,
         end_ts: u64,
     ) -> anyhow::Result<Vec<EntityVersion>> {
+        // Try LSTS O(log N) path first
+        if let Some(ref lsts) = self.lsts_mvcc {
+            let start_epoch = crate::concurrency::epoch::Epoch(start_ts);
+            let end_epoch = crate::concurrency::epoch::Epoch(end_ts);
+
+            // Query temporal range using LSTS binary search via slice_manager
+            let all_nodes = lsts.slice_manager().query_temporal_range(start_epoch, end_epoch);
+
+            // Filter by entity_id and convert to EntityVersion
+            let mut results: Vec<EntityVersion> = all_nodes
+                .into_iter()
+                .filter(|node| node.id == entity_id && node.visibility == VERSION_COMMITTED)
+                .filter(|node| node.begin_ts >= start_ts && node.begin_ts < end_ts)
+                .map(|node| EntityVersion::from(node))
+                .collect();
+
+            // Sort by timestamp (LSTS should already be sorted, but ensure guarantee)
+            results.sort_by_key(|v| v.begin_ts);
+
+            return Ok(results);
+        }
+
+        // Fallback: O(N) linear scan through all nodes
         let mut results = Vec::new();
         let node_count = self.storage_manager.node_count();
 
-        // Scan all nodes looking for versions of this entity
         for idx in 0..node_count {
-            // Try to read the node, skip if it fails
             let node = match self.storage_manager.get_node_record(idx as u64) {
                 Ok(n) => n,
                 Err(_) => continue,
             };
 
-            // Filter by entity_id, temporal range, and MVCC visibility
             if node.id == entity_id
                 && node.visibility == VERSION_COMMITTED
                 && node.begin_ts >= start_ts
@@ -752,7 +774,6 @@ impl TemporalQueryEngine for Store {
             }
         }
 
-        // Sort by begin_ts to guarantee ordering property
         results.sort_by_key(|v| v.begin_ts);
 
         Ok(results)
@@ -1032,14 +1053,14 @@ pub fn build_store() -> anyhow::Result<Store> {
     }
     let initial_file_size = 4096; // 4KB initial size for all files
     eprintln!("[DEBUG] build_store: About to call StorageManager::open()...");
-    let mut storage_manager = StorageManager::open(
+    let storage_manager = Arc::new(StorageManager::open(
         &base_path,
         initial_file_size,
         initial_file_size,
         initial_file_size,
         initial_file_size,
-    )?;
-    eprintln!("[DEBUG] build_store: StorageManager::open() completed, storage_manager assigned");
+    )?);
+    eprintln!("[DEBUG] build_store: StorageManager::open() completed, storage_manager Arc-wrapped");
 
     // Initialize Octree with appropriate bounds (larger than our test data)
     eprintln!("[DEBUG] build_store: Creating octree bounds...");
@@ -1051,30 +1072,23 @@ pub fn build_store() -> anyhow::Result<Store> {
     let mut octree = Octree::new(octree_bounds); // Start with an empty Octree
     eprintln!("[DEBUG] build_store: Octree created successfully");
 
-    // TODO: Full MVCC coordinator mode registration requires StorageManager refactoring to Arc
-    // For now, coordinator is None - integration tests use mock coordinator
-    // All 5 modes implement MvccModeCoordinator trait successfully ✅
-    let mvcc_coordinator = None;
-
-    // Future mode registration (blocked by StorageManager Arc refactoring):
-    /*
+    // MVCC coordinator mode registration (enabled after Arc<StorageManager> refactor) ✅
     let epoch_manager = Arc::new(crate::concurrency::epoch::EpochManager::new());
-    let storage_arc = Arc::new(storage_manager);  // Requires StorageManager to be Arc-wrapped
-    let coordinator = Arc::new(MvccCoordinator::new(storage_arc)?);
+    let coordinator = Arc::new(crate::acceleration::mvcc_coordinator::MvccCoordinator::new(storage_manager.clone())?);
 
-    let rcu_mvcc = Arc::new(RcusiMvcc::new(octree.clone(), epoch_manager.clone()));
-    let ad_mvcc = Arc::new(AdMvcc::new(epoch_manager.clone(), octree_bounds));
-    let lsts_mvcc = Arc::new(LstsMvcc::new(1000, octree_bounds, epoch_manager.clone()));
-    let scrdt_mvcc = Arc::new(ScrdtMvcc::new("replica0".to_string(), octree_bounds, epoch_manager.clone()));
-    let tuple_mvcc = Arc::new(TupleMvcc::new(epoch_manager.clone()));
+    let rcu_mvcc = Arc::new(crate::acceleration::rcu_si::RcusiMvcc::new(octree.clone(), epoch_manager.clone()));
+    let ad_mvcc = Arc::new(crate::acceleration::ad_mvcc::AdMvcc::new(epoch_manager.clone(), octree_bounds));
+    let lsts_mvcc = Arc::new(crate::acceleration::lsts_mvcc::LstsMvcc::new(1000, octree_bounds, epoch_manager.clone()));
+    let scrdt_mvcc = Arc::new(crate::acceleration::scrdt_mvcc::ScrdtMvcc::new("replica0".to_string(), octree_bounds, epoch_manager.clone()));
+    let tuple_mvcc = Arc::new(crate::acceleration::tuple_mvcc::TupleMvcc::new(epoch_manager.clone()));
 
-    coordinator.register_mode(MvccMode::ReadCopyUpdate, rcu_mvcc)?;
-    coordinator.register_mode(MvccMode::AnchorDelta, ad_mvcc)?;
-    coordinator.register_mode(MvccMode::LogTemporal, lsts_mvcc)?;
-    coordinator.register_mode(MvccMode::SpatialCRDT, scrdt_mvcc)?;
-    coordinator.register_mode(MvccMode::Tuple, tuple_mvcc)?;
+    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::ReadCopyUpdate, rcu_mvcc)?;
+    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::AnchorDelta, ad_mvcc)?;
+    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::LogTemporal, lsts_mvcc.clone())?;
+    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::SpatialCRDT, scrdt_mvcc)?;
+    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::Tuple, tuple_mvcc)?;
     let mvcc_coordinator = Some(coordinator);
-    */
+    let lsts_mvcc_ref = Some(lsts_mvcc);  // Store reference for direct O(log N) queries
 
     // Initialize NodeStore, EdgeStore
     let mut node_store = NodeStore::new();
@@ -1172,13 +1186,14 @@ pub fn build_store() -> anyhow::Result<Store> {
 
     eprintln!("[DEBUG] build_store: About to construct and return Store struct...");
     let store = Store {
-        storage_manager: Arc::new(storage_manager),  // ✅ Wrap in Arc for LSTS
+        storage_manager,  // ✅ Already Arc-wrapped for LSTS
         node_store,
         edge_store,
         octree, // Using Octree instead of RTree
         #[cfg(feature = "rocm-acceleration")]
         gpu_backend,
         mvcc_coordinator,
+        lsts_mvcc: lsts_mvcc_ref,  // ✅ Direct LSTS reference for O(log N) queries
     };
     eprintln!("[DEBUG] build_store: Store struct constructed, returning...");
     Ok(store)

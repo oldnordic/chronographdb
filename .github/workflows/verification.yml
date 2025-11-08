@@ -96,6 +96,14 @@ jobs:
       - name: Run temporal query tests (Phase B Month 1)
         run: cargo test --test temporal_query_basic --features queries-temporal -- --nocapture
 
+      - name: Run LSTS query benchmarks (sanity check)
+        run: cargo bench --bench temporal_query_scaling -- 100_versions
+
+      - name: Verify LSTS infrastructure (Phase B Month 2)
+        run: |
+          cargo check --features queries-temporal
+          cargo clippy --features queries-temporal -- -D warnings
+
   spatial-joins:
     runs-on: ubuntu-latest
     steps:
