@@ -99,6 +99,9 @@ gpu-acceleration = ["ash", "gpu-allocator", "shaderc"]
 # AMD ROCm acceleration (requires ROCm runtime)
 rocm-acceleration = []
 
+# Phase B: Temporal query operators (Month 1)
+queries-temporal = []
+
 default = []
 
 [[bench]]
