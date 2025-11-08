@@ -795,6 +795,159 @@ impl TemporalQueryEngine for Store {
     }
 }
 
+// ============================================================================
+// Spatial Join Engine Implementation (Phase B Month 1 Week 3)
+// ============================================================================
+
+use crate::engine::spatial::{SpatialJoinEngine, SpatialJoinResult};
+
+impl SpatialJoinEngine for Store {
+    /// Naive O(N × M) distance join implementation
+    ///
+    /// **Algorithm:**
+    /// 1. For each source_id, get valid EntityVersion at timestamp
+    /// 2. For each candidate_id, get valid EntityVersion at timestamp
+    /// 3. Compute Euclidean distance between all pairs
+    /// 4. Filter pairs where distance <= max_distance
+    /// 5. Return results with distances
+    ///
+    /// **Complexity:** O(|source| × |candidate|)
+    /// **Future Optimization:** Dual-octree traversal for O(|source| log |candidate|)
+    fn spatial_join_distance(
+        &self,
+        source_ids: Vec<u64>,
+        candidate_ids: Vec<u64>,
+        max_distance: f32,
+        timestamp: u64,
+    ) -> anyhow::Result<Vec<SpatialJoinResult>> {
+        let mut results = Vec::new();
+
+        // Get all valid source entities at timestamp
+        let mut source_entities = Vec::new();
+        for source_id in source_ids {
+            // Query single version at exact timestamp
+            // Note: For simplicity, we look for entity with begin_ts <= timestamp
+            // In full MVCC, would need range query with end_ts check
+            if let Ok(node) = self.storage_manager.get_node_record(source_id) {
+                // Filter by MVCC visibility and temporal validity
+                if node.visibility == VERSION_COMMITTED
+                    && node.begin_ts <= timestamp
+                    && (node.end_ts == 0 || node.end_ts > timestamp)
+                {
+                    source_entities.push(EntityVersion::from(node));
+                }
+            }
+        }
+
+        // Get all valid candidate entities at timestamp
+        let mut candidate_entities = Vec::new();
+        for candidate_id in candidate_ids {
+            if let Ok(node) = self.storage_manager.get_node_record(candidate_id) {
+                // Filter by MVCC visibility and temporal validity
+                if node.visibility == VERSION_COMMITTED
+                    && node.begin_ts <= timestamp
+                    && (node.end_ts == 0 || node.end_ts > timestamp)
+                {
+                    candidate_entities.push(EntityVersion::from(node));
+                }
+            }
+        }
+
+        // Naive O(N × M) double iteration
+        for left in &source_entities {
+            for right in &candidate_entities {
+                // Skip self-joins (same entity ID)
+                if left.id == right.id {
+                    continue;
+                }
+
+                // Compute Euclidean distance
+                let distance = left.position.distance(right.position);
+
+                // Filter by distance threshold
+                if distance <= max_distance {
+                    results.push(SpatialJoinResult {
+                        left: left.clone(),
+                        right: right.clone(),
+                        distance: Some(distance),
+                    });
+                }
+            }
+        }
+
+        Ok(results)
+    }
+
+    /// Naive O(N × M) intersect join implementation
+    ///
+    /// **Algorithm:**
+    /// 1. Find all entities inside query_bbox using octree spatial query
+    /// 2. For each candidate_id, get valid EntityVersion at timestamp
+    /// 3. Check if candidate's point is inside query_bbox
+    /// 4. Return pairs (bbox_entity, candidate) where both intersect
+    ///
+    /// **Complexity:** O(N) for octree query + O(M) for candidate check
+    /// **Future Optimization:** Dual-octree traversal for hierarchical pruning
+    fn spatial_join_intersect(
+        &self,
+        query_bbox: &crate::spatial::octree::BoundingBox,
+        candidate_ids: Vec<u64>,
+        timestamp: u64,
+    ) -> anyhow::Result<Vec<SpatialJoinResult>> {
+        let mut results = Vec::new();
+
+        // 1. Spatial query: Find all entities inside query_bbox using octree
+        let spatial_candidates = self.octree.query_aabb(query_bbox);
+
+        // Filter spatial candidates by timestamp and MVCC visibility
+        let mut bbox_entities = Vec::new();
+        for point in spatial_candidates {
+            if let Ok(node) = self.storage_manager.get_node_record(point.id) {
+                if node.visibility == VERSION_COMMITTED
+                    && node.begin_ts <= timestamp
+                    && (node.end_ts == 0 || node.end_ts > timestamp)
+                {
+                    bbox_entities.push(EntityVersion::from(node));
+                }
+            }
+        }
+
+        // 2. Check each candidate for intersection
+        for candidate_id in candidate_ids {
+            if let Ok(node) = self.storage_manager.get_node_record(candidate_id) {
+                if node.visibility == VERSION_COMMITTED
+                    && node.begin_ts <= timestamp
+                    && (node.end_ts == 0 || node.end_ts > timestamp)
+                {
+                    let candidate = EntityVersion::from(node);
+
+                    // Check if candidate is inside query_bbox
+                    if candidate.position.x >= query_bbox.min.x
+                        && candidate.position.x <= query_bbox.max.x
+                        && candidate.position.y >= query_bbox.min.y
+                        && candidate.position.y <= query_bbox.max.y
+                        && candidate.position.z >= query_bbox.min.z
+                        && candidate.position.z <= query_bbox.max.z
+                    {
+                        // Pair with all bbox_entities (symmetric join)
+                        for left in &bbox_entities {
+                            if left.id != candidate.id {
+                                results.push(SpatialJoinResult {
+                                    left: left.clone(),
+                                    right: candidate.clone(),
+                                    distance: None,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(results)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct OrderedF32(f32);
 impl PartialEq for OrderedF32 {

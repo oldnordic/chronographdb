@@ -99,8 +99,11 @@ gpu-acceleration = ["ash", "gpu-allocator", "shaderc"]
 # AMD ROCm acceleration (requires ROCm runtime)
 rocm-acceleration = []
 
-# Phase B: Temporal query operators (Month 1)
+# Phase B: Temporal query operators (Month 1 Week 2)
 queries-temporal = []
+
+# Phase B: Spatial join operators (Month 1 Week 3)
+spatial-joins = []
 
 default = []
 
