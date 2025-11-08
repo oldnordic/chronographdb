@@ -1661,7 +1661,7 @@
         "id": 61,
         "title": "Phase 4: Comprehensive Crash Recovery Test Suite - Concurrent Scenarios",
         "description": "Test concurrent transaction crashes: 2 txs with 1 commit before crash, 10 concurrent txs during commit storm, interleaved commits and aborts.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -1678,19 +1678,19 @@
           {
             "id": 1,
             "description": "Test 2 transactions, 1 commits before crash",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 2,
             "description": "Test 10 concurrent transactions, crash during commit storm",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 5
           },
           {
             "id": 3,
             "description": "Test interleaved commits and aborts with crash",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 5
           }
         ]
@@ -1699,7 +1699,7 @@
         "id": 62,
         "title": "Phase 4: Crash Recovery Data Integrity Tests",
         "description": "Verify committed transaction data survives crash. Verify uncommitted transaction data absent after recovery. Verify no phantom reads. Verify no lost updates.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "critical",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -2106,7 +2106,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T13:54:06.629Z"
+      "updated": "2025-11-08T14:11:50.292Z"
     }
   }
 }
