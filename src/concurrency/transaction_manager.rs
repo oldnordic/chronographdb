@@ -326,11 +326,12 @@ impl TransactionManager {
 
             let other_meta = other_metadata.read();
 
-            // Check transactions that are COMMITTING or COMMITTED
+            // Check transactions that are COMMITTING
             // Active transactions are allowed to proceed (first-come-first-served)
+            // Committed transactions are ignored (they finished before us and should be removed from active_transactions)
             match other_meta.status {
-                TransactionStatus::Committing | TransactionStatus::Committed => {
-                    // Another transaction is committing or already committed - check for conflicts
+                TransactionStatus::Committing => {
+                    // Another transaction is currently committing - check for conflicts
                     if write_set.conflicts_with(&other_meta.write_set) {
                         return Err(TransactionError::ValidationFailed(format!(
                             "Transaction {:?} conflicts with transaction {:?} (status: {:?})",
@@ -339,9 +340,12 @@ impl TransactionManager {
                         .into());
                     }
                 }
+                TransactionStatus::Committed => {
+                    // Already committed - no conflict (they finished before us)
+                }
                 TransactionStatus::Active => {
                     // Other transaction is still active - no conflict
-                    // (we'll commit first, and they'll see us as Committing/Committed)
+                    // (we'll commit first, and they'll see us as Committing)
                 }
                 TransactionStatus::Aborted => {
                     // Aborted transactions don't cause conflicts
@@ -1305,7 +1309,8 @@ mod tests {
             tx_id: 0,
             visibility: 1,
             _padding: [0; 7],
-        }).unwrap();
+        })
+        .unwrap();
 
         tx2.create_node(NodeRec {
             id: 1,
@@ -1321,7 +1326,8 @@ mod tests {
             tx_id: 0,
             visibility: 1,
             _padding: [0; 7],
-        }).unwrap();
+        })
+        .unwrap();
 
         // First commit should succeed
         match tx1.commit() {
