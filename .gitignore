@@ -33,3 +33,4 @@ Cargo.lock
 *.profraw
 *.profdata
 lcov.info
+.cargo_local/

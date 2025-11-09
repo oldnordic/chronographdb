@@ -33,16 +33,22 @@ impl BoundingBox {
 
     /// Check if a point is contained within this bounding box.
     pub fn contains(&self, point: Vec3) -> bool {
-        point.x >= self.min.x && point.x <= self.max.x &&
-        point.y >= self.min.y && point.y <= self.max.y &&
-        point.z >= self.min.z && point.z <= self.max.z
+        point.x >= self.min.x
+            && point.x <= self.max.x
+            && point.y >= self.min.y
+            && point.y <= self.max.y
+            && point.z >= self.min.z
+            && point.z <= self.max.z
     }
 
     /// Check if this bounding box intersects with another bounding box.
     pub fn intersects(&self, other: &BoundingBox) -> bool {
-        self.min.x <= other.max.x && self.max.x >= other.min.x &&
-        self.min.y <= other.max.y && self.max.y >= other.min.y &&
-        self.min.z <= other.max.z && self.max.z >= other.min.z
+        self.min.x <= other.max.x
+            && self.max.x >= other.min.x
+            && self.min.y <= other.max.y
+            && self.max.y >= other.min.y
+            && self.min.z <= other.max.z
+            && self.max.z >= other.min.z
     }
 
     /// Calculate the center of this bounding box.
@@ -60,7 +66,7 @@ impl BoundingBox {
         let center = self.center();
         // Calculate half-size of this bounding box
         let _half_size = (self.max - self.min) * 0.5;
-        
+
         [
             // Bottom octants (z < center.z)
             BoundingBox::new(self.min, center), // Bottom-front-left
@@ -76,7 +82,6 @@ impl BoundingBox {
                 Vec3::new(center.x, center.y, self.min.z),
                 Vec3::new(self.max.x, self.max.y, center.z),
             ), // Bottom-back-right
-            
             // Top octants (z >= center.z)
             BoundingBox::new(
                 Vec3::new(self.min.x, self.min.y, center.z),
@@ -100,16 +105,16 @@ impl BoundingBox {
 pub struct OctreeNode {
     /// The bounding box that defines this node's spatial extent.
     pub bounds: BoundingBox,
-    
+
     /// The depth of this node in the octree (0 for root).
     pub depth: u32,
-    
+
     /// The nodes contained directly in this octant (if this is a leaf).
     pub nodes: Vec<NodePoint>,
-    
+
     /// Child octants (if this node has been subdivided).
     pub children: Option<[Box<OctreeNode>; 8]>,
-    
+
     /// Flag indicating if this node has been subdivided.
     pub is_subdivided: bool,
 }
@@ -157,10 +162,10 @@ impl OctreeNode {
                 self.nodes.push(node);
                 return true;
             }
-            
+
             // Otherwise, subdivide and redistribute existing nodes
             self.subdivide();
-            
+
             // Redistribute existing nodes to children
             let mut i = 0;
             while i < self.nodes.len() {
@@ -173,7 +178,7 @@ impl OctreeNode {
                 }
             }
         }
-        
+
         // Insert the new node into the appropriate child
         self.insert_into_children(node)
     }
@@ -182,7 +187,7 @@ impl OctreeNode {
     fn subdivide(&mut self) {
         let child_bounds = self.bounds.subdivide();
         let child_depth = self.depth + 1;
-        
+
         let children = [
             Box::new(OctreeNode::new(child_bounds[0], child_depth)),
             Box::new(OctreeNode::new(child_bounds[1], child_depth)),
@@ -193,7 +198,7 @@ impl OctreeNode {
             Box::new(OctreeNode::new(child_bounds[6], child_depth)),
             Box::new(OctreeNode::new(child_bounds[7], child_depth)),
         ];
-        
+
         self.children = Some(children);
         self.is_subdivided = true;
     }
@@ -246,7 +251,7 @@ impl OctreeNode {
         let closest_y = center.y.clamp(self.bounds.min.y, self.bounds.max.y);
         let closest_z = center.z.clamp(self.bounds.min.z, self.bounds.max.z);
         let closest_point = Vec3::new(closest_x, closest_y, closest_z);
-        
+
         // Check if the closest point is within the sphere
         let distance_sq = (closest_point - center).length_squared();
         distance_sq <= radius * radius
@@ -303,7 +308,7 @@ impl OctreeNode {
 pub struct Octree {
     /// The root node of the octree.
     root: OctreeNode,
-    
+
     /// The total number of nodes in the octree.
     node_count: usize,
 }
@@ -329,18 +334,18 @@ impl Octree {
         // Calculate bounds that encompass all nodes with padding
         let mut min = Vec3::new(nodes[0].x, nodes[0].y, nodes[0].z);
         let mut max = min;
-        
+
         for node in nodes {
             let pos = Vec3::new(node.x, node.y, node.z);
             min = min.min(pos);
             max = max.max(pos);
         }
-        
+
         // Add 10% padding
         let size = max - min;
         let padding = size * 0.1;
         let bounds = BoundingBox::new(min - padding, max + padding);
-        
+
         let mut octree = Self::new(bounds);
         for &node in nodes {
             octree.insert(node);
@@ -369,7 +374,11 @@ impl Octree {
     }
 
     /// Find all nodes within a distance from a given point.
-    pub fn locate_within_distance(&self, center: NodePoint, distance_squared: f32) -> impl Iterator<Item = NodePoint> {
+    pub fn locate_within_distance(
+        &self,
+        center: NodePoint,
+        distance_squared: f32,
+    ) -> impl Iterator<Item = NodePoint> {
         let center_vec = Vec3::new(center.x, center.y, center.z);
         let radius = distance_squared.sqrt();
         self.query_sphere(center_vec, radius).into_iter()
@@ -384,9 +393,10 @@ impl Octree {
         let center = bounds.center();
         let size = bounds.size();
         let radius = size.length() * 0.5; // Conservative estimate
-        
+
         let candidates = self.query_sphere(center, radius);
-        candidates.into_iter()
+        candidates
+            .into_iter()
             .filter(|node| {
                 let pos = Vec3::new(node.x, node.y, node.z);
                 bounds.contains(pos)
@@ -424,10 +434,10 @@ impl Octree {
 pub struct OctreeStats {
     /// Total number of nodes in the octree.
     pub node_count: usize,
-    
+
     /// Total number of leaf nodes in the octree.
     pub leaf_count: usize,
-    
+
     /// Maximum depth of any node in the octree.
     pub max_depth: u32,
 }
@@ -441,24 +451,21 @@ mod tests {
         let min = Vec3::new(-1.0, -2.0, -3.0);
         let max = Vec3::new(1.0, 2.0, 3.0);
         let bbox = BoundingBox::new(min, max);
-        
+
         assert_eq!(bbox.min, min);
         assert_eq!(bbox.max, max);
     }
 
     #[test]
     fn test_bounding_box_contains() {
-        let bbox = BoundingBox::new(
-            Vec3::new(-1.0, -1.0, -1.0),
-            Vec3::new(1.0, 1.0, 1.0),
-        );
-        
+        let bbox = BoundingBox::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
+
         // Points inside
         assert!(bbox.contains(Vec3::ZERO));
         assert!(bbox.contains(Vec3::new(0.5, 0.5, 0.5)));
         assert!(bbox.contains(Vec3::new(-1.0, -1.0, -1.0))); // On boundary
-        assert!(bbox.contains(Vec3::new(1.0, 1.0, 1.0)));   // On boundary
-        
+        assert!(bbox.contains(Vec3::new(1.0, 1.0, 1.0))); // On boundary
+
         // Points outside
         assert!(!bbox.contains(Vec3::new(2.0, 0.0, 0.0)));
         assert!(!bbox.contains(Vec3::new(0.0, 2.0, 0.0)));
@@ -467,49 +474,34 @@ mod tests {
 
     #[test]
     fn test_bounding_box_intersects() {
-        let bbox1 = BoundingBox::new(
-            Vec3::new(-1.0, -1.0, -1.0),
-            Vec3::new(1.0, 1.0, 1.0),
-        );
-        
-        let bbox2 = BoundingBox::new(
-            Vec3::new(0.5, 0.5, 0.5),
-            Vec3::new(2.0, 2.0, 2.0),
-        );
-        
-        let bbox3 = BoundingBox::new(
-            Vec3::new(2.0, 2.0, 2.0),
-            Vec3::new(3.0, 3.0, 3.0),
-        );
-        
+        let bbox1 = BoundingBox::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
+
+        let bbox2 = BoundingBox::new(Vec3::new(0.5, 0.5, 0.5), Vec3::new(2.0, 2.0, 2.0));
+
+        let bbox3 = BoundingBox::new(Vec3::new(2.0, 2.0, 2.0), Vec3::new(3.0, 3.0, 3.0));
+
         // Intersecting boxes
         assert!(bbox1.intersects(&bbox2));
-        
+
         // Non-intersecting boxes
         assert!(!bbox1.intersects(&bbox3));
     }
 
     #[test]
     fn test_bounding_box_center_and_size() {
-        let bbox = BoundingBox::new(
-            Vec3::new(-2.0, -1.0, 0.0),
-            Vec3::new(2.0, 3.0, 4.0),
-        );
-        
+        let bbox = BoundingBox::new(Vec3::new(-2.0, -1.0, 0.0), Vec3::new(2.0, 3.0, 4.0));
+
         assert_eq!(bbox.center(), Vec3::new(0.0, 1.0, 2.0));
         assert_eq!(bbox.size(), Vec3::new(4.0, 4.0, 4.0));
     }
 
     #[test]
     fn test_bounding_box_subdivide() {
-        let bbox = BoundingBox::new(
-            Vec3::new(-2.0, -2.0, -2.0),
-            Vec3::new(2.0, 2.0, 2.0),
-        );
-        
+        let bbox = BoundingBox::new(Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0));
+
         let octants = bbox.subdivide();
         assert_eq!(octants.len(), 8);
-        
+
         // Check that all octants are within the original bounds
         for octant in &octants {
             assert!(octant.min.x >= bbox.min.x);
@@ -519,10 +511,10 @@ mod tests {
             assert!(octant.max.y <= bbox.max.y);
             assert!(octant.max.z <= bbox.max.z);
         }
-        
+
         // Check that octants don't overlap (except at boundaries)
         for i in 0..8 {
-            for j in (i+1)..8 {
+            for j in (i + 1)..8 {
                 // They should only intersect at boundaries
                 if octants[i].intersects(&octants[j]) {
                     let intersection = BoundingBox::new(
@@ -541,7 +533,7 @@ mod tests {
     fn test_octree_node_creation() {
         let bounds = BoundingBox::new(Vec3::ZERO, Vec3::ONE);
         let node = OctreeNode::new(bounds, 0);
-        
+
         assert_eq!(node.bounds, bounds);
         assert_eq!(node.depth, 0);
         assert!(node.is_leaf());
@@ -553,10 +545,10 @@ mod tests {
     fn test_octree_node_capacity() {
         let bounds = BoundingBox::new(Vec3::ZERO, Vec3::ONE);
         let node = OctreeNode::new(bounds, 0);
-        
+
         // Root node should have capacity of 8
         assert_eq!(node.capacity(), 8);
-        
+
         // Deeper nodes should have higher capacity
         let deep_node = OctreeNode::new(bounds, 5);
         assert_eq!(deep_node.capacity(), 18); // 8 + 5*2 = 18
@@ -566,7 +558,7 @@ mod tests {
     fn test_octree_creation() {
         let bounds = BoundingBox::new(Vec3::ZERO, Vec3::ONE);
         let octree = Octree::new(bounds);
-        
+
         assert_eq!(octree.len(), 0);
         assert!(octree.is_empty());
     }
@@ -574,13 +566,28 @@ mod tests {
     #[test]
     fn test_octree_from_nodes() {
         let nodes = vec![
-            NodePoint { id: 1, x: 0.0, y: 0.0, z: 0.0 },
-            NodePoint { id: 2, x: 1.0, y: 1.0, z: 1.0 },
-            NodePoint { id: 3, x: -1.0, y: -1.0, z: -1.0 },
+            NodePoint {
+                id: 1,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            NodePoint {
+                id: 2,
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+            NodePoint {
+                id: 3,
+                x: -1.0,
+                y: -1.0,
+                z: -1.0,
+            },
         ];
-        
+
         let octree = Octree::from_nodes(&nodes);
-        
+
         assert_eq!(octree.len(), 3);
         assert!(!octree.is_empty());
     }
@@ -591,18 +598,33 @@ mod tests {
             Vec3::new(-10.0, -10.0, -10.0),
             Vec3::new(10.0, 10.0, 10.0),
         ));
-        
+
         // Insert some nodes
-        let node1 = NodePoint { id: 1, x: 1.0, y: 1.0, z: 1.0 };
-        let node2 = NodePoint { id: 2, x: -2.0, y: -2.0, z: -2.0 };
-        let node3 = NodePoint { id: 3, x: 5.0, y: 5.0, z: 5.0 };
-        
+        let node1 = NodePoint {
+            id: 1,
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+        };
+        let node2 = NodePoint {
+            id: 2,
+            x: -2.0,
+            y: -2.0,
+            z: -2.0,
+        };
+        let node3 = NodePoint {
+            id: 3,
+            x: 5.0,
+            y: 5.0,
+            z: 5.0,
+        };
+
         assert!(octree.insert(node1));
         assert!(octree.insert(node2));
         assert!(octree.insert(node3));
-        
+
         assert_eq!(octree.len(), 3);
-        
+
         // Query nodes in a sphere around the origin
         let results = octree.query_sphere(Vec3::ZERO, 3.0);
         println!("Results in radius 3.0: {:?}", results);
@@ -610,7 +632,7 @@ mod tests {
         // node2 (-2,-2,-2) distance = sqrt(12) ≈ 3.46 > 3.0 ✗
         // For now, let's just check that we get the right count
         assert_eq!(results.len(), 1); // Only node1 should be within radius 3.0
-        
+
         // Query nodes in a larger sphere
         let results = octree.query_sphere(Vec3::ZERO, 10.0);
         println!("Results in radius 10.0: {:?}", results);
@@ -623,18 +645,28 @@ mod tests {
             Vec3::new(-10.0, -10.0, -10.0),
             Vec3::new(10.0, 10.0, 10.0),
         ));
-        
+
         // Try to insert a node outside bounds
-        let out_of_bounds_node = NodePoint { id: 1, x: 15.0, y: 15.0, z: 15.0 };
+        let out_of_bounds_node = NodePoint {
+            id: 1,
+            x: 15.0,
+            y: 15.0,
+            z: 15.0,
+        };
         assert!(!octree.insert(out_of_bounds_node));
-        
+
         // Verify octree is still empty
         assert_eq!(octree.len(), 0);
-        
+
         // Insert a node within bounds
-        let in_bounds_node = NodePoint { id: 2, x: 5.0, y: 5.0, z: 5.0 };
+        let in_bounds_node = NodePoint {
+            id: 2,
+            x: 5.0,
+            y: 5.0,
+            z: 5.0,
+        };
         assert!(octree.insert(in_bounds_node));
-        
+
         // Verify octree now has one node
         assert_eq!(octree.len(), 1);
     }

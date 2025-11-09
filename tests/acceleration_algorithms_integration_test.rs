@@ -3,20 +3,25 @@
 //! Tests real implementations of A* pathfinding, BFS k-hop neighborhood,
 //! and k-NN search with actual node/edge data.
 
-use geographdb_prototype::acceleration::{GpuAccelerator, GpuGraphOps, GpuGeometricOps};
-use geographdb_prototype::storage::data_structures::{NodeRec, EdgeRec};
+use geographdb_prototype::acceleration::{GpuAccelerator, GpuGeometricOps, GpuGraphOps};
+use geographdb_prototype::storage::data_structures::{EdgeRec, NodeRec};
 use glam::Vec3;
 
 fn create_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -27,6 +32,9 @@ fn create_edge(dst: u64, weight: f32) -> EdgeRec {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -76,8 +84,14 @@ fn test_a_star_pathfinding_no_path() {
     assert!(path.is_ok(), "Should handle no path gracefully");
     let path = path.unwrap();
 
-    println!("✅ A* correctly returns empty path when disconnected: {:?}", path);
-    assert!(path.is_empty() || path.len() == 1, "Should return empty or single node");
+    println!(
+        "✅ A* correctly returns empty path when disconnected: {:?}",
+        path
+    );
+    assert!(
+        path.is_empty() || path.len() == 1,
+        "Should return empty or single node"
+    );
 }
 
 #[test]
@@ -112,7 +126,11 @@ fn test_a_star_pathfinding_complex_graph() {
     assert!(path.is_ok());
     let path = path.unwrap();
 
-    println!("✅ A* found path in complex graph: {:?} (length: {})", path, path.len());
+    println!(
+        "✅ A* found path in complex graph: {:?} (length: {})",
+        path,
+        path.len()
+    );
     assert!(path.len() >= 2, "Should find a path");
     assert_eq!(path[0], 0);
     assert_eq!(path[path.len() - 1], 5);
@@ -166,7 +184,11 @@ fn test_k_hop_neighborhood_two_hops() {
     assert!(neighbors.is_ok());
     let neighbors = neighbors.unwrap();
 
-    println!("✅ k-hop (k=2) neighborhood: {:?} (found {} nodes)", neighbors, neighbors.len());
+    println!(
+        "✅ k-hop (k=2) neighborhood: {:?} (found {} nodes)",
+        neighbors,
+        neighbors.len()
+    );
     assert!(neighbors.contains(&0), "Should include start node");
     assert!(neighbors.len() >= 1, "Should find at least start node");
 }
@@ -188,7 +210,11 @@ fn test_k_hop_neighborhood_isolated_node() {
     let neighbors = neighbors.unwrap();
 
     println!("✅ k-hop with isolated node: {:?}", neighbors);
-    assert_eq!(neighbors.len(), 1, "Isolated node should only return itself");
+    assert_eq!(
+        neighbors.len(),
+        1,
+        "Isolated node should only return itself"
+    );
     assert_eq!(neighbors[0], 0);
 }
 
@@ -199,9 +225,9 @@ fn test_knn_search_finds_nearest() {
     let center = Vec3::new(0.0, 0.0, 0.0);
 
     let candidates = vec![
-        create_node(0, 1.0, 0.0, 0.0),   // Distance: 1.0
-        create_node(1, 0.0, 2.0, 0.0),   // Distance: 2.0
-        create_node(2, 0.0, 0.0, 3.0),   // Distance: 3.0
+        create_node(0, 1.0, 0.0, 0.0),    // Distance: 1.0
+        create_node(1, 0.0, 2.0, 0.0),    // Distance: 2.0
+        create_node(2, 0.0, 0.0, 3.0),    // Distance: 3.0
         create_node(3, 10.0, 10.0, 10.0), // Distance: ~17.3
     ];
 
@@ -214,7 +240,10 @@ fn test_knn_search_finds_nearest() {
     assert_eq!(nearest.len(), 2, "Should return exactly k=2 neighbors");
     assert!(nearest.contains(&0), "Should include closest node (id=0)");
     assert!(nearest.contains(&1), "Should include second closest (id=1)");
-    assert!(!nearest.contains(&3), "Should NOT include farthest node (id=3)");
+    assert!(
+        !nearest.contains(&3),
+        "Should NOT include farthest node (id=3)"
+    );
 }
 
 #[test]
@@ -223,10 +252,7 @@ fn test_knn_search_k_larger_than_candidates() {
 
     let center = Vec3::new(0.0, 0.0, 0.0);
 
-    let candidates = vec![
-        create_node(0, 1.0, 0.0, 0.0),
-        create_node(1, 2.0, 0.0, 0.0),
-    ];
+    let candidates = vec![create_node(0, 1.0, 0.0, 0.0), create_node(1, 2.0, 0.0, 0.0)];
 
     let nearest = accelerator.gpu_knn_search(center, 10, &candidates);
 
@@ -244,11 +270,11 @@ fn test_knn_search_spatial_accuracy() {
     let center = Vec3::new(5.0, 5.0, 5.0);
 
     let candidates = vec![
-        create_node(0, 5.0, 5.0, 5.0),   // Distance: 0.0 (exact match)
-        create_node(1, 6.0, 5.0, 5.0),   // Distance: 1.0
-        create_node(2, 5.0, 7.0, 5.0),   // Distance: 2.0
-        create_node(3, 8.0, 8.0, 8.0),   // Distance: ~5.2
-        create_node(4, 0.0, 0.0, 0.0),   // Distance: ~8.7
+        create_node(0, 5.0, 5.0, 5.0), // Distance: 0.0 (exact match)
+        create_node(1, 6.0, 5.0, 5.0), // Distance: 1.0
+        create_node(2, 5.0, 7.0, 5.0), // Distance: 2.0
+        create_node(3, 8.0, 8.0, 8.0), // Distance: ~5.2
+        create_node(4, 0.0, 0.0, 0.0), // Distance: ~8.7
     ];
 
     let nearest = accelerator.gpu_knn_search(center, 3, &candidates);
@@ -289,15 +315,9 @@ fn test_morton_encoding() {
 fn test_batch_distance_calculation() {
     let accelerator = GpuAccelerator::new_cpu_only();
 
-    let points_a = vec![
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(1.0, 0.0, 0.0),
-    ];
+    let points_a = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)];
 
-    let points_b = vec![
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(1.0, 1.0, 0.0),
-    ];
+    let points_b = vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0)];
 
     let distances = accelerator.gpu_batch_distances(&points_a, &points_b);
 
@@ -306,6 +326,12 @@ fn test_batch_distance_calculation() {
 
     println!("✅ Batch distances: {:?}", distances);
     assert_eq!(distances.len(), 2);
-    assert!((distances[0] - 1.0).abs() < 0.001, "First distance should be 1.0");
-    assert!((distances[1] - 1.0).abs() < 0.001, "Second distance should be 1.0");
+    assert!(
+        (distances[0] - 1.0).abs() < 0.001,
+        "First distance should be 1.0"
+    );
+    assert!(
+        (distances[1] - 1.0).abs() < 0.001,
+        "Second distance should be 1.0"
+    );
 }

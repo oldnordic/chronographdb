@@ -3,27 +3,32 @@
 //! These tests verify system behavior under heavy concurrent load
 //! with thousands of concurrent transactions and operations.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::concurrency::garbage_collector::{GarbageCollector, GcConfig};
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::NodeRec;
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::thread;
-use std::sync::atomic::{AtomicUsize, AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -41,7 +46,13 @@ fn test_1000_sequential_transactions() {
     // Run 1000 sequential transactions
     for i in 0..1000 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32 * 2.0, i as f32 * 3.0)).unwrap();
+        tx.create_node(create_test_node(
+            i,
+            i as f32,
+            i as f32 * 2.0,
+            i as f32 * 3.0,
+        ))
+        .unwrap();
         tx.commit().unwrap();
     }
 
@@ -70,7 +81,8 @@ fn test_100_concurrent_transactions() {
         let tx_mgr = Arc::clone(&tx_manager);
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             tx.commit().unwrap();
         });
         handles.push(handle);
@@ -127,7 +139,10 @@ fn test_high_contention_workload() {
     let successes = success_count.load(Ordering::Relaxed);
     let conflicts = conflict_count.load(Ordering::Relaxed);
 
-    println!("High contention: {} successes, {} conflicts", successes, conflicts);
+    println!(
+        "High contention: {} successes, {} conflicts",
+        successes, conflicts
+    );
 
     // Only one transaction should have succeeded
     assert_eq!(successes, 1);
@@ -146,7 +161,8 @@ fn test_mixed_read_write_workload() {
     // Pre-populate with some nodes
     for i in 0..10 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -157,7 +173,8 @@ fn test_mixed_read_write_workload() {
         let tx_mgr = Arc::clone(&tx_manager);
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             let _ = tx.commit();
         });
         handles.push(handle);
@@ -192,7 +209,10 @@ fn test_concurrent_gc_with_transactions() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage)));
+    let tx_manager = Arc::new(TransactionManager::new(
+        Arc::clone(&epoch_manager),
+        Arc::clone(&storage),
+    ));
     let gc = Arc::new(GarbageCollector::new(
         Arc::clone(&epoch_manager),
         Arc::clone(&storage),
@@ -223,7 +243,8 @@ fn test_concurrent_gc_with_transactions() {
         let tx_mgr = Arc::clone(&tx_manager);
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             let _ = tx.commit();
         });
         tx_handles.push(handle);
@@ -239,7 +260,10 @@ fn test_concurrent_gc_with_transactions() {
     gc_handle.join().unwrap();
 
     let stats = gc.statistics();
-    println!("GC ran {} cycles during concurrent transactions", stats.cycles_run);
+    println!(
+        "GC ran {} cycles during concurrent transactions",
+        stats.cycles_run
+    );
 }
 
 #[test]
@@ -259,7 +283,8 @@ fn test_long_running_transaction() {
 
             // Perform operations slowly
             for i in 0..10 {
-                tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+                tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                    .unwrap();
                 thread::sleep(Duration::from_millis(10));
             }
 
@@ -273,7 +298,8 @@ fn test_long_running_transaction() {
         let tx_mgr = Arc::clone(&tx_manager);
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             let _ = tx.commit();
         });
         short_handles.push(handle);
@@ -304,8 +330,9 @@ fn test_abort_storm() {
         let tx_mgr = Arc::clone(&tx_manager);
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
-            tx.abort().unwrap();  // Abort everything
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
+            tx.abort().unwrap(); // Abort everything
         });
         handles.push(handle);
     }
@@ -332,7 +359,8 @@ fn test_rapid_transaction_churn() {
     // Very rapid transaction creation and completion
     for i in 0..500 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
 
         if i % 100 == 0 {
@@ -352,7 +380,10 @@ fn test_memory_stability_under_load() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 32768, 32768, 32768, 32768).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
     let gc = Arc::new(GarbageCollector::new(
         epoch_manager,
         storage,
@@ -365,13 +396,16 @@ fn test_memory_stability_under_load() {
     // Run many transactions
     for i in 0..200 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
 
         if i % 50 == 0 {
             let stats = gc.statistics();
-            println!("After {} transactions: GC cycles = {}, reclaimed = {} nodes",
-                i, stats.cycles_run, stats.nodes_reclaimed);
+            println!(
+                "After {} transactions: GC cycles = {}, reclaimed = {} nodes",
+                i, stats.cycles_run, stats.nodes_reclaimed
+            );
         }
     }
 
@@ -380,8 +414,10 @@ fn test_memory_stability_under_load() {
     gc_handle.join().unwrap();
 
     let final_stats = gc.statistics();
-    println!("Final GC stats: {} cycles, {} nodes reclaimed",
-        final_stats.cycles_run, final_stats.nodes_reclaimed);
+    println!(
+        "Final GC stats: {} cycles, {} nodes reclaimed",
+        final_stats.cycles_run, final_stats.nodes_reclaimed
+    );
 }
 
 #[test]
@@ -398,10 +434,19 @@ fn test_bulk_operations() {
     // Single transaction with 1000 operations
     let mut tx = tx_manager.begin_transaction().unwrap();
     for i in 0..1000 {
-        tx.create_node(create_test_node(i, i as f32, i as f32 * 2.0, i as f32 * 3.0)).unwrap();
+        tx.create_node(create_test_node(
+            i,
+            i as f32,
+            i as f32 * 2.0,
+            i as f32 * 3.0,
+        ))
+        .unwrap();
     }
     tx.commit().unwrap();
 
     let elapsed = start.elapsed();
-    println!("Bulk operation (1000 nodes in 1 tx) completed in {:?}", elapsed);
+    println!(
+        "Bulk operation (1000 nodes in 1 tx) completed in {:?}",
+        elapsed
+    );
 }

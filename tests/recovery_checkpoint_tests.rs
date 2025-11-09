@@ -3,20 +3,27 @@
 //! These tests verify that the storage layer can correctly recover from
 //! crashes and checkpoints work as expected.
 
+use geographdb_prototype::storage::data_structures::{
+    EdgeRec, NodeRec, WalEntry, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_NODE_CREATE,
+};
 use geographdb_prototype::storage::manager::StorageManager;
-use geographdb_prototype::storage::data_structures::{NodeRec, EdgeRec, WalEntry, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_EDGE_CREATE};
 use std::path::PathBuf;
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -28,8 +35,12 @@ fn test_checkpoint_basic() {
     let storage = StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap();
 
     // Write some nodes
-    storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
-    storage.write_node_at(&create_test_node(2, 4.0, 5.0, 6.0)).unwrap();
+    storage
+        .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+        .unwrap();
+    storage
+        .write_node_at(&create_test_node(2, 4.0, 5.0, 6.0))
+        .unwrap();
 
     // Checkpoint should succeed
     assert!(storage.checkpoint().is_ok());
@@ -58,6 +69,8 @@ fn test_recovery_after_crash_with_wal() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0, // Added for Task 38 - auto-commit mode
+            lsn: 0,   // Added for Task 38
         };
 
         storage.append_wal_entry(&wal_entry).unwrap();
@@ -87,9 +100,15 @@ fn test_checkpoint_then_recovery() {
     {
         let storage = StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap();
 
-        storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
-        storage.write_node_at(&create_test_node(2, 4.0, 5.0, 6.0)).unwrap();
-        storage.write_node_at(&create_test_node(3, 7.0, 8.0, 9.0)).unwrap();
+        storage
+            .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+            .unwrap();
+        storage
+            .write_node_at(&create_test_node(2, 4.0, 5.0, 6.0))
+            .unwrap();
+        storage
+            .write_node_at(&create_test_node(3, 7.0, 8.0, 9.0))
+            .unwrap();
 
         storage.checkpoint().unwrap();
         storage.sync_all().unwrap();
@@ -117,15 +136,21 @@ fn test_multiple_checkpoints() {
     let storage = StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap();
 
     // First checkpoint
-    storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
+    storage
+        .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+        .unwrap();
     storage.checkpoint().unwrap();
 
     // Second checkpoint
-    storage.write_node_at(&create_test_node(2, 4.0, 5.0, 6.0)).unwrap();
+    storage
+        .write_node_at(&create_test_node(2, 4.0, 5.0, 6.0))
+        .unwrap();
     storage.checkpoint().unwrap();
 
     // Third checkpoint
-    storage.write_node_at(&create_test_node(3, 7.0, 8.0, 9.0)).unwrap();
+    storage
+        .write_node_at(&create_test_node(3, 7.0, 8.0, 9.0))
+        .unwrap();
     storage.checkpoint().unwrap();
 
     // All data should be present
@@ -153,6 +178,8 @@ fn test_recovery_with_edges() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0, // Added for Task 38 - auto-commit mode
+            lsn: 0,   // Added for Task 38
         };
         storage.append_wal_entry(&node_wal).unwrap();
 
@@ -167,6 +194,8 @@ fn test_recovery_with_edges() {
             edge_w: 2.5,
             entry_type: WAL_ENTRY_EDGE_CREATE,
             _padding: [0; 7],
+            tx_id: 0, // Added for Task 38 - auto-commit mode
+            lsn: 0,   // Added for Task 38
         };
         storage.append_wal_entry(&edge_wal).unwrap();
 
@@ -194,13 +223,17 @@ fn test_checkpoint_clears_wal() {
     let storage = StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap();
 
     // Write data
-    storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
+    storage
+        .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+        .unwrap();
 
     // Checkpoint should clear WAL (by replaying it)
     storage.checkpoint().unwrap();
 
     // Further writes should still work
-    storage.write_node_at(&create_test_node(2, 4.0, 5.0, 6.0)).unwrap();
+    storage
+        .write_node_at(&create_test_node(2, 4.0, 5.0, 6.0))
+        .unwrap();
 
     assert!(storage.get_node_record(1).is_ok());
     assert!(storage.get_node_record(2).is_ok());
@@ -215,7 +248,14 @@ fn test_large_checkpoint() {
 
     // Write many nodes
     for i in 0..100 {
-        storage.write_node_at(&create_test_node(i, i as f32, i as f32 * 2.0, i as f32 * 3.0)).unwrap();
+        storage
+            .write_node_at(&create_test_node(
+                i,
+                i as f32,
+                i as f32 * 2.0,
+                i as f32 * 3.0,
+            ))
+            .unwrap();
     }
 
     // Checkpoint large dataset
@@ -246,6 +286,8 @@ fn test_recovery_partial_wal() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0, // Added for Task 38 - auto-commit mode
+            lsn: 0,   // Added for Task 38
         };
         storage.append_wal_entry(&wal1).unwrap();
         storage.sync_all().unwrap();
@@ -261,6 +303,8 @@ fn test_recovery_partial_wal() {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_NODE_CREATE,
             _padding: [0; 7],
+            tx_id: 0, // Added for Task 38 - auto-commit mode
+            lsn: 0,   // Added for Task 38
         };
         storage.append_wal_entry(&wal2).unwrap();
         storage.sync_all().unwrap();
@@ -287,7 +331,9 @@ fn test_checkpoint_idempotent() {
 
     let storage = StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap();
 
-    storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
+    storage
+        .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+        .unwrap();
 
     // Multiple checkpoints should be idempotent
     storage.checkpoint().unwrap();
@@ -314,7 +360,9 @@ fn test_recovery_empty_database() {
         let storage = StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap();
 
         // Should be able to write after recovery
-        storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
+        storage
+            .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+            .unwrap();
 
         assert!(storage.get_node_record(1).is_ok());
     }
@@ -328,7 +376,9 @@ fn test_sync_ensures_durability() {
     {
         let storage = StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap();
 
-        storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
+        storage
+            .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+            .unwrap();
 
         // Sync should ensure durability
         storage.sync_all().unwrap();

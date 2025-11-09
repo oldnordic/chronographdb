@@ -1,7 +1,7 @@
+use crate::acceleration::vulkan_compute::VulkanComputeContext;
+use crate::storage::data_structures::{EdgeRec, NodeRec};
 use anyhow::Result;
 use glam::Vec3;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
-use crate::acceleration::vulkan_compute::VulkanComputeContext;
 
 /// Vulkan backend for geometric operations
 ///
@@ -43,7 +43,10 @@ impl VulkanBackend {
                 Ok(())
             }
             Err(e) => {
-                eprintln!("Failed to initialize Vulkan backend: {}. GPU not available.", e);
+                eprintln!(
+                    "Failed to initialize Vulkan backend: {}. GPU not available.",
+                    e
+                );
                 self.compute_available = false;
                 Ok(()) // Not an error, just no GPU
             }
@@ -99,11 +102,10 @@ impl VulkanBackend {
         // Use GPU distance computation
         // Compute distance from origin for each point
         let origin_points = vec![[0.0, 0.0, 0.0]; points.len()];
-        let input_points: Vec<[f32; 3]> = points.iter()
-            .map(|p| [p.x, p.y, p.z])
-            .collect();
+        let input_points: Vec<[f32; 3]> = points.iter().map(|p| [p.x, p.y, p.z]).collect();
 
-        self.context.compute_gpu_geometric_distance(&origin_points, &input_points)
+        self.context
+            .compute_gpu_geometric_distance(&origin_points, &input_points)
     }
 
     /// Execute graph algorithm on GPU
@@ -123,7 +125,8 @@ impl VulkanBackend {
         let node_ids: Vec<u64> = nodes.iter().map(|n| n.id).collect();
         let edge_ids: Vec<u64> = edges.iter().map(|e| e.dst).collect();
 
-        self.context.compute_gpu_graph_algorithm(&node_ids, &edge_ids)
+        self.context
+            .compute_gpu_graph_algorithm(&node_ids, &edge_ids)
     }
 
     /// Get optimal batch size for GPU operations
@@ -188,10 +191,7 @@ mod tests {
         let mut backend = VulkanBackend::new();
         backend.initialize().unwrap();
 
-        let points = vec![
-            Vec3::new(3.0, 4.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-        ];
+        let points = vec![Vec3::new(3.0, 4.0, 0.0), Vec3::new(1.0, 0.0, 0.0)];
         let distances = backend.execute_geometric_compute(&points).unwrap();
         assert_eq!(distances.len(), 2);
         assert!((distances[0] - 5.0).abs() < 0.001);

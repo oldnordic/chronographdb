@@ -5,15 +5,6 @@
 pub mod coordinator;
 
 pub use coordinator::{
-    MvccCoordinator,
-    MvccMode,
-    AccessPattern,
-    NodeModeMetadata,
-    PlacementPolicy,
-    ModeCoordinator,
-    ModeSnapshot,
-    UnifiedSnapshot,
-    GcStats,
-    CoordinatorStats,
-    create_coordinator_with_real_modes,
+    create_coordinator_with_real_modes, AccessPattern, CoordinatorStats, GcStats, ModeCoordinator,
+    ModeSnapshot, MvccCoordinator, MvccMode, NodeModeMetadata, PlacementPolicy, UnifiedSnapshot,
 };

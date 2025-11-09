@@ -1,6 +1,5 @@
 use crate::storage::data_structures::{
-    EdgeRec, NodeRec, WalEntry, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
-    NODE_FLAG_TOMBSTONE,
+    EdgeRec, NodeRec, WalEntry, NODE_FLAG_TOMBSTONE, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
 };
 use crate::storage::manager::StorageManager;
 use anyhow::Result;
@@ -13,8 +12,8 @@ impl EdgeStore {
     }
 
     pub fn append(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         src_node_id: u64,
         dst_node_id: u64,
         weight: f32,
@@ -35,6 +34,8 @@ impl EdgeStore {
             edge_w: weight,
             entry_type: WAL_ENTRY_EDGE_CREATE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         storage_manager.append_wal_entry(&wal_entry)?;
@@ -42,8 +43,11 @@ impl EdgeStore {
             dst: dst_node_id,
             w: weight,
             flags: 0,
-            begin_ts: 0, 
+            begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         };
         let edge_index = storage_manager.append_edge_record(&edge_rec)?;
         storage_manager.register_edge_for_node(src_node_id, edge_index)?;
@@ -51,8 +55,8 @@ impl EdgeStore {
     }
 
     pub fn tombstone(
-        &mut self,
-        storage_manager: &mut StorageManager,
+        &self,
+        storage_manager: &StorageManager,
         src_node_id: u64,
         dst_node_id: u64,
     ) -> Result<()> {
@@ -66,6 +70,8 @@ impl EdgeStore {
             edge_w: 0.0,
             entry_type: WAL_ENTRY_EDGE_DELETE,
             _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
         };
 
         storage_manager.append_wal_entry(&wal_entry)?;
@@ -73,7 +79,11 @@ impl EdgeStore {
         Ok(())
     }
 
-    pub fn read_adjacency(&self, storage_manager: &StorageManager, node: &NodeRec) -> Result<Vec<EdgeRec>> {
+    pub fn read_adjacency(
+        &self,
+        storage_manager: &StorageManager,
+        node: &NodeRec,
+    ) -> Result<Vec<EdgeRec>> {
         let start_idx = node.edge_off as usize;
         let num_edges = node.edge_len as usize;
 
@@ -128,6 +138,9 @@ mod tests {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         }
     }
 

@@ -5,19 +5,18 @@
 /// - Compute pipeline creation and management
 /// - GPU buffer allocation and data transfer
 /// - Compute shader dispatch and execution
-
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 
 #[cfg(feature = "gpu-acceleration")]
 use ash::{vk, Device};
 #[cfg(feature = "gpu-acceleration")]
-use gpu_allocator::vulkan::{Allocator, Allocation, AllocationCreateDesc};
+use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, Allocator};
 #[cfg(feature = "gpu-acceleration")]
 use gpu_allocator::MemoryLocation;
 #[cfg(feature = "gpu-acceleration")]
-use std::sync::Arc;
-#[cfg(feature = "gpu-acceleration")]
 use parking_lot::Mutex;
+#[cfg(feature = "gpu-acceleration")]
+use std::sync::Arc;
 
 #[cfg(feature = "gpu-acceleration")]
 /// Compiled SPIR-V shader module
@@ -36,33 +35,34 @@ impl CompiledShader {
         entry_point: &str,
     ) -> Result<Self> {
         // Initialize shader compiler
-        let compiler = shaderc::Compiler::new()
-            .context("Failed to create shader compiler")?;
+        let compiler = shaderc::Compiler::new().context("Failed to create shader compiler")?;
 
-        let mut options = shaderc::CompileOptions::new()
-            .context("Failed to create compile options")?;
+        let mut options =
+            shaderc::CompileOptions::new().context("Failed to create compile options")?;
 
         // Set optimization level
         options.set_optimization_level(shaderc::OptimizationLevel::Performance);
 
         // Compile GLSL to SPIR-V
-        let binary_result = compiler.compile_into_spirv(
-            source,
-            shader_kind,
-            "shader.glsl",
-            entry_point,
-            Some(&options),
-        ).context("Failed to compile shader to SPIR-V")?;
+        let binary_result = compiler
+            .compile_into_spirv(
+                source,
+                shader_kind,
+                "shader.glsl",
+                entry_point,
+                Some(&options),
+            )
+            .context("Failed to compile shader to SPIR-V")?;
 
         // Get SPIR-V binary
         let spirv_code = binary_result.as_binary();
 
         // Create Vulkan shader module
-        let create_info = vk::ShaderModuleCreateInfo::builder()
-            .code(spirv_code);
+        let create_info = vk::ShaderModuleCreateInfo::builder().code(spirv_code);
 
         let module = unsafe {
-            device.create_shader_module(&create_info, None)
+            device
+                .create_shader_module(&create_info, None)
                 .context("Failed to create shader module")?
         };
 
@@ -118,27 +118,30 @@ impl GpuBuffer {
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
 
         let buffer = unsafe {
-            device.create_buffer(&buffer_info, None)
+            device
+                .create_buffer(&buffer_info, None)
                 .context("Failed to create buffer")?
         };
 
         // Get memory requirements
-        let requirements = unsafe {
-            device.get_buffer_memory_requirements(buffer)
-        };
+        let requirements = unsafe { device.get_buffer_memory_requirements(buffer) };
 
         // Allocate memory
-        let allocation = allocator.lock().allocate(&AllocationCreateDesc {
-            name: "compute_buffer",
-            requirements,
-            location: memory_location,
-            linear: true,
-            allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-        }).context("Failed to allocate buffer memory")?;
+        let allocation = allocator
+            .lock()
+            .allocate(&AllocationCreateDesc {
+                name: "compute_buffer",
+                requirements,
+                location: memory_location,
+                linear: true,
+                allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+            })
+            .context("Failed to allocate buffer memory")?;
 
         // Bind buffer to memory
         unsafe {
-            device.bind_buffer_memory(buffer, allocation.memory(), allocation.offset())
+            device
+                .bind_buffer_memory(buffer, allocation.memory(), allocation.offset())
                 .context("Failed to bind buffer memory")?;
         }
 
@@ -151,7 +154,9 @@ impl GpuBuffer {
 
     /// Upload data to GPU buffer
     pub fn upload_data<T: Copy>(&mut self, data: &[T]) -> Result<()> {
-        let allocation = self.allocation.as_mut()
+        let allocation = self
+            .allocation
+            .as_mut()
             .context("Buffer has no allocation")?;
 
         let byte_size = std::mem::size_of_val(data);
@@ -160,7 +165,8 @@ impl GpuBuffer {
         }
 
         // Map memory and copy data
-        let mapped_ptr = allocation.mapped_ptr()
+        let mapped_ptr = allocation
+            .mapped_ptr()
             .context("Failed to map buffer memory - buffer must be created with HOST_VISIBLE")?;
 
         unsafe {
@@ -176,7 +182,9 @@ impl GpuBuffer {
 
     /// Download data from GPU buffer
     pub fn download_data<T: Copy>(&self, data: &mut [T]) -> Result<()> {
-        let allocation = self.allocation.as_ref()
+        let allocation = self
+            .allocation
+            .as_ref()
             .context("Buffer has no allocation")?;
 
         let byte_size = std::mem::size_of_val(data);
@@ -185,7 +193,8 @@ impl GpuBuffer {
         }
 
         // Map memory and copy data
-        let mapped_ptr = allocation.mapped_ptr()
+        let mapped_ptr = allocation
+            .mapped_ptr()
             .context("Failed to map buffer memory - buffer must be created with HOST_VISIBLE")?;
 
         unsafe {
@@ -223,11 +232,12 @@ impl ComputePipeline {
         push_constant_size: u32,
     ) -> Result<Self> {
         // Create descriptor set layout
-        let descriptor_set_layout_info = vk::DescriptorSetLayoutCreateInfo::builder()
-            .bindings(descriptor_bindings);
+        let descriptor_set_layout_info =
+            vk::DescriptorSetLayoutCreateInfo::builder().bindings(descriptor_bindings);
 
         let descriptor_set_layout = unsafe {
-            device.create_descriptor_set_layout(&descriptor_set_layout_info, None)
+            device
+                .create_descriptor_set_layout(&descriptor_set_layout_info, None)
                 .context("Failed to create descriptor set layout")?
         };
 
@@ -247,7 +257,8 @@ impl ComputePipeline {
             .push_constant_ranges(&push_constant_range);
 
         let pipeline_layout = unsafe {
-            device.create_pipeline_layout(&pipeline_layout_info, None)
+            device
+                .create_pipeline_layout(&pipeline_layout_info, None)
                 .context("Failed to create pipeline layout")?
         };
 
@@ -265,28 +276,29 @@ impl ComputePipeline {
             .layout(pipeline_layout);
 
         let pipeline = unsafe {
-            device.create_compute_pipelines(
-                vk::PipelineCache::null(),
-                std::slice::from_ref(&pipeline_info),
-                None,
-            ).map_err(|(_, e)| e)
+            device
+                .create_compute_pipelines(
+                    vk::PipelineCache::null(),
+                    std::slice::from_ref(&pipeline_info),
+                    None,
+                )
+                .map_err(|(_, e)| e)
                 .context("Failed to create compute pipeline")?[0]
         };
 
         // Create descriptor pool
-        let pool_sizes = vec![
-            vk::DescriptorPoolSize::builder()
-                .ty(vk::DescriptorType::STORAGE_BUFFER)
-                .descriptor_count(16)
-                .build(),
-        ];
+        let pool_sizes = vec![vk::DescriptorPoolSize::builder()
+            .ty(vk::DescriptorType::STORAGE_BUFFER)
+            .descriptor_count(16)
+            .build()];
 
         let pool_info = vk::DescriptorPoolCreateInfo::builder()
             .pool_sizes(&pool_sizes)
             .max_sets(16);
 
         let descriptor_pool = unsafe {
-            device.create_descriptor_pool(&pool_info, None)
+            device
+                .create_descriptor_pool(&pool_info, None)
                 .context("Failed to create descriptor pool")?
         };
 
@@ -296,7 +308,8 @@ impl ComputePipeline {
             .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
 
         let command_pool = unsafe {
-            device.create_command_pool(&command_pool_info, None)
+            device
+                .create_command_pool(&command_pool_info, None)
                 .context("Failed to create command pool")?
         };
 
@@ -318,7 +331,8 @@ impl ComputePipeline {
             .set_layouts(std::slice::from_ref(&self.descriptor_set_layout));
 
         unsafe {
-            self.device.allocate_descriptor_sets(&alloc_info)
+            self.device
+                .allocate_descriptor_sets(&alloc_info)
                 .context("Failed to allocate descriptor set")
                 .map(|sets| sets[0])
         }
@@ -368,7 +382,8 @@ impl ComputePipeline {
             .command_buffer_count(1);
 
         unsafe {
-            self.device.allocate_command_buffers(&alloc_info)
+            self.device
+                .allocate_command_buffers(&alloc_info)
                 .context("Failed to allocate command buffer")
                 .map(|buffers| buffers[0])
         }
@@ -390,7 +405,8 @@ impl ComputePipeline {
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 
         unsafe {
-            self.device.begin_command_buffer(command_buffer, &begin_info)
+            self.device
+                .begin_command_buffer(command_buffer, &begin_info)
                 .context("Failed to begin command buffer")?;
 
             // Bind pipeline
@@ -430,24 +446,28 @@ impl ComputePipeline {
             );
 
             // End command buffer
-            self.device.end_command_buffer(command_buffer)
+            self.device
+                .end_command_buffer(command_buffer)
                 .context("Failed to end command buffer")?;
         }
 
         // Submit command buffer
-        let submit_info = vk::SubmitInfo::builder()
-            .command_buffers(std::slice::from_ref(&command_buffer));
+        let submit_info =
+            vk::SubmitInfo::builder().command_buffers(std::slice::from_ref(&command_buffer));
 
         unsafe {
-            self.device.queue_submit(queue, std::slice::from_ref(&submit_info), vk::Fence::null())
+            self.device
+                .queue_submit(queue, std::slice::from_ref(&submit_info), vk::Fence::null())
                 .context("Failed to submit compute command")?;
 
             // Wait for completion
-            self.device.queue_wait_idle(queue)
+            self.device
+                .queue_wait_idle(queue)
                 .context("Failed to wait for queue idle")?;
 
             // Free command buffer
-            self.device.free_command_buffers(self.command_pool, std::slice::from_ref(&command_buffer));
+            self.device
+                .free_command_buffers(self.command_pool, std::slice::from_ref(&command_buffer));
         }
 
         Ok(())
@@ -460,10 +480,13 @@ impl Drop for ComputePipeline {
         unsafe {
             self.device.device_wait_idle().ok();
             self.device.destroy_command_pool(self.command_pool, None);
-            self.device.destroy_descriptor_pool(self.descriptor_pool, None);
+            self.device
+                .destroy_descriptor_pool(self.descriptor_pool, None);
             self.device.destroy_pipeline(self.pipeline, None);
-            self.device.destroy_pipeline_layout(self.pipeline_layout, None);
-            self.device.destroy_descriptor_set_layout(self.descriptor_set_layout, None);
+            self.device
+                .destroy_pipeline_layout(self.pipeline_layout, None);
+            self.device
+                .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
             self.device.destroy_shader_module(self.shader.module, None);
         }
     }

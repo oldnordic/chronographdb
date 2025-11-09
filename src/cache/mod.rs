@@ -11,20 +11,20 @@
 //! and provides spatial heatmap prefetching to anticipate next octant(s).
 
 // Declare all submodules
+pub mod eviction;
 pub mod l1_spatial_cache;
 pub mod l2_property_cache;
 pub mod l3_neighbor_cache;
-pub mod prefetcher;
-pub mod eviction;
 pub mod metrics;
+pub mod prefetcher;
 
 // Re-export the main types for convenience
+pub use eviction::{EntryMetadata, EvictionPolicy};
 pub use l1_spatial_cache::{L1Cache, L1Key, L1Val};
 pub use l2_property_cache::{L2Cache, L2Key, L2Val};
 pub use l3_neighbor_cache::{L3Cache, L3Key, L3Val};
-pub use prefetcher::Prefetcher;
-pub use eviction::{EvictionPolicy, EntryMetadata};
 pub use metrics::CacheMetrics;
+pub use prefetcher::Prefetcher;
 
 use std::sync::Arc;
 // use crate::storage::manager::StorageManager;
@@ -63,14 +63,14 @@ impl<T: Send + Sync + Clone + 'static> GeoCache<T> {
             freq_weight,
             recency_weight,
         ));
-        
+
         let l2 = Arc::new(L2Cache::new(
             64, // 64 shards
             l2_capacity_bytes,
             freq_weight,
             recency_weight,
         ));
-        
+
         let l3 = l3_capacity_bytes.map(|capacity| {
             Arc::new(L3Cache::new(
                 64, // 64 shards
@@ -79,15 +79,15 @@ impl<T: Send + Sync + Clone + 'static> GeoCache<T> {
                 recency_weight,
             ))
         });
-        
+
         let prefetch = if prefetch_enabled {
             Prefetcher::new(1000, prefetch_budget_bytes_per_sec)
         } else {
             Prefetcher::new(0, 0)
         };
-        
+
         let metrics = CacheMetrics::new();
-        
+
         Self {
             l1,
             l2,
@@ -179,15 +179,15 @@ mod tests {
     #[test]
     fn test_geocache_creation() {
         let cache: GeoCache<u64> = GeoCache::new(
-            512 * 1024 * 1024, // 512 MiB for L1
-            1024 * 1024 * 1024, // 1 GiB for L2
+            512 * 1024 * 1024,       // 512 MiB for L1
+            1024 * 1024 * 1024,      // 1 GiB for L2
             Some(256 * 1024 * 1024), // 256 MiB for L3
-            0.7, // freq_weight
-            0.3, // recency_weight
-            true, // prefetch_enabled
-            64 * 1024 * 1024, // 64 MiB prefetch budget
+            0.7,                     // freq_weight
+            0.3,                     // recency_weight
+            true,                    // prefetch_enabled
+            64 * 1024 * 1024,        // 64 MiB prefetch budget
         );
-        
+
         // Test that we can create a cache
         // Arc is not an Option, so we can't call is_some() on it
         // We'll just verify that the cache was created successfully
@@ -197,15 +197,15 @@ mod tests {
     #[test]
     fn test_geocache_without_l3() {
         let cache: GeoCache<u64> = GeoCache::new(
-            512 * 1024 * 1024, // 512 MiB for L1
+            512 * 1024 * 1024,  // 512 MiB for L1
             1024 * 1024 * 1024, // 1 GiB for L2
-            None, // No L3 cache
-            0.7, // freq_weight
-            0.3, // recency_weight
-            true, // prefetch_enabled
-            64 * 1024 * 1024, // 64 MiB prefetch budget
+            None,               // No L3 cache
+            0.7,                // freq_weight
+            0.3,                // recency_weight
+            true,               // prefetch_enabled
+            64 * 1024 * 1024,   // 64 MiB prefetch budget
         );
-        
+
         // Test that we can create a cache without L3
         // Arc is not an Option, so we can't call is_some() on it
         // We'll just verify that the cache was created successfully and l3 is None
@@ -216,15 +216,15 @@ mod tests {
     #[test]
     fn test_geocache_prefetch_disabled() {
         let cache: GeoCache<u64> = GeoCache::new(
-            512 * 1024 * 1024, // 512 MiB for L1
-            1024 * 1024 * 1024, // 1 GiB for L2
+            512 * 1024 * 1024,       // 512 MiB for L1
+            1024 * 1024 * 1024,      // 1 GiB for L2
             Some(256 * 1024 * 1024), // 256 MiB for L3
-            0.7, // freq_weight
-            0.3, // recency_weight
-            false, // prefetch_disabled
-            0, // 0 prefetch budget
+            0.7,                     // freq_weight
+            0.3,                     // recency_weight
+            false,                   // prefetch_disabled
+            0,                       // 0 prefetch budget
         );
-        
+
         // Test that we can create a cache with prefetch disabled
         // Arc is not an Option, so we can't call is_some() on it
         // We'll just verify that the cache was created successfully
@@ -234,15 +234,15 @@ mod tests {
     #[test]
     fn test_geocache_epoch_advancement() {
         let cache: GeoCache<u64> = GeoCache::new(
-            512 * 1024 * 1024, // 512 MiB for L1
-            1024 * 1024 * 1024, // 1 GiB for L2
+            512 * 1024 * 1024,       // 512 MiB for L1
+            1024 * 1024 * 1024,      // 1 GiB for L2
             Some(256 * 1024 * 1024), // 256 MiB for L3
-            0.7, // freq_weight
-            0.3, // recency_weight
-            true, // prefetch_enabled
-            64 * 1024 * 1024, // 64 MiB prefetch budget
+            0.7,                     // freq_weight
+            0.3,                     // recency_weight
+            true,                    // prefetch_enabled
+            64 * 1024 * 1024,        // 64 MiB prefetch budget
         );
-        
+
         // Test that we can advance epochs
         // In a real implementation, we would check that epochs were advanced
         cache.advance_epoch();
@@ -253,15 +253,15 @@ mod tests {
     #[test]
     fn test_geocache_metrics() {
         let cache: GeoCache<u64> = GeoCache::new(
-            512 * 1024 * 1024, // 512 MiB for L1
-            1024 * 1024 * 1024, // 1 GiB for L2
+            512 * 1024 * 1024,       // 512 MiB for L1
+            1024 * 1024 * 1024,      // 1 GiB for L2
             Some(256 * 1024 * 1024), // 256 MiB for L3
-            0.7, // freq_weight
-            0.3, // recency_weight
-            true, // prefetch_enabled
-            64 * 1024 * 1024, // 64 MiB prefetch budget
+            0.7,                     // freq_weight
+            0.3,                     // recency_weight
+            true,                    // prefetch_enabled
+            64 * 1024 * 1024,        // 64 MiB prefetch budget
         );
-        
+
         // Test that we can access metrics
         let metrics = cache.metrics();
         assert_eq!(metrics.l1_hit_ratio(), 0.0);

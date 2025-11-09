@@ -1,0 +1,497 @@
+# PRD: Production-Grade WAL-MVCC Transaction Integration
+
+## Executive Summary
+
+Integrate the existing TransactionManager with the Write-Ahead Log (WAL) subsystem to provide full ACID guarantees with crash recovery. This closes the gap between in-memory transaction isolation and durable persistence, enabling GeoGraphDB to be production-ready.
+
+## Problem Statement
+
+**Current State:**
+- TransactionManager provides conflict detection and in-memory isolation
+- WAL provides durability primitive for low-level storage operations
+- These systems operate independently with no coordination
+
+**Gap:**
+- Committed transactions are NOT guaranteed to be durable (no WAL integration)
+- Crash recovery cannot reconstruct transaction boundaries
+- Uncommitted versions are not distinguished from committed versions
+- No atomic commit point linking durability (fsync) to visibility (MVCC publish)
+
+**Impact:**
+- Database cannot survive crashes with ACID guarantees
+- Production deployment is blocked
+- Task 33 (Crash Recovery Testing) is blocked
+
+## Goals & Success Criteria
+
+### Primary Goals
+1. **Full ACID Guarantees**: Atomicity, Consistency, Isolation, Durability
+2. **Crash Safety**: Any crash can be recovered by replaying WAL
+3. **Transaction Durability**: Committed transactions survive crashes
+4. **Correct Recovery**: Uncommitted transactions are automatically rolled back
+
+### Success Criteria
+- ✅ Kani proof: `publish()` happens iff commit record exists AND fsync succeeded
+- ✅ Loom test: Concurrent commits maintain atomicity under all interleavings
+- ✅ 15+ crash recovery scenarios pass (crash before/during/after commit)
+- ✅ WAL overhead <10% (with group commit optimization)
+- ✅ All 5 MVCC modes support transaction semantics
+- ✅ Zero data loss for committed transactions after crash
+- ✅ Zero phantom reads from aborted transactions
+
+## Technical Architecture
+
+### Phase 1: MVCC Coordinator Extension (Foundation)
+
+**Objective:** Extend all 5 MVCC coordinators to understand transaction boundaries and version visibility states.
+
+**Components:**
+
+1. **Storage Format Extension**
+   - Add `tx_id: TransactionId` to NodeRec and EdgeRec
+   - Add `visibility: u8` field (Uncommitted=0, Committed=1, Aborted=2)
+   - Update serialization/deserialization logic
+   - Estimate: NodeRec increases from 56→72 bytes (+28%)
+
+2. **MVCC Coordinator API Extension**
+   - Implement for ALL 5 modes: Tuple-MVCC, A+D-MVCC, RCU-SI, LSTS-MVCC, sCRDT-MVCC
+   - New methods:
+     * `create_version_uncommitted(tx_id, node)` - Create invisible version
+     * `publish(tx_id, commit_ts)` - Make versions visible atomically
+     * `rollback(tx_id)` - Remove uncommitted versions
+     * `gc_aborted_versions(tx_ids)` - Garbage collect aborted versions
+   - Each mode has different implementation:
+     * Tuple-MVCC: Version chain manipulation
+     * RCU-SI: Lock-free pointer updates
+     * A+D-MVCC: Anchor + delta visibility coordination
+     * LSTS-MVCC: Log-structured append with visibility flags
+     * sCRDT-MVCC: CRDT merge with transaction metadata
+
+3. **Snapshot Isolation Update**
+   - Skip uncommitted versions during reads
+   - Check `visibility == Committed` before returning version
+   - Respect transaction isolation levels
+
+**Acceptance Criteria:**
+- All 5 MVCC coordinators compile with new API
+- Unit tests for each coordinator (create_uncommitted → publish → read)
+- Snapshot reads skip uncommitted versions (test validated)
+- Memory overhead documented and acceptable (<30% increase)
+
+---
+
+### Phase 2: TransactionManager-WAL Integration (Durability)
+
+**Objective:** Wire TransactionManager to WAL for durable 2-phase commit protocol.
+
+**Components:**
+
+1. **WAL Schema Extension**
+   - Define new entry types:
+     * `WAL_ENTRY_BEGIN_TX` - Transaction start marker
+     * `WAL_ENTRY_COMMIT_TX` - Transaction commit marker
+     * `WAL_ENTRY_ABORT_TX` - Transaction abort marker
+     * `WAL_ENTRY_NODE_CREATE` - Node operation (existing, add tx_id)
+     * `WAL_ENTRY_EDGE_CREATE` - Edge operation (existing, add tx_id)
+   - Add `tx_id: u64` field to WalEntry struct
+   - Add `lsn: u64` (Log Sequence Number) for ordering
+   - Maintain CRC32 checksum for integrity
+
+2. **2-Phase Commit Implementation**
+   - **Phase 1 - Prepare:**
+     * Append BEGIN_TX entry
+     * Append all operation entries (NODE_CREATE, EDGE_CREATE, etc.)
+     * Validate conflicts (existing TransactionManager logic)
+     * Mark transaction as Committing
+   - **Phase 2 - Commit:**
+     * Append COMMIT_TX entry
+     * **DURABILITY POINT:** `wal.fsync()`
+     * Assign commit timestamp
+     * **VISIBILITY POINT:** `mvcc.publish(tx_id, commit_ts)`
+     * Update manifest
+   - **Abort Path:**
+     * Append ABORT_TX entry
+     * `wal.fsync()`
+     * `mvcc.rollback(tx_id)`
+
+3. **TransactionManager Integration**
+   - Modify `apply_operations()` to append WAL entries before storage writes
+   - Ensure atomicity: WAL write → fsync → MVCC publish → manifest update
+   - Handle partial failures:
+     * Fsync fails → abort transaction, rollback MVCC versions
+     * Publish fails → retry on recovery (idempotent)
+
+4. **Error Handling**
+   - Define typed errors:
+     * `TransactionError::FsyncFailed { tx_id, reason }`
+     * `TransactionError::PublishFailed(tx_id)`
+     * `TransactionError::CorruptedWalEntry(lsn)`
+   - Ensure clean abort on any failure in commit path
+
+**Acceptance Criteria:**
+- WAL entries contain transaction IDs and boundaries
+- Fsync completes before MVCC publish (Kani proof)
+- Failed fsync aborts transaction cleanly (test validated)
+- Transaction operations are durable after commit
+- Lock ordering respected: TxManager → WAL → Manifest → MVCC → Stores
+
+---
+
+### Phase 3: ARIES Crash Recovery Protocol (Resilience)
+
+**Objective:** Implement ARIES-style 3-phase recovery to reconstruct consistent database state from WAL.
+
+**Components:**
+
+1. **Recovery Algorithm Implementation**
+   - **Phase 1 - Analysis:**
+     * Scan WAL from last checkpoint
+     * Build transaction map: `HashMap<TxId, TxState>`
+     * Identify committed vs uncommitted transactions
+     * Detect partial transactions (missing COMMIT_TX)
+   - **Phase 2 - Redo:**
+     * Replay all operations from committed transactions
+     * Apply in LSN order to maintain consistency
+     * Skip operations from uncommitted transactions
+     * Validate CRC checksums on each entry
+   - **Phase 3 - Undo:**
+     * Identify uncommitted transactions (Active state)
+     * Call `mvcc.rollback(tx_id)` for each
+     * Remove uncommitted versions from all MVCC modes
+     * Garbage collect aborted transaction metadata
+
+2. **Edge Case Handling**
+   - **Crash during fsync:**
+     * COMMIT_TX entry incomplete or missing
+     * Treat transaction as aborted
+     * Rollback all operations
+   - **Crash after fsync, before publish:**
+     * COMMIT_TX entry exists in WAL
+     * Must complete commit during recovery
+     * Call `mvcc.publish(tx_id, commit_ts)` with reconstructed timestamp
+   - **Partial WAL entries:**
+     * CRC checksum mismatch
+     * Truncate WAL at corruption point
+     * Treat incomplete transactions as aborted
+   - **Duplicate transactions:**
+     * Recovery must be idempotent
+     * Check if version already exists before replay
+   - **Interleaved concurrent transactions:**
+     * Replay in LSN order
+     * Handle dependencies correctly
+
+3. **MVCC Version Reconstruction**
+   - For each NODE_CREATE/EDGE_CREATE with committed tx:
+     * Reconstruct version with correct tx_id and commit_ts
+     * Mark visibility as Committed
+     * Insert into appropriate MVCC mode coordinator
+   - For uncommitted transactions:
+     * Do NOT reconstruct versions
+     * Or mark as Aborted for later GC
+
+4. **Checkpoint Integration**
+   - Record last successfully replayed LSN
+   - Update manifest with checkpoint marker
+   - Enable incremental recovery (replay only since checkpoint)
+
+**Acceptance Criteria:**
+- Crash before commit: Transaction fully rolled back, no visible changes
+- Crash during fsync: Transaction aborted, no data loss of other committed txs
+- Crash after fsync: Transaction completed during recovery, changes visible
+- Multiple concurrent transactions: All correctly committed or aborted
+- Partial WAL entry: Detected via CRC, recovery continues safely
+- Idempotent recovery: Running recovery twice produces same result
+- All 5 MVCC modes correctly reconstructed
+
+---
+
+### Phase 4: Testing, Verification & Performance (Validation)
+
+**Objective:** Comprehensive validation of correctness, crash safety, and performance.
+
+**Components:**
+
+1. **Crash Recovery Test Suite (15+ scenarios)**
+   - **Crash Timing Scenarios:**
+     * Before BEGIN_TX written
+     * After BEGIN_TX, before operations
+     * After operations, before COMMIT_TX
+     * During COMMIT_TX write
+     * During fsync
+     * After fsync, before MVCC publish
+     * After MVCC publish, before manifest update
+   - **Concurrent Transaction Scenarios:**
+     * 2 transactions, 1 commits before crash
+     * 10 concurrent transactions, crash during commit storm
+     * Interleaved commits and aborts
+   - **Data Integrity Scenarios:**
+     * Verify committed transaction data survives
+     * Verify uncommitted transaction data absent
+     * Verify no phantom reads
+     * Verify no lost updates
+   - **Edge Cases:**
+     * Empty transaction (BEGIN → COMMIT with no ops)
+     * Large transaction (1000+ operations)
+     * WAL full during commit
+     * Corrupt WAL entry (CRC mismatch)
+
+2. **Formal Verification**
+   - **Kani Proofs:**
+     * `publish()` called iff COMMIT_TX exists and fsync succeeded
+     * Version visibility state machine (Uncommitted → Committed or Aborted)
+     * No visibility without matching commit record
+     * Arithmetic safety in LSN calculations
+   - **Loom Concurrency Tests:**
+     * Concurrent commit of 2 transactions with shared entities
+     * Race between commit and abort
+     * Race between crash and publish
+     * Interleaved fsync operations
+
+3. **Performance Validation**
+   - **Baseline Metrics:**
+     * Measure transaction throughput before WAL integration
+     * Measure single-transaction commit latency
+   - **WAL Overhead Measurement:**
+     * Target: <10% overhead with group commit
+     * Measure fsync cost per transaction
+     * Profile bottlenecks
+   - **Group Commit Optimization:**
+     * Batch multiple transactions into single fsync
+     * Measure throughput improvement (target 10-100x for write-heavy workload)
+     * Tune batch size and timeout
+   - **Recovery Performance:**
+     * Measure recovery time for 1000/10000/100000 WAL entries
+     * Target: <1s per 10000 entries
+
+4. **Integration Tests**
+   - All 5 MVCC modes with transaction semantics
+   - Cross-mode transactions (one tx touches multiple modes)
+   - Long-running read transactions (snapshot isolation)
+   - Benchmark suite (mvcc_performance.rs) with WAL enabled
+
+5. **Documentation**
+   - Update LOCK-ORDERING-POLICY.md with Transaction → WAL hierarchy
+   - Create WAL-MVCC-TRANSACTION-ARCHITECTURE.md with design details
+   - Document recovery protocol in CRASH-RECOVERY-PROTOCOL.md
+   - Update 03-Storage-Engine-Architecture.md with transaction semantics
+   - Add transaction usage examples to 24-USER-MANUAL.md
+
+**Acceptance Criteria:**
+- All 15+ crash recovery tests pass
+- Kani proofs verify atomicity properties
+- Loom tests pass with all interleavings
+- WAL overhead <10% (validated in benchmarks)
+- Group commit achieves 10x+ throughput improvement
+- Recovery completes in <1s per 10000 WAL entries
+- All existing tests continue to pass
+- Documentation complete and reviewed
+
+---
+
+## Technical Specifications
+
+### Data Structures
+
+```rust
+// Extended WAL Entry
+#[repr(C)]
+pub struct WalEntry {
+    pub timestamp: u64,
+    pub tx_id: u64,           // NEW: Transaction ID
+    pub lsn: u64,             // NEW: Log Sequence Number
+    pub entry_type: u8,       // BEGIN_TX, COMMIT_TX, ABORT_TX, NODE_CREATE, etc.
+    pub node_id: u64,
+    pub edge_dst: u64,
+    pub x: f32, y: f32, z: f32,
+    pub edge_w: f32,
+    pub _padding: [u8; 3],
+}
+
+// Extended Node Record
+#[repr(C)]
+pub struct NodeRec {
+    pub id: u64,
+    pub morton_code: u64,
+    pub x: f32, y: f32, z: f32,
+    pub edge_off: u64,
+    pub edge_len: u32,
+    pub flags: u8,
+    pub begin_ts: Epoch,
+    pub end_ts: Epoch,
+    pub tx_id: TransactionId,  // NEW: Creator transaction
+    pub visibility: u8,         // NEW: Uncommitted(0), Committed(1), Aborted(2)
+    pub _padding: [u8; 3],
+}
+
+// MVCC Coordinator API
+pub trait MvccCoordinator {
+    fn create_version_uncommitted(&self, tx_id: TransactionId, node: NodeRec) -> Result<()>;
+    fn publish(&self, tx_id: TransactionId, commit_ts: Epoch) -> Result<()>;
+    fn rollback(&self, tx_id: TransactionId) -> Result<()>;
+    fn gc_aborted_versions(&self, tx_ids: &[TransactionId]) -> Result<()>;
+}
+
+// Transaction Error Types
+#[derive(Debug, thiserror::Error)]
+pub enum TransactionError {
+    #[error("Transaction {0:?} conflicts with another transaction")]
+    WriteWriteConflict(TransactionId),
+
+    #[error("WAL fsync failed for transaction {tx_id:?}: {reason}")]
+    FsyncFailed { tx_id: TransactionId, reason: String },
+
+    #[error("Failed to publish MVCC versions for transaction {0:?}")]
+    PublishFailed(TransactionId),
+
+    #[error("WAL entry checksum mismatch at LSN {0}")]
+    CorruptedWalEntry(u64),
+}
+```
+
+### Lock Ordering Policy
+
+```
+TxManager → WAL → Manifest → MVCC → Stores → Spatial
+
+Rationale:
+- TxManager coordinates entire commit protocol
+- WAL lock for durability point (fsync)
+- Manifest lock for metadata consistency
+- MVCC lock for visibility atomicity
+- Store locks for data access
+```
+
+### Performance Requirements
+
+- **Commit Latency:** <10ms for single transaction (with fsync)
+- **Throughput:** >10,000 tx/sec with group commit
+- **WAL Overhead:** <10% vs no-WAL baseline
+- **Recovery Time:** <1s per 10,000 WAL entries
+- **Memory Overhead:** <30% increase in NodeRec/EdgeRec size
+
+---
+
+## Risks & Mitigations
+
+### Risk: MVCC Mode Complexity
+**Probability:** High
+**Impact:** High (5 different modes, each with unique semantics)
+**Mitigation:**
+- Implement one mode at a time (Tuple-MVCC first as simplest)
+- Write comprehensive tests for each mode
+- Reuse patterns across modes where possible
+
+### Risk: Recovery Edge Cases
+**Probability:** Medium
+**Impact:** Critical (data loss if recovery fails)
+**Mitigation:**
+- Implement crash recovery tests BEFORE implementing recovery
+- Use TDD approach (red → green → refactor)
+- Formal verification with Kani for critical invariants
+- Test with randomized crash points (Loom-style)
+
+### Risk: Performance Regression
+**Probability:** Medium
+**Impact:** Medium (unacceptable latency blocks adoption)
+**Mitigation:**
+- Measure baseline before changes
+- Implement group commit optimization early
+- Profile fsync bottlenecks
+- Add performance regression tests to CI
+
+### Risk: Lock Ordering Violations
+**Probability:** Low
+**Impact:** High (deadlocks block production use)
+**Mitigation:**
+- Document lock hierarchy clearly
+- Add debug assertions for lock order
+- Use existing recursive lock regression tests
+- Review all lock acquisitions
+
+---
+
+## Dependencies
+
+### External
+- None (all components are internal)
+
+### Internal
+- **Blocks:** Task 33 (Crash Recovery Testing), Task 37 (Production Readiness)
+- **Blocked By:** None (all prerequisites exist)
+- **Related:** Task 29 (Kani/Loom verification), Task 32 (Memory profiling)
+
+---
+
+## Timeline & Effort Estimate
+
+### Phase 1: MVCC Coordinator Extension
+**Duration:** 7-10 days
+**Deliverables:** Extended NodeRec/EdgeRec, MVCC API for all 5 modes
+
+### Phase 2: TransactionManager-WAL Integration
+**Duration:** 5-7 days
+**Deliverables:** 2PC implementation, WAL schema extension
+
+### Phase 3: ARIES Recovery Protocol
+**Duration:** 8-10 days
+**Deliverables:** 3-phase recovery, edge case handling
+
+### Phase 4: Testing & Verification
+**Duration:** 10-12 days
+**Deliverables:** 15+ crash tests, Kani proofs, performance validation
+
+**Total Estimated Duration:** 30-40 days (6-8 weeks)
+
+---
+
+## Acceptance Criteria Summary
+
+### Functional Requirements
+- ✅ All 5 MVCC modes support transaction semantics
+- ✅ 2-Phase Commit with fsync durability point
+- ✅ ARIES-style 3-phase crash recovery
+- ✅ Uncommitted versions invisible to concurrent readers
+- ✅ Committed transactions survive any crash
+- ✅ Uncommitted transactions rolled back after crash
+
+### Quality Requirements
+- ✅ 15+ crash recovery scenarios pass
+- ✅ Kani proofs verify atomicity invariants
+- ✅ Loom tests pass with all interleavings
+- ✅ All existing tests continue to pass
+- ✅ Zero data loss for committed transactions
+- ✅ Zero phantom reads from aborted transactions
+
+### Performance Requirements
+- ✅ WAL overhead <10% (with group commit)
+- ✅ Group commit achieves 10x+ throughput improvement
+- ✅ Recovery time <1s per 10,000 WAL entries
+- ✅ Memory overhead <30% (NodeRec expansion)
+
+### Documentation Requirements
+- ✅ Lock ordering policy updated
+- ✅ Architecture document created
+- ✅ Recovery protocol documented
+- ✅ User manual updated with transaction examples
+
+---
+
+## Out of Scope (Future Work)
+
+- Distributed transactions (2PC across nodes)
+- Savepoints (partial rollback)
+- Serializable isolation (currently snapshot isolation)
+- Online checkpointing (currently stop-the-world)
+- WAL archiving and point-in-time recovery
+- Read-only transaction optimization (no WAL writes)
+
+---
+
+## References
+
+- ADR-001: 3D-Native Graph Engine (design intent)
+- WEEK1-TRANSACTION-IMPLEMENTATION.md (existing TransactionManager)
+- WAL-MVCC-INTEGRATION-ANALYSIS.md (gap analysis)
+- PostgreSQL MVCC: Tuple headers with xid, clog for tx status
+- MySQL InnoDB: Redo log (WAL) + Undo log (MVCC)
+- ARIES Recovery Protocol: Mohan et al., 1992

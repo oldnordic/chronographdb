@@ -1,5 +1,5 @@
-use anyhow::{Result, Context};
-use std::sync::Arc;
+use crate::acceleration::gpu_layout::{EdgeSoABuffers, NodeSoABuffers};
+use anyhow::Result;
 
 #[cfg(feature = "gpu-acceleration")]
 use crate::acceleration::vulkan_impl::VulkanContext;
@@ -55,9 +55,15 @@ impl VulkanComputeContext {
 
                         // Apply AMD-specific optimizations
                         let rdna3_opt = Rdna3Optimizer::new_rx7900xt();
-                        println!("  Optimal workgroup size: {}", rdna3_opt.optimal_workgroup_size());
+                        println!(
+                            "  Optimal workgroup size: {}",
+                            rdna3_opt.optimal_workgroup_size()
+                        );
                         println!("  Optimal batch size: {}", rdna3_opt.optimal_batch_size());
-                        println!("  LDS optimization hint: {} bytes", rdna3_opt.lds_optimization_hint());
+                        println!(
+                            "  LDS optimization hint: {} bytes",
+                            rdna3_opt.lds_optimization_hint()
+                        );
                     } else if ctx.is_nvidia() {
                         println!("NVIDIA GPU detected");
                         let vendor_id = ctx.get_vendor_id();
@@ -134,7 +140,9 @@ impl VulkanComputeContext {
                 // Try to detect operation pattern from output
 
                 // Detect square operation (input[i] * input[i])
-                let is_square = test_output.iter().zip(test_input.iter())
+                let is_square = test_output
+                    .iter()
+                    .zip(test_input.iter())
                     .all(|(&out, &inp)| out == inp * inp);
 
                 if is_square {
@@ -143,7 +151,9 @@ impl VulkanComputeContext {
                 }
 
                 // Detect double operation (input[i] * 2)
-                let is_double = test_output.iter().zip(test_input.iter())
+                let is_double = test_output
+                    .iter()
+                    .zip(test_input.iter())
                     .all(|(&out, &inp)| out == inp * 2);
 
                 if is_double {
@@ -152,7 +162,9 @@ impl VulkanComputeContext {
                 }
 
                 // Detect increment operation (input[i] + 1)
-                let is_increment = test_output.iter().zip(test_input.iter())
+                let is_increment = test_output
+                    .iter()
+                    .zip(test_input.iter())
                     .all(|(&out, &inp)| out == inp + 1);
 
                 if is_increment {
@@ -187,7 +199,8 @@ impl VulkanComputeContext {
             "shaders/generic_op.comp",
             shaderc::ShaderKind::Compute,
             "main",
-        ).context("Failed to compile generic operation shader")?;
+        )
+        .context("Failed to compile generic operation shader")?;
 
         // Define descriptor set bindings
         let bindings = vec![
@@ -218,7 +231,9 @@ impl VulkanComputeContext {
         )?;
 
         // Allocate GPU buffers
-        let allocator = ctx.allocator.as_ref()
+        let allocator = ctx
+            .allocator
+            .as_ref()
             .context("No GPU allocator available")?;
 
         let buffer_size = (element_count * std::mem::size_of::<u32>()) as u64;
@@ -274,23 +289,35 @@ impl VulkanComputeContext {
         let mut results = vec![0u32; element_count];
         buffer_output.download_data(&mut results)?;
 
-        println!("GPU generic operation completed: {} elements", element_count);
+        println!(
+            "GPU generic operation completed: {} elements",
+            element_count
+        );
 
         Ok(results)
     }
 
     /// Compute geometric distances using GPU parallel processing
-    pub fn compute_gpu_geometric_distance(&self, points_a: &[[f32; 3]], points_b: &[[f32; 3]]) -> Result<Vec<f32>> {
+    pub fn compute_gpu_geometric_distance(
+        &self,
+        points_a: &[[f32; 3]],
+        points_b: &[[f32; 3]],
+    ) -> Result<Vec<f32>> {
         if self.compute_available {
             println!("Computing distances on GPU with parallel shader");
             self.compute_distance_gpu(points_a, points_b)
         } else {
-            self.cpu_fallback.compute_gpu_geometric_distance(points_a, points_b)
+            self.cpu_fallback
+                .compute_gpu_geometric_distance(points_a, points_b)
         }
     }
 
     /// Execute distance computation on GPU using compute shader
-    fn compute_distance_gpu(&self, points_a: &[[f32; 3]], points_b: &[[f32; 3]]) -> Result<Vec<f32>> {
+    fn compute_distance_gpu(
+        &self,
+        points_a: &[[f32; 3]],
+        points_b: &[[f32; 3]],
+    ) -> Result<Vec<f32>> {
         #[cfg(feature = "gpu-acceleration")]
         {
             if let Some(ref ctx) = self.vulkan_ctx {
@@ -299,7 +326,8 @@ impl VulkanComputeContext {
         }
 
         // Fall back to CPU if GPU not available
-        self.cpu_fallback.compute_gpu_geometric_distance(points_a, points_b)
+        self.cpu_fallback
+            .compute_gpu_geometric_distance(points_a, points_b)
     }
 
     #[cfg(feature = "gpu-acceleration")]
@@ -318,7 +346,8 @@ impl VulkanComputeContext {
             "shaders/distance.comp",
             shaderc::ShaderKind::Compute,
             "main",
-        ).context("Failed to compile distance shader")?;
+        )
+        .context("Failed to compile distance shader")?;
 
         // Define descriptor set bindings
         let bindings = vec![
@@ -356,7 +385,9 @@ impl VulkanComputeContext {
         )?;
 
         // Allocate GPU buffers
-        let allocator = ctx.allocator.as_ref()
+        let allocator = ctx
+            .allocator
+            .as_ref()
             .context("No GPU allocator available")?;
 
         let buffer_a_size = (point_count * std::mem::size_of::<[f32; 3]>()) as u64;
@@ -420,18 +451,26 @@ impl VulkanComputeContext {
         let mut results = vec![0.0f32; point_count];
         buffer_dist.download_data(&mut results)?;
 
-        println!("GPU distance computation completed: {} distances", point_count);
+        println!(
+            "GPU distance computation completed: {} distances",
+            point_count
+        );
 
         Ok(results)
     }
 
     /// Compute Morton codes using GPU parallel processing
-    pub fn compute_gpu_morton_encode(&self, coords: &[[f32; 3]], resolution: u32) -> Result<Vec<u64>> {
+    pub fn compute_gpu_morton_encode(
+        &self,
+        coords: &[[f32; 3]],
+        resolution: u32,
+    ) -> Result<Vec<u64>> {
         if self.compute_available {
             println!("Computing Morton codes on GPU with parallel shader");
             self.compute_morton_gpu(coords, resolution)
         } else {
-            self.cpu_fallback.compute_gpu_morton_encode(coords, resolution)
+            self.cpu_fallback
+                .compute_gpu_morton_encode(coords, resolution)
         }
     }
 
@@ -445,7 +484,8 @@ impl VulkanComputeContext {
         }
 
         // Fall back to CPU if GPU not available
-        self.cpu_fallback.compute_gpu_morton_encode(coords, resolution)
+        self.cpu_fallback
+            .compute_gpu_morton_encode(coords, resolution)
     }
 
     #[cfg(feature = "gpu-acceleration")]
@@ -464,7 +504,8 @@ impl VulkanComputeContext {
             "shaders/morton.comp",
             shaderc::ShaderKind::Compute,
             "main",
-        ).context("Failed to compile Morton encoding shader")?;
+        )
+        .context("Failed to compile Morton encoding shader")?;
 
         // Define descriptor set bindings
         let bindings = vec![
@@ -496,7 +537,9 @@ impl VulkanComputeContext {
         )?;
 
         // Allocate GPU buffers
-        let allocator = ctx.allocator.as_ref()
+        let allocator = ctx
+            .allocator
+            .as_ref()
             .context("No GPU allocator available")?;
 
         let buffer_coords_size = (coord_count * std::mem::size_of::<[f32; 3]>()) as u64;
@@ -573,6 +616,15 @@ impl VulkanComputeContext {
         }
     }
 
+    /// Execute graph algorithm using shared layout buffers.
+    pub fn compute_gpu_graph_from_layout(
+        &self,
+        nodes: &NodeSoABuffers,
+        edges: &EdgeSoABuffers,
+    ) -> Result<Vec<u64>> {
+        self.compute_gpu_graph_algorithm(&nodes.ids, &edges.dst)
+    }
+
     /// Execute graph algorithm on GPU using compute shaders
     ///
     /// Implements parallel BFS (Breadth-First Search) on GPU using frontier-based expansion.
@@ -632,7 +684,8 @@ impl VulkanComputeContext {
             "shaders/parallel_bfs.comp",
             shaderc::ShaderKind::Compute,
             "main",
-        ).context("Failed to compile parallel BFS shader")?;
+        )
+        .context("Failed to compile parallel BFS shader")?;
 
         // Define descriptor set bindings (6 buffers)
         let bindings = vec![
@@ -691,7 +744,9 @@ impl VulkanComputeContext {
         )?;
 
         // Allocate GPU buffers
-        let allocator = ctx.allocator.as_ref()
+        let allocator = ctx
+            .allocator
+            .as_ref()
             .context("No GPU allocator available")?;
 
         let distance_size = (node_count * std::mem::size_of::<u32>()) as u64;
@@ -812,7 +867,11 @@ impl VulkanComputeContext {
             current_frontier = next_frontier_result;
             buffer_current_frontier.upload_data(&current_frontier)?;
 
-            println!("BFS level {}: explored {} nodes", level, current_frontier.len());
+            println!(
+                "BFS level {}: explored {} nodes",
+                level,
+                current_frontier.len()
+            );
         }
 
         // Download final distances
@@ -867,12 +926,17 @@ impl CpuComputeFallback {
         Ok(result)
     }
 
-    pub fn compute_gpu_geometric_distance(&self, points_a: &[[f32; 3]], points_b: &[[f32; 3]]) -> Result<Vec<f32>> {
+    pub fn compute_gpu_geometric_distance(
+        &self,
+        points_a: &[[f32; 3]],
+        points_b: &[[f32; 3]],
+    ) -> Result<Vec<f32>> {
         let mut distances = Vec::with_capacity(points_a.len());
         for i in 0..points_a.len().min(points_b.len()) {
             let a = points_a[i];
             let b = points_b[i];
-            let dist = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+            let dist =
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
             distances.push(dist);
         }
         Ok(distances)
@@ -886,7 +950,11 @@ impl CpuComputeFallback {
         Ok(result)
     }
 
-    pub fn compute_gpu_morton_encode(&self, coords: &[[f32; 3]], resolution: u32) -> Result<Vec<u64>> {
+    pub fn compute_gpu_morton_encode(
+        &self,
+        coords: &[[f32; 3]],
+        resolution: u32,
+    ) -> Result<Vec<u64>> {
         // CPU implementation of Morton encoding (Z-order curve)
         let mut codes = Vec::with_capacity(coords.len());
 
@@ -947,10 +1015,10 @@ impl Rdna3Optimizer {
     /// - Memory bandwidth: 960 GB/s (XTX), 800 GB/s (XT)
     pub fn new_rx7900xt() -> Self {
         Self {
-            compute_units: 96, // Use XTX specs (most capable)
+            compute_units: 96,  // Use XTX specs (most capable)
             wavefront_size: 64, // RDNA3 wave64 mode
-            batch_size: 7680, // 96 CUs * 2 wavefronts * 40 threads
-            lds_limit: 65536, // 64KB practical limit
+            batch_size: 7680,   // 96 CUs * 2 wavefronts * 40 threads
+            lds_limit: 65536,   // 64KB practical limit
         }
     }
 
@@ -1043,9 +1111,9 @@ mod tests {
     #[test]
     fn test_cpu_fallback() {
         let fallback = CpuComputeFallback::new();
-        let result = fallback.compute_cpu_op(|input| {
-            input.iter().map(|&x| x * x).collect()
-        }).unwrap();
+        let result = fallback
+            .compute_cpu_op(|input| input.iter().map(|&x| x * x).collect())
+            .unwrap();
         assert_eq!(result, vec![1, 4, 9, 16, 25]);
     }
 
@@ -1104,7 +1172,9 @@ mod tests {
         let points_a = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
         let points_b = [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
 
-        let distances = fallback.compute_gpu_geometric_distance(&points_a, &points_b).unwrap();
+        let distances = fallback
+            .compute_gpu_geometric_distance(&points_a, &points_b)
+            .unwrap();
 
         assert_eq!(distances.len(), 2);
         assert!((distances[0] - 1.0).abs() < 0.001);
@@ -1114,11 +1184,7 @@ mod tests {
     #[test]
     fn test_cpu_morton_encoding() {
         let fallback = CpuComputeFallback::new();
-        let coords = [
-            [0.0, 0.0, 0.0],
-            [1.0, 1.0, 1.0],
-            [0.5, 0.5, 0.5],
-        ];
+        let coords = [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [0.5, 0.5, 0.5]];
 
         let codes = fallback.compute_gpu_morton_encode(&coords, 10).unwrap();
 
@@ -1140,7 +1206,9 @@ mod tests {
         let points_b = [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
 
         // Should work with CPU fallback or GPU if available
-        let distances = context.compute_gpu_geometric_distance(&points_a, &points_b).unwrap();
+        let distances = context
+            .compute_gpu_geometric_distance(&points_a, &points_b)
+            .unwrap();
 
         assert_eq!(distances.len(), 2);
         assert!((distances[0] - 1.0).abs() < 0.001); // sqrt((1-0)^2) = 1
@@ -1152,11 +1220,7 @@ mod tests {
         let mut context = VulkanComputeContext::new();
         context.initialize().unwrap();
 
-        let coords = [
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
+        let coords = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
         // Should work with CPU fallback or GPU if available
         let codes = context.compute_gpu_morton_encode(&coords, 10).unwrap();

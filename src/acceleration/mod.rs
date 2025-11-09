@@ -6,7 +6,7 @@
 //! **Architecture**:
 //! - `vulkan_compute` - Vulkan compute shaders for GPU acceleration
 //! - `vulkan_backend` - Vulkan device management and pipeline
-//! - `amd_rocm` - AMD-specific optimizations for RDNA architecture
+//! - `amd_cpu_fallback` - CPU fallback for AMD processors (no actual GPU acceleration)
 //! - `compute_context` - High-level compute context with automatic fallback
 //!
 //! **Status**: ✅ COMPLETE - All GPU acceleration features implemented and functional.
@@ -14,21 +14,24 @@
 //! - AMD RDNA3 optimizations active
 //! - CPU fallback fully functional
 
+use crate::storage::data_structures::{EdgeRec, NodeRec};
 use anyhow::Result;
 use glam::Vec3;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
 
-pub mod compute_context;
-pub mod vulkan_compute;
-pub mod vulkan_backend;
-pub mod vulkan_impl;
-pub mod compute_pipeline;
-pub mod amd_rocm;
 pub mod ad_mvcc;
-pub mod rcu_si;
+pub mod amd_cpu_fallback; // CPU fallback for AMD processors
+pub mod amd_rocm; // Real ROCm implementation (to be implemented)
+pub mod compute_context;
+pub mod compute_pipeline;
+pub mod gpu_layout;
 pub mod lsts_mvcc;
-pub mod scrdt_mvcc;
 pub mod mvcc_coordinator;
+pub mod rcu_si;
+pub mod scrdt_mvcc;
+pub mod tuple_mvcc;
+pub mod vulkan_backend;
+pub mod vulkan_compute;
+pub mod vulkan_impl;
 
 /// Interface for accelerated geometric operations.
 ///
@@ -51,10 +54,22 @@ pub trait GpuGeometricOps {
 /// Current implementations use optimized CPU code, with GPU implementations planned for future phases.
 pub trait GpuGraphOps {
     /// Accelerate pathfinding algorithms using parallel computation
-    fn gpu_accelerate_pathfinding(&self, start: u64, goal: u64, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>>;
+    fn gpu_accelerate_pathfinding(
+        &self,
+        start: u64,
+        goal: u64,
+        nodes: &[NodeRec],
+        edges: &[EdgeRec],
+    ) -> Result<Vec<u64>>;
 
     /// Parallel k-hop neighborhood computation
-    fn gpu_k_hop_neighborhood(&self, node_id: u64, k: usize, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>>;
+    fn gpu_k_hop_neighborhood(
+        &self,
+        node_id: u64,
+        k: usize,
+        nodes: &[NodeRec],
+        edges: &[EdgeRec],
+    ) -> Result<Vec<u64>>;
 
     /// Accelerated k-NN search using spatial indexing
     fn gpu_knn_search(&self, center: Vec3, k: usize, candidates: &[NodeRec]) -> Result<Vec<u64>>;
@@ -72,9 +87,7 @@ pub struct GpuAccelerator {
 impl GpuAccelerator {
     /// Create a new accelerator instance with CPU implementation
     pub fn new_cpu_only() -> Self {
-        Self {
-            cpu_only: true,
-        }
+        Self { cpu_only: true }
     }
 
     /// Check if running in CPU-only mode
@@ -121,12 +134,18 @@ impl GpuGeometricOps for GpuAccelerator {
 }
 
 impl GpuGraphOps for GpuAccelerator {
-    fn gpu_accelerate_pathfinding(&self, start: u64, goal: u64, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>> {
+    fn gpu_accelerate_pathfinding(
+        &self,
+        start: u64,
+        goal: u64,
+        nodes: &[NodeRec],
+        edges: &[EdgeRec],
+    ) -> Result<Vec<u64>> {
         // CPU implementation of A* pathfinding (G3-A* algorithm)
         // This mirrors the algorithm from lib.rs but works with node/edge arrays
 
-        use std::collections::{HashMap, BinaryHeap};
         use std::cmp::Ordering;
+        use std::collections::{BinaryHeap, HashMap};
 
         // Priority queue element (reversed for min-heap)
         #[derive(Clone, Copy)]
@@ -174,9 +193,11 @@ impl GpuGraphOps for GpuAccelerator {
             }
         }
 
-        let start_node = node_map.get(&start)
+        let start_node = node_map
+            .get(&start)
             .ok_or_else(|| anyhow::anyhow!("Start node not found"))?;
-        let goal_node = node_map.get(&goal)
+        let goal_node = node_map
+            .get(&goal)
             .ok_or_else(|| anyhow::anyhow!("Goal node not found"))?;
 
         // A* search
@@ -186,11 +207,15 @@ impl GpuGraphOps for GpuAccelerator {
 
         g_scores.insert(start, 0.0);
 
-        let h_start = ((start_node.x - goal_node.x).powi(2) +
-                      (start_node.y - goal_node.y).powi(2) +
-                      (start_node.z - goal_node.z).powi(2)).sqrt();
+        let h_start = ((start_node.x - goal_node.x).powi(2)
+            + (start_node.y - goal_node.y).powi(2)
+            + (start_node.z - goal_node.z).powi(2))
+        .sqrt();
 
-        open_set.push(State { cost: h_start, node: start });
+        open_set.push(State {
+            cost: h_start,
+            node: start,
+        });
 
         while let Some(State { node: current, .. }) = open_set.pop() {
             if current == goal {
@@ -213,9 +238,10 @@ impl GpuGraphOps for GpuAccelerator {
                 for &(neighbor, edge_weight) in neighbors {
                     if let Some(neighbor_node) = node_map.get(&neighbor) {
                         // Calculate geometric cost
-                        let geo_dist = ((current_node.x - neighbor_node.x).powi(2) +
-                                       (current_node.y - neighbor_node.y).powi(2) +
-                                       (current_node.z - neighbor_node.z).powi(2)).sqrt();
+                        let geo_dist = ((current_node.x - neighbor_node.x).powi(2)
+                            + (current_node.y - neighbor_node.y).powi(2)
+                            + (current_node.z - neighbor_node.z).powi(2))
+                        .sqrt();
 
                         let tentative_g = current_g + edge_weight + geo_dist * 0.1;
                         let neighbor_g = *g_scores.get(&neighbor).unwrap_or(&f32::INFINITY);
@@ -224,12 +250,16 @@ impl GpuGraphOps for GpuAccelerator {
                             came_from.insert(neighbor, current);
                             g_scores.insert(neighbor, tentative_g);
 
-                            let h = ((neighbor_node.x - goal_node.x).powi(2) +
-                                    (neighbor_node.y - goal_node.y).powi(2) +
-                                    (neighbor_node.z - goal_node.z).powi(2)).sqrt();
+                            let h = ((neighbor_node.x - goal_node.x).powi(2)
+                                + (neighbor_node.y - goal_node.y).powi(2)
+                                + (neighbor_node.z - goal_node.z).powi(2))
+                            .sqrt();
 
                             let f = tentative_g + h;
-                            open_set.push(State { cost: f, node: neighbor });
+                            open_set.push(State {
+                                cost: f,
+                                node: neighbor,
+                            });
                         }
                     }
                 }
@@ -240,7 +270,13 @@ impl GpuGraphOps for GpuAccelerator {
         Ok(vec![])
     }
 
-    fn gpu_k_hop_neighborhood(&self, node_id: u64, k: usize, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>> {
+    fn gpu_k_hop_neighborhood(
+        &self,
+        node_id: u64,
+        k: usize,
+        nodes: &[NodeRec],
+        edges: &[EdgeRec],
+    ) -> Result<Vec<u64>> {
         // CPU implementation of k-hop neighborhood discovery using BFS
         use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -250,9 +286,7 @@ impl GpuGraphOps for GpuAccelerator {
         for (i, edge) in edges.iter().enumerate() {
             if i < nodes.len() {
                 let src_id = nodes[i].id;
-                adj.entry(src_id)
-                    .or_insert_with(Vec::new)
-                    .push(edge.dst);
+                adj.entry(src_id).or_insert_with(Vec::new).push(edge.dst);
             }
         }
 
@@ -333,11 +367,7 @@ impl GpuGraphOps for GpuAccelerator {
         distances.sort();
 
         // Take k nearest
-        let result: Vec<u64> = distances
-            .iter()
-            .take(k)
-            .map(|nd| nd.node_id)
-            .collect();
+        let result: Vec<u64> = distances.iter().take(k).map(|nd| nd.node_id).collect();
 
         Ok(result)
     }

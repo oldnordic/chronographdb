@@ -7,6 +7,6 @@
 pub mod octree;
 
 // Re-export the main types for convenience
-pub use octree::Octree;
 pub use crate::storage::data_structures::NodePoint;
 pub use octree::BoundingBox;
+pub use octree::Octree;

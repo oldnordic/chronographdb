@@ -1,0 +1,13 @@
+benchmark,dataset_size,selectivity_pct,mean_latency_ms,median_latency_ms,notes
+query_range_scaling,100,10,0.44553,0.44553,O(N) linear scan baseline
+query_range_scaling,500,10,2.1012,2.1012,O(N) linear scan baseline
+query_range_scaling,1000,10,4.2070,4.2070,O(N) linear scan baseline
+query_range_scaling,2000,10,8.5618,8.5618,O(N) linear scan baseline
+query_range_scaling,5000,10,21.049,21.049,O(N) linear scan baseline
+query_range_scaling,10000,10,42.168,42.168,O(N) linear scan baseline
+query_range_selectivity,1000,1,4.2102,4.2102,Selectivity has minimal impact on O(N) scan
+query_range_selectivity,1000,10,4.2662,4.2662,Selectivity has minimal impact on O(N) scan
+query_range_selectivity,1000,25,4.2145,4.2145,Selectivity has minimal impact on O(N) scan
+query_range_selectivity,1000,50,4.1689,4.1689,Selectivity has minimal impact on O(N) scan
+query_range_selectivity,1000,100,4.1738,4.1738,Selectivity has minimal impact on O(N) scan
+query_range_empty,1000,0,4.2030,4.2030,Empty result set - scan cost dominates

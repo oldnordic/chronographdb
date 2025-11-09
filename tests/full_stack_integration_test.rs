@@ -3,27 +3,32 @@
 //! This test verifies that all components work together correctly:
 //! Storage, Transactions, MVCC, GC, Recovery, and Concurrency.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::concurrency::garbage_collector::{GarbageCollector, GcConfig};
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::NodeRec;
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
-use std::thread;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -44,12 +49,16 @@ fn test_full_stack_lifecycle() {
     {
         let epoch_manager = Arc::new(EpochManager::new());
         let storage = Arc::new(StorageManager::open(&path, 32768, 32768, 32768, 32768).unwrap());
-        let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+        let tx_manager = Arc::new(TransactionManager::new(
+            epoch_manager.clone(),
+            storage.clone(),
+        ));
 
         // Write initial dataset
         for i in 0..50 {
             let mut tx = tx_manager.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             tx.commit().unwrap();
         }
 
@@ -64,7 +73,10 @@ fn test_full_stack_lifecycle() {
     {
         let epoch_manager = Arc::new(EpochManager::new());
         let storage = Arc::new(StorageManager::open(&path, 32768, 32768, 32768, 32768).unwrap());
-        let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+        let tx_manager = Arc::new(TransactionManager::new(
+            epoch_manager.clone(),
+            storage.clone(),
+        ));
         let gc = Arc::new(GarbageCollector::new(
             epoch_manager.clone(),
             storage.clone(),
@@ -88,7 +100,13 @@ fn test_full_stack_lifecycle() {
             let counter = Arc::clone(&write_count);
             let handle = thread::spawn(move || {
                 let mut tx = tx_mgr.begin_transaction().unwrap();
-                tx.create_node(create_test_node(i, i as f32, i as f32 * 2.0, i as f32 * 3.0)).unwrap();
+                tx.create_node(create_test_node(
+                    i,
+                    i as f32,
+                    i as f32 * 2.0,
+                    i as f32 * 3.0,
+                ))
+                .unwrap();
                 if tx.commit().is_ok() {
                     counter.fetch_add(1, Ordering::Relaxed);
                 }
@@ -157,12 +175,17 @@ fn test_full_stack_lifecycle() {
         println!("  Nodes recovered: {}", found_count);
 
         // Should have recovered at least the initial 50 nodes
-        assert!(found_count >= 50, "Data loss detected: only {} nodes recovered", found_count);
+        assert!(
+            found_count >= 50,
+            "Data loss detected: only {} nodes recovered",
+            found_count
+        );
 
         // Add more data post-recovery
         for i in 70..80 {
             let mut tx = tx_manager.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             tx.commit().unwrap();
         }
 
@@ -185,7 +208,11 @@ fn test_full_stack_lifecycle() {
         println!("  Total nodes: {}", total_nodes);
 
         // Should have at least initial 50 + post-recovery 10 = 60 nodes
-        assert!(total_nodes >= 60, "Final verification failed: only {} nodes", total_nodes);
+        assert!(
+            total_nodes >= 60,
+            "Final verification failed: only {} nodes",
+            total_nodes
+        );
     }
 
     println!("✅ Full stack integration test PASSED");
@@ -203,7 +230,8 @@ fn test_checkpoint_with_active_transactions() {
     // Write some initial data
     for i in 0..10 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -215,7 +243,8 @@ fn test_checkpoint_with_active_transactions() {
 
             // Slowly create nodes
             for i in 10..20 {
-                tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+                tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                    .unwrap();
                 thread::sleep(Duration::from_millis(10));
             }
 
@@ -261,7 +290,8 @@ fn test_delta_buffer_commit_path() {
 
     // Add multiple nodes to test delta buffer drainage
     for i in 0..10 {
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
     }
 
     // Commit should drain delta buffer and apply all operations
@@ -276,7 +306,10 @@ fn test_delta_buffer_commit_path() {
     }
 
     println!("Delta buffer commit: {} nodes committed", committed_count);
-    assert_eq!(committed_count, 10, "Not all operations from delta buffer were committed");
+    assert_eq!(
+        committed_count, 10,
+        "Not all operations from delta buffer were committed"
+    );
 }
 
 #[test]
@@ -315,8 +348,14 @@ fn test_storage_wal_transaction_coordination() {
     storage.sync_all().unwrap();
 
     // Verify: Node 1 and 3 should exist, node 2 should not
-    assert!(storage.get_node_record(1).is_ok(), "Committed node 1 not found");
-    assert!(storage.get_node_record(3).is_ok(), "Committed node 3 not found");
+    assert!(
+        storage.get_node_record(1).is_ok(),
+        "Committed node 1 not found"
+    );
+    assert!(
+        storage.get_node_record(3).is_ok(),
+        "Committed node 3 not found"
+    );
 
     // Node 2 might exist in storage but should have invalid timestamps from abort
     // We can't reliably test this without inspecting internal state
@@ -361,7 +400,10 @@ fn test_gc_storage_transaction_three_way_integration() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 32768, 32768, 32768, 32768).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
     let gc = Arc::new(GarbageCollector::new(
         epoch_manager.clone(),
         storage.clone(),
@@ -371,14 +413,21 @@ fn test_gc_storage_transaction_three_way_integration() {
     // Phase 1: Create initial versions
     for i in 0..20 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
     // Phase 2: Update some nodes (creating old versions)
     for i in 0..10 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32 * 2.0, i as f32 * 2.0, i as f32 * 2.0)).unwrap();
+        tx.create_node(create_test_node(
+            i,
+            i as f32 * 2.0,
+            i as f32 * 2.0,
+            i as f32 * 2.0,
+        ))
+        .unwrap();
         tx.commit().unwrap();
     }
 
@@ -391,7 +440,8 @@ fn test_gc_storage_transaction_three_way_integration() {
     // Phase 4: More transactions after GC
     for i in 20..30 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -407,5 +457,8 @@ fn test_gc_storage_transaction_three_way_integration() {
     }
 
     println!("  Final nodes: {}", node_count);
-    assert!(node_count >= 20, "Three-way integration test: data loss detected");
+    assert!(
+        node_count >= 20,
+        "Three-way integration test: data loss detected"
+    );
 }

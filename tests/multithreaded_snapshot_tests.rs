@@ -3,26 +3,31 @@
 //! These tests verify that snapshot isolation works correctly across
 //! multiple concurrent threads with different snapshot epochs.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::NodeRec;
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
-use std::thread;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -81,7 +86,10 @@ fn test_snapshot_sees_committed_data() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Write node 1
     {
@@ -131,7 +139,10 @@ fn test_snapshot_doesnt_see_uncommitted_data() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Start a transaction but don't commit
     let mut tx1 = tx_manager.begin_transaction().unwrap();
@@ -160,8 +171,7 @@ fn test_snapshot_doesnt_see_uncommitted_data() {
 
     // Uncommitted data should not be visible
     // Either the node doesn't exist or has invalid timestamps
-    let is_properly_isolated = result.is_err() ||
-        result.map(|n| n.begin_ts == 0).unwrap_or(false);
+    let is_properly_isolated = result.is_err() || result.map(|n| n.begin_ts == 0).unwrap_or(false);
 
     assert!(is_properly_isolated);
 
@@ -201,12 +211,16 @@ fn test_many_concurrent_readers() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Create some initial data
     for i in 0..10 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -253,12 +267,16 @@ fn test_readers_writers_isolation() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Pre-populate with some data
     for i in 0..5 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -296,7 +314,8 @@ fn test_readers_writers_isolation() {
 
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             let _ = tx.commit();
             writers_counter.fetch_add(1, Ordering::Relaxed);
         });
@@ -344,7 +363,8 @@ fn test_snapshot_with_long_running_reader() {
     // Do many writes
     for i in 0..50 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -402,7 +422,10 @@ fn test_snapshot_visibility_across_commits() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Commit version 1
     {
@@ -460,7 +483,10 @@ fn test_snapshot_with_aborted_transactions() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Commit node 1
     {
@@ -508,12 +534,16 @@ fn test_high_concurrency_snapshot_stress() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 32768, 32768, 32768, 32768).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Pre-populate
     for i in 0..20 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -542,7 +572,8 @@ fn test_high_concurrency_snapshot_stress() {
 
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                .unwrap();
             let _ = tx.commit();
         });
         handles.push(handle);

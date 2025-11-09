@@ -1,7 +1,8 @@
+use crate::acceleration::gpu_layout::{EdgeSoABuffers, NodeSoABuffers};
+use crate::acceleration::vulkan_compute::{Rdna3Optimizer, VulkanComputeContext};
+use crate::storage::data_structures::{EdgeRec, NodeRec};
 use anyhow::Result;
 use glam::Vec3;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
-use crate::acceleration::vulkan_compute::{VulkanComputeContext, Rdna3Optimizer};
 
 /// Compute context for managing GPU-accelerated and CPU fallback operations
 ///
@@ -58,7 +59,7 @@ impl ComputeContext {
     pub fn has_gpu(&self) -> bool {
         self.vulkan_context.is_compute_available()
     }
-    
+
     /// Compute 3D distance
     ///
     /// Uses GPU if available, falls back to CPU
@@ -70,12 +71,17 @@ impl ComputeContext {
     /// Compute batched distances
     ///
     /// Uses GPU parallel processing if available, falls back to CPU
-    pub fn compute_batch_distances(&self, points_a: &[Vec3], points_b: &[Vec3]) -> Result<Vec<f32>> {
+    pub fn compute_batch_distances(
+        &self,
+        points_a: &[Vec3],
+        points_b: &[Vec3],
+    ) -> Result<Vec<f32>> {
         // Convert to format for Vulkan context
         let points_a_array: Vec<[f32; 3]> = points_a.iter().map(|v| [v.x, v.y, v.z]).collect();
         let points_b_array: Vec<[f32; 3]> = points_b.iter().map(|v| [v.x, v.y, v.z]).collect();
 
-        self.vulkan_context.compute_gpu_geometric_distance(&points_a_array, &points_b_array)
+        self.vulkan_context
+            .compute_gpu_geometric_distance(&points_a_array, &points_b_array)
     }
 
     /// Compute Morton codes
@@ -83,29 +89,36 @@ impl ComputeContext {
     /// Uses GPU parallel Morton encoding if available, falls back to CPU
     pub fn compute_morton_codes(&self, coords: &[Vec3], resolution: u32) -> Result<Vec<u64>> {
         // Convert to array format for GPU
-        let coords_array: Vec<[f32; 3]> = coords.iter()
-            .map(|v| [v.x, v.y, v.z])
-            .collect();
+        let coords_array: Vec<[f32; 3]> = coords.iter().map(|v| [v.x, v.y, v.z]).collect();
 
         // Use GPU Morton encoding (will fall back to CPU if GPU unavailable)
-        self.vulkan_context.compute_gpu_morton_encode(&coords_array, resolution)
+        self.vulkan_context
+            .compute_gpu_morton_encode(&coords_array, resolution)
     }
 
     /// Accelerate pathfinding
     ///
     /// Uses GPU parallel frontier exploration (BFS) if available
-    pub fn accelerate_pathfinding(&self, start: u64, goal: u64, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>> {
+    pub fn accelerate_pathfinding(
+        &self,
+        start: u64,
+        goal: u64,
+        nodes: &[NodeRec],
+        edges: &[EdgeRec],
+    ) -> Result<Vec<u64>> {
         // Use GPU parallel BFS for graph traversal
-        let node_ids: Vec<u64> = nodes.iter().map(|n| n.id).collect();
-        let edge_ids: Vec<u64> = edges.iter().map(|e| e.dst).collect();
+        let node_layout = NodeSoABuffers::from_nodes(nodes);
+        let edge_layout = EdgeSoABuffers::from_nodes_and_edges(nodes, edges);
 
         // Run BFS from start node
-        let distances = self.vulkan_context.compute_gpu_graph_algorithm(&node_ids, &edge_ids)?;
+        let distances = self
+            .vulkan_context
+            .compute_gpu_graph_from_layout(&node_layout, &edge_layout)?;
 
         // Find path from start to goal using BFS distances
         // For now, return nodes at distance <= goal distance
         let mut path = vec![start];
-        if let Some(goal_dist_idx) = node_ids.iter().position(|&id| id == goal) {
+        if let Some(goal_dist_idx) = node_layout.ids.iter().position(|&id| id == goal) {
             if goal_dist_idx < distances.len() && distances[goal_dist_idx] < u64::MAX {
                 path.push(goal);
             }
@@ -116,18 +129,26 @@ impl ComputeContext {
     /// Execute k-hop neighborhood computation
     ///
     /// Uses GPU parallel BFS traversal if available
-    pub fn k_hop_neighborhood(&self, node_id: u64, k: usize, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>> {
+    pub fn k_hop_neighborhood(
+        &self,
+        node_id: u64,
+        k: usize,
+        nodes: &[NodeRec],
+        edges: &[EdgeRec],
+    ) -> Result<Vec<u64>> {
         // Use GPU parallel BFS to compute distances
-        let node_ids: Vec<u64> = nodes.iter().map(|n| n.id).collect();
-        let edge_ids: Vec<u64> = edges.iter().map(|e| e.dst).collect();
+        let node_layout = NodeSoABuffers::from_nodes(nodes);
+        let edge_layout = EdgeSoABuffers::from_nodes_and_edges(nodes, edges);
 
-        let distances = self.vulkan_context.compute_gpu_graph_algorithm(&node_ids, &edge_ids)?;
+        let distances = self
+            .vulkan_context
+            .compute_gpu_graph_from_layout(&node_layout, &edge_layout)?;
 
         // Filter nodes within k hops
         let mut neighbors = vec![node_id];
         for (i, &dist) in distances.iter().enumerate() {
-            if dist > 0 && dist <= (k as u64) && i < node_ids.len() {
-                neighbors.push(node_ids[i]);
+            if dist > 0 && dist <= (k as u64) && i < node_layout.ids.len() {
+                neighbors.push(node_layout.ids[i]);
             }
         }
         Ok(neighbors)
@@ -175,11 +196,11 @@ mod tests {
     fn test_compute_context_advanced_initialization() {
         let mut context = ComputeContext::new();
         assert!(context.initialize().is_ok());
-        
+
         let a = Vec3::new(0.0, 0.0, 0.0);
         let b = Vec3::new(3.0, 4.0, 0.0);
         let distance = context.compute_distance_3d(a, b).unwrap();
-        
+
         // Should be approximately 5 (sqrt(3^2 + 4^2))
         assert!((distance - 5.0).abs() < 0.01);
     }
@@ -188,14 +209,16 @@ mod tests {
     fn test_batch_distances() {
         let mut context = ComputeContext::new();
         assert!(context.initialize().is_ok());
-        
+
         let points_a = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0)];
         let points_b = vec![Vec3::new(3.0, 4.0, 0.0), Vec3::new(2.0, 2.0, 2.0)];
-        
-        let distances = context.compute_batch_distances(&points_a, &points_b).unwrap();
+
+        let distances = context
+            .compute_batch_distances(&points_a, &points_b)
+            .unwrap();
         assert_eq!(distances.len(), 2);
-        
-        // First should be approximately 5, second should be sqrt(3) 
+
+        // First should be approximately 5, second should be sqrt(3)
         assert!((distances[0] - 5.0).abs() < 0.01);
         assert!((distances[1] - (3.0f32.sqrt())).abs() < 0.01);
     }

@@ -3,27 +3,32 @@
 //! These tests establish performance baselines and ensure that future
 //! changes don't introduce performance regressions.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::concurrency::garbage_collector::{GarbageCollector, GcConfig};
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::NodeRec;
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -41,18 +46,29 @@ fn test_baseline_sequential_transaction_throughput() {
 
     for i in 0..iterations {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
     let elapsed = start.elapsed();
     let throughput = iterations as f64 / elapsed.as_secs_f64();
 
-    println!("Sequential transaction throughput: {:.2} tx/sec", throughput);
-    println!("Average latency: {:.3} ms/tx", elapsed.as_secs_f64() * 1000.0 / iterations as f64);
+    println!(
+        "Sequential transaction throughput: {:.2} tx/sec",
+        throughput
+    );
+    println!(
+        "Average latency: {:.3} ms/tx",
+        elapsed.as_secs_f64() * 1000.0 / iterations as f64
+    );
 
     // Baseline assertion: should handle at least 100 tx/sec
-    assert!(throughput >= 100.0, "Throughput regression detected: {:.2} tx/sec (expected >= 100)", throughput);
+    assert!(
+        throughput >= 100.0,
+        "Throughput regression detected: {:.2} tx/sec (expected >= 100)",
+        throughput
+    );
 }
 
 #[test]
@@ -77,7 +93,13 @@ fn test_concurrent_transaction_scalability() {
             for i in 0..tx_per_thread {
                 let node_id = thread_id * tx_per_thread + i;
                 let mut tx = tx_mgr.begin_transaction().unwrap();
-                tx.create_node(create_test_node(node_id, node_id as f32, node_id as f32, node_id as f32)).unwrap();
+                tx.create_node(create_test_node(
+                    node_id,
+                    node_id as f32,
+                    node_id as f32,
+                    node_id as f32,
+                ))
+                .unwrap();
                 let _ = tx.commit();
             }
         });
@@ -91,12 +113,22 @@ fn test_concurrent_transaction_scalability() {
     let elapsed = start.elapsed();
     let throughput = total_tx as f64 / elapsed.as_secs_f64();
 
-    println!("Concurrent throughput ({} threads): {:.2} tx/sec", threads, throughput);
-    println!("Average latency: {:.3} ms/tx", elapsed.as_secs_f64() * 1000.0 / total_tx as f64);
+    println!(
+        "Concurrent throughput ({} threads): {:.2} tx/sec",
+        threads, throughput
+    );
+    println!(
+        "Average latency: {:.3} ms/tx",
+        elapsed.as_secs_f64() * 1000.0 / total_tx as f64
+    );
 
     // With 8 threads, should achieve better throughput than sequential
     // Baseline: at least 300 tx/sec with 8 threads
-    assert!(throughput >= 300.0, "Concurrent throughput regression: {:.2} tx/sec (expected >= 300)", throughput);
+    assert!(
+        throughput >= 300.0,
+        "Concurrent throughput regression: {:.2} tx/sec (expected >= 300)",
+        throughput
+    );
 }
 
 #[test]
@@ -121,7 +153,11 @@ fn test_reader_snapshot_overhead() {
     println!("Snapshot register/unregister overhead: {} ns/op", ns_per_op);
 
     // Should be very fast - under 1 microsecond per operation
-    assert!(ns_per_op < 1000, "Snapshot overhead regression: {} ns/op (expected < 1000)", ns_per_op);
+    assert!(
+        ns_per_op < 1000,
+        "Snapshot overhead regression: {} ns/op (expected < 1000)",
+        ns_per_op
+    );
 }
 
 #[test]
@@ -139,7 +175,8 @@ fn test_transaction_begin_commit_latency() {
     for i in 0..iterations {
         let start = Instant::now();
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
         latencies.push(start.elapsed().as_micros());
     }
@@ -156,8 +193,16 @@ fn test_transaction_begin_commit_latency() {
     println!("  P99: {} μs", p99);
 
     // Baseline assertions
-    assert!(p50 < 10000, "P50 latency regression: {} μs (expected < 10ms)", p50);
-    assert!(p99 < 50000, "P99 latency regression: {} μs (expected < 50ms)", p99);
+    assert!(
+        p50 < 10000,
+        "P50 latency regression: {} μs (expected < 10ms)",
+        p50
+    );
+    assert!(
+        p99 < 50000,
+        "P99 latency regression: {} μs (expected < 50ms)",
+        p99
+    );
 }
 
 #[test]
@@ -167,12 +212,16 @@ fn test_gc_cycle_performance() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 32768, 32768, 32768, 32768).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Create some data
     for i in 0..500 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -192,7 +241,11 @@ fn test_gc_cycle_performance() {
     println!("Average GC cycle time: {} ms", avg_cycle_time);
 
     // GC should be fast - under 100ms per cycle
-    assert!(avg_cycle_time < 100, "GC cycle time regression: {} ms (expected < 100)", avg_cycle_time);
+    assert!(
+        avg_cycle_time < 100,
+        "GC cycle time regression: {} ms (expected < 100)",
+        avg_cycle_time
+    );
 }
 
 #[test]
@@ -202,12 +255,19 @@ fn test_write_throughput_under_memory_pressure() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 65536, 65536, 65536, 65536).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
-    let gc = Arc::new(GarbageCollector::new(epoch_manager, storage, GcConfig {
-        interval_ms: 100,
-        min_versions_threshold: 50,
-        auto_gc: true,
-    }));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
+    let gc = Arc::new(GarbageCollector::new(
+        epoch_manager,
+        storage,
+        GcConfig {
+            interval_ms: 100,
+            min_versions_threshold: 50,
+            auto_gc: true,
+        },
+    ));
 
     // Start background GC
     let gc_handle = Arc::clone(&gc).start_background_gc();
@@ -217,7 +277,8 @@ fn test_write_throughput_under_memory_pressure() {
 
     for i in 0..iterations {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -233,7 +294,11 @@ fn test_write_throughput_under_memory_pressure() {
     println!("GC cycles during workload: {}", stats.cycles_run);
 
     // Should maintain reasonable throughput even with GC running
-    assert!(throughput >= 80.0, "Throughput under GC regression: {:.2} tx/sec (expected >= 80)", throughput);
+    assert!(
+        throughput >= 80.0,
+        "Throughput under GC regression: {:.2} tx/sec (expected >= 80)",
+        throughput
+    );
 }
 
 #[test]
@@ -243,12 +308,16 @@ fn test_read_write_mixed_performance() {
 
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 32768, 32768, 32768, 32768).unwrap());
-    let tx_manager = Arc::new(TransactionManager::new(epoch_manager.clone(), storage.clone()));
+    let tx_manager = Arc::new(TransactionManager::new(
+        epoch_manager.clone(),
+        storage.clone(),
+    ));
 
     // Pre-populate with data
     for i in 0..100 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -264,7 +333,8 @@ fn test_read_write_mixed_performance() {
         let counter = Arc::clone(&writes_done);
         let handle = thread::spawn(move || {
             let mut tx = tx_mgr.begin_transaction().unwrap();
-            tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+            tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+                .unwrap();
             let _ = tx.commit();
             counter.fetch_add(1, Ordering::Relaxed);
         });
@@ -295,17 +365,28 @@ fn test_read_write_mixed_performance() {
     }
 
     let elapsed = start.elapsed();
-    let total_ops = writes_done.load(Ordering::Relaxed) + (reads_done.load(Ordering::Relaxed) * 100);
+    let total_ops =
+        writes_done.load(Ordering::Relaxed) + (reads_done.load(Ordering::Relaxed) * 100);
     let ops_per_sec = total_ops as f64 / elapsed.as_secs_f64();
 
     println!("Mixed workload performance:");
     println!("  Total operations: {}", total_ops);
     println!("  Throughput: {:.2} ops/sec", ops_per_sec);
-    println!("  Writers completed: {}", writes_done.load(Ordering::Relaxed));
-    println!("  Readers completed: {}", reads_done.load(Ordering::Relaxed));
+    println!(
+        "  Writers completed: {}",
+        writes_done.load(Ordering::Relaxed)
+    );
+    println!(
+        "  Readers completed: {}",
+        reads_done.load(Ordering::Relaxed)
+    );
 
     // Should handle mixed workload efficiently
-    assert!(ops_per_sec >= 1000.0, "Mixed workload regression: {:.2} ops/sec (expected >= 1000)", ops_per_sec);
+    assert!(
+        ops_per_sec >= 1000.0,
+        "Mixed workload regression: {:.2} ops/sec (expected >= 1000)",
+        ops_per_sec
+    );
 }
 
 #[test]
@@ -322,7 +403,13 @@ fn test_bulk_insert_performance() {
 
     let mut tx = tx_manager.begin_transaction().unwrap();
     for i in 0..bulk_size {
-        tx.create_node(create_test_node(i, i as f32, i as f32 * 2.0, i as f32 * 3.0)).unwrap();
+        tx.create_node(create_test_node(
+            i,
+            i as f32,
+            i as f32 * 2.0,
+            i as f32 * 3.0,
+        ))
+        .unwrap();
     }
     tx.commit().unwrap();
 
@@ -335,7 +422,11 @@ fn test_bulk_insert_performance() {
     println!("  Throughput: {:.2} nodes/sec", throughput);
 
     // Bulk operations should be fast
-    assert!(throughput >= 1000.0, "Bulk insert regression: {:.2} nodes/sec (expected >= 1000)", throughput);
+    assert!(
+        throughput >= 1000.0,
+        "Bulk insert regression: {:.2} nodes/sec (expected >= 1000)",
+        throughput
+    );
 }
 
 #[test]
@@ -367,8 +458,12 @@ fn test_transaction_conflict_rate() {
                 tx.create_node(create_test_node(0, 1.0, 1.0, 1.0)).unwrap();
 
                 match tx.commit() {
-                    Ok(()) => { successes.fetch_add(1, Ordering::Relaxed); },
-                    Err(_) => { conflicts.fetch_add(1, Ordering::Relaxed); },
+                    Ok(()) => {
+                        successes.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(_) => {
+                        conflicts.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             }
         });
@@ -393,7 +488,10 @@ fn test_transaction_conflict_rate() {
     println!("  Time: {:?}", elapsed);
 
     // Conflict detection should be working (high conflict rate expected)
-    assert!(conflict_rate > 50.0, "Conflict detection not working properly");
+    assert!(
+        conflict_rate > 50.0,
+        "Conflict detection not working properly"
+    );
     // But should complete quickly
     assert!(elapsed.as_secs() < 5, "Conflict resolution taking too long");
 }
@@ -410,7 +508,8 @@ fn test_storage_sync_performance() {
     // Write some data
     for i in 0..100 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -429,7 +528,11 @@ fn test_storage_sync_performance() {
     println!("  Average sync time: {} ms", avg_sync_time);
 
     // Sync should be reasonably fast
-    assert!(avg_sync_time < 500, "Sync performance regression: {} ms (expected < 500)", avg_sync_time);
+    assert!(
+        avg_sync_time < 500,
+        "Sync performance regression: {} ms (expected < 500)",
+        avg_sync_time
+    );
 }
 
 #[test]
@@ -441,7 +544,9 @@ fn test_checkpoint_performance() {
 
     // Write data
     for i in 0..200 {
-        storage.write_node_at(&create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        storage
+            .write_node_at(&create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
     }
 
     // Measure checkpoint time
@@ -454,7 +559,11 @@ fn test_checkpoint_performance() {
     println!("  Checkpoint time: {:?}", elapsed);
 
     // Checkpoint should complete quickly
-    assert!(elapsed.as_secs() < 2, "Checkpoint performance regression: {:?} (expected < 2s)", elapsed);
+    assert!(
+        elapsed.as_secs() < 2,
+        "Checkpoint performance regression: {:?} (expected < 2s)",
+        elapsed
+    );
 }
 
 #[test]
@@ -472,7 +581,8 @@ fn test_active_transaction_tracking_overhead() {
     // Just begin and abort transactions quickly
     for i in 0..iterations {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i as u64, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.abort().unwrap();
     }
 
@@ -483,5 +593,9 @@ fn test_active_transaction_tracking_overhead() {
     println!("  Begin+abort throughput: {:.2} tx/sec", throughput);
 
     // Transaction tracking should have minimal overhead
-    assert!(throughput >= 500.0, "Transaction tracking overhead regression: {:.2} tx/sec (expected >= 500)", throughput);
+    assert!(
+        throughput >= 500.0,
+        "Transaction tracking overhead regression: {:.2} tx/sec (expected >= 500)",
+        throughput
+    );
 }
