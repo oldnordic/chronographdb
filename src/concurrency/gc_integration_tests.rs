@@ -5,13 +5,15 @@
 
 #[cfg(test)]
 mod gc_integration_tests {
-    use crate::concurrency::garbage_collector::{GarbageCollector, GcConfig, VersionChainManager, VersionChainEntry};
-    use crate::concurrency::epoch::{EpochManager, Epoch};
+    use crate::concurrency::epoch::{Epoch, EpochManager};
+    use crate::concurrency::garbage_collector::{
+        GarbageCollector, GcConfig, VersionChainEntry, VersionChainManager,
+    };
     use crate::concurrency::transaction_manager::TransactionManager;
-    use crate::storage::manager::StorageManager;
     use crate::storage::data_structures::NodeRec;
-    use std::sync::Arc;
+    use crate::storage::manager::StorageManager;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
 
@@ -19,28 +21,44 @@ mod gc_integration_tests {
         NodeRec {
             id,
             morton_code: 0,
-            x, y, z,
+            x,
+            y,
+            z,
             edge_off: 0,
             edge_len: 0,
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
         }
     }
 
     #[test]
     fn test_gc_with_active_readers() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_with_readers"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_with_readers"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = GarbageCollector::new(
             Arc::clone(&epoch_manager),
             Arc::clone(&storage),
             GcConfig::default(),
         );
+
+        // Advance epoch manager to epoch 5
+        for _ in 0..5 {
+            epoch_manager.next_timestamp();
+        }
 
         // Register an active reader at epoch 5
         let reader_epoch = Epoch::new(5);
@@ -50,21 +68,28 @@ mod gc_integration_tests {
         let safe = gc.calculate_safe_epoch();
         assert_eq!(safe, reader_epoch);
 
-        // Unregister the reader
+        // Unregister the reader and advance epoch
         epoch_manager.unregister_reader(reader_epoch);
+        let current_epoch = epoch_manager.next_timestamp();
 
-        // Safe epoch should now be current
+        // Safe epoch should now be current (greater than reader_epoch)
         let safe_after = gc.calculate_safe_epoch();
-        assert!(safe_after > reader_epoch);
+        assert!(safe_after >= current_epoch);
     }
 
     #[test]
     fn test_gc_with_multiple_readers() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_multiple_readers"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_multiple_readers"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager.clone(), storage, GcConfig::default());
 
@@ -81,10 +106,10 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_statistics_tracking() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_stats"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(&PathBuf::from("/tmp/test_gc_stats"), 4096, 4096, 4096, 4096)
+                .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager, storage, GcConfig::default());
 
@@ -104,10 +129,16 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_with_concurrent_transactions() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_concurrent_tx"),
-            8192, 8192, 8192, 8192,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_concurrent_tx"),
+                8192,
+                8192,
+                8192,
+                8192,
+            )
+            .unwrap(),
+        );
 
         let gc = Arc::new(GarbageCollector::new(
             Arc::clone(&epoch_manager),
@@ -130,7 +161,8 @@ mod gc_integration_tests {
             thread::spawn(move || {
                 for i in 0..10 {
                     let mut tx = tx_mgr.begin_transaction().unwrap();
-                    tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+                    tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+                        .unwrap();
                     tx.commit().unwrap();
                 }
             })
@@ -159,10 +191,16 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_memory_pressure_estimation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_pressure"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_pressure"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager, storage, GcConfig::default());
 
@@ -174,10 +212,16 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_safe_to_reclaim_check() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_safe_reclaim"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_safe_reclaim"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager.clone(), storage, GcConfig::default());
 
@@ -204,26 +248,35 @@ mod gc_integration_tests {
         let manager = VersionChainManager::new();
 
         // Add versions for entity 1
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(10),
-            end_ts: Epoch::new(20),
-            storage_offset: 0,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(10),
+                end_ts: Epoch::new(20),
+                storage_offset: 0,
+                size_bytes: 64,
+            },
+        );
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(20),
-            end_ts: Epoch::new(30),
-            storage_offset: 64,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(20),
+                end_ts: Epoch::new(30),
+                storage_offset: 64,
+                size_bytes: 64,
+            },
+        );
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(30),
-            end_ts: Epoch::new(0),  // Current
-            storage_offset: 128,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(30),
+                end_ts: Epoch::new(0), // Current
+                storage_offset: 128,
+                size_bytes: 64,
+            },
+        );
 
         assert_eq!(manager.version_count(1), 3);
 
@@ -248,26 +301,35 @@ mod gc_integration_tests {
         let manager = VersionChainManager::new();
 
         // Add versions for entity 1
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(10),
-            end_ts: Epoch::new(20),
-            storage_offset: 100,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(10),
+                end_ts: Epoch::new(20),
+                storage_offset: 100,
+                size_bytes: 64,
+            },
+        );
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(20),
-            end_ts: Epoch::new(30),
-            storage_offset: 200,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(20),
+                end_ts: Epoch::new(30),
+                storage_offset: 200,
+                size_bytes: 64,
+            },
+        );
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(30),
-            end_ts: Epoch::new(0),
-            storage_offset: 300,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(30),
+                end_ts: Epoch::new(0),
+                storage_offset: 300,
+                size_bytes: 64,
+            },
+        );
 
         // Query at epoch 15 should see first version
         let v15 = manager.get_visible_version(1, Epoch::new(15)).unwrap();
@@ -285,10 +347,16 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_background_thread_lifecycle() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_background"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_background"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = Arc::new(GarbageCollector::new(
             epoch_manager,
@@ -320,10 +388,10 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_statistics_reset() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_reset"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(&PathBuf::from("/tmp/test_gc_reset"), 4096, 4096, 4096, 4096)
+                .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager, storage, GcConfig::default());
 
@@ -344,10 +412,16 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_with_long_running_reader() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_long_reader"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_long_reader"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = Arc::new(GarbageCollector::new(
             Arc::clone(&epoch_manager),
@@ -378,10 +452,16 @@ mod gc_integration_tests {
     #[test]
     fn test_gc_handles_no_active_readers() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_no_readers"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_no_readers"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager.clone(), storage, GcConfig::default());
 
@@ -399,19 +479,25 @@ mod gc_integration_tests {
 
         // Add versions for multiple entities
         for entity_id in 1..=5 {
-            manager.add_version(entity_id, VersionChainEntry {
-                begin_ts: Epoch::new(10),
-                end_ts: Epoch::new(20),
-                storage_offset: entity_id * 100,
-                size_bytes: 64,
-            });
+            manager.add_version(
+                entity_id,
+                VersionChainEntry {
+                    begin_ts: Epoch::new(10),
+                    end_ts: Epoch::new(20),
+                    storage_offset: entity_id * 100,
+                    size_bytes: 64,
+                },
+            );
 
-            manager.add_version(entity_id, VersionChainEntry {
-                begin_ts: Epoch::new(20),
-                end_ts: Epoch::new(0),
-                storage_offset: entity_id * 100 + 64,
-                size_bytes: 64,
-            });
+            manager.add_version(
+                entity_id,
+                VersionChainEntry {
+                    begin_ts: Epoch::new(20),
+                    end_ts: Epoch::new(0),
+                    storage_offset: entity_id * 100 + 64,
+                    size_bytes: 64,
+                },
+            );
         }
 
         assert_eq!(manager.entity_count(), 5);

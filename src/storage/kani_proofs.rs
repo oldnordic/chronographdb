@@ -63,6 +63,9 @@ fn verify_node_operation_arithmetic_safety() {
         flags,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,
+        visibility: 1,
+        _padding: [0; 7],
     };
     
     // Verify that we can access all fields safely

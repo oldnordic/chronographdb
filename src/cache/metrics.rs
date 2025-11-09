@@ -3,11 +3,10 @@
 //! This module provides telemetry for cache performance including hit%, evictions,
 //! prefetch efficacy, and stale-read avoidance.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::collections::HashMap;
-use std::time::Instant;
-use std::sync::Arc;
 use parking_lot::RwLock;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 /// Cache metrics collection.
 ///
@@ -50,7 +49,7 @@ impl CacheMetrics {
         let mut soft_invalidations = HashMap::new();
         let mut avg_lookup_ns = HashMap::new();
         let mut avg_insert_ns = HashMap::new();
-        
+
         for layer in &["l1", "l2", "l3"] {
             evictions.insert(layer.to_string(), AtomicU64::new(0));
             bytes_in_use.insert(layer.to_string(), AtomicU64::new(0));
@@ -59,7 +58,7 @@ impl CacheMetrics {
             avg_lookup_ns.insert(layer.to_string(), AtomicU64::new(0));
             avg_insert_ns.insert(layer.to_string(), AtomicU64::new(0));
         }
-        
+
         Self {
             l1_hit_ratio: AtomicU64::new(0),
             l2_hit_ratio: AtomicU64::new(0),
@@ -81,9 +80,15 @@ impl CacheMetrics {
     /// Record a cache hit for the specified layer.
     pub fn record_hit(&self, layer: &str) {
         match layer {
-            "l1" => { self.l1_hit_ratio.fetch_add(1, Ordering::Relaxed); },
-            "l2" => { self.l2_hit_ratio.fetch_add(1, Ordering::Relaxed); },
-            "l3" => { self.l3_hit_ratio.fetch_add(1, Ordering::Relaxed); },
+            "l1" => {
+                self.l1_hit_ratio.fetch_add(1, Ordering::Relaxed);
+            }
+            "l2" => {
+                self.l2_hit_ratio.fetch_add(1, Ordering::Relaxed);
+            }
+            "l3" => {
+                self.l3_hit_ratio.fetch_add(1, Ordering::Relaxed);
+            }
             _ => {}
         }
     }
@@ -93,9 +98,15 @@ impl CacheMetrics {
         // For misses, we don't increment the hit ratio, but we do track the access
         // The hit ratio will be calculated as hits / (hits + misses)
         match layer {
-            "l1" => { let _ = self.l1_hit_ratio.load(Ordering::Relaxed); },
-            "l2" => { let _ = self.l2_hit_ratio.load(Ordering::Relaxed); },
-            "l3" => { let _ = self.l3_hit_ratio.load(Ordering::Relaxed); },
+            "l1" => {
+                let _ = self.l1_hit_ratio.load(Ordering::Relaxed);
+            }
+            "l2" => {
+                let _ = self.l2_hit_ratio.load(Ordering::Relaxed);
+            }
+            "l3" => {
+                let _ = self.l3_hit_ratio.load(Ordering::Relaxed);
+            }
             _ => {}
         }
     }
@@ -149,7 +160,10 @@ impl CacheMetrics {
             let current_avg = counter.load(Ordering::Relaxed) as f64;
             // Simple moving average: new_avg = (old_avg * count + new_value) / (count + 1)
             // For simplicity, we'll just update the average directly
-            counter.store(((current_avg + duration_ns) / 2.0) as u64, Ordering::Relaxed);
+            counter.store(
+                ((current_avg + duration_ns) / 2.0) as u64,
+                Ordering::Relaxed,
+            );
         }
     }
 
@@ -159,7 +173,10 @@ impl CacheMetrics {
             let current_avg = counter.load(Ordering::Relaxed) as f64;
             // Simple moving average: new_avg = (old_avg * count + new_value) / (count + 1)
             // For simplicity, we'll just update the average directly
-            counter.store(((current_avg + duration_ns) / 2.0) as u64, Ordering::Relaxed);
+            counter.store(
+                ((current_avg + duration_ns) / 2.0) as u64,
+                Ordering::Relaxed,
+            );
         }
     }
 
@@ -268,35 +285,35 @@ impl CacheMetrics {
         self.l1_hit_ratio.store(0, Ordering::Relaxed);
         self.l2_hit_ratio.store(0, Ordering::Relaxed);
         self.l3_hit_ratio.store(0, Ordering::Relaxed);
-        
+
         for (_, counter) in self.evictions.read().iter() {
             counter.store(0, Ordering::Relaxed);
         }
-        
+
         for (_, counter) in self.bytes_in_use.read().iter() {
             counter.store(0, Ordering::Relaxed);
         }
-        
+
         for (_, counter) in self.hard_invalidations.read().iter() {
             counter.store(0, Ordering::Relaxed);
         }
-        
+
         for (_, counter) in self.soft_invalidations.read().iter() {
             counter.store(0, Ordering::Relaxed);
         }
-        
+
         self.prefetch_issued.store(0, Ordering::Relaxed);
         self.prefetch_used.store(0, Ordering::Relaxed);
         self.stale_reads_avoided.store(0, Ordering::Relaxed);
-        
+
         for (_, counter) in self.avg_lookup_ns.read().iter() {
             counter.store(0, Ordering::Relaxed);
         }
-        
+
         for (_, counter) in self.avg_insert_ns.read().iter() {
             counter.store(0, Ordering::Relaxed);
         }
-        
+
         self.start_time = Instant::now();
     }
 }
@@ -310,13 +327,14 @@ impl Default for CacheMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use std::thread;
     // use std::time::Duration;
 
     #[test]
     fn test_cache_metrics_creation() {
         let metrics = CacheMetrics::new();
-        
+
         // Test that we can create metrics
         assert_eq!(metrics.l1_hit_ratio(), 0.0);
         assert_eq!(metrics.l2_hit_ratio(), 0.0);
@@ -331,7 +349,7 @@ mod tests {
     #[test]
     fn test_cache_metrics_hit_ratios() {
         let metrics = CacheMetrics::new();
-        
+
         // Record some hits and misses
         metrics.record_hit("l1");
         metrics.record_hit("l1");
@@ -339,7 +357,7 @@ mod tests {
         metrics.record_hit("l2");
         metrics.record_miss("l2");
         metrics.record_miss("l2");
-        
+
         // Check that we recorded the hits and misses correctly
         assert!(metrics.l1_hit_ratio() > 0.0);
         assert!(metrics.l2_hit_ratio() > 0.0);
@@ -349,12 +367,12 @@ mod tests {
     #[test]
     fn test_cache_metrics_evictions() {
         let metrics = CacheMetrics::new();
-        
+
         // Record some evictions
         metrics.record_eviction("l1");
         metrics.record_eviction("l1");
         metrics.record_eviction("l2");
-        
+
         // Check that we recorded the evictions correctly
         assert_eq!(metrics.evictions("l1"), 2);
         assert_eq!(metrics.evictions("l2"), 1);
@@ -364,12 +382,12 @@ mod tests {
     #[test]
     fn test_cache_metrics_prefetch() {
         let metrics = CacheMetrics::new();
-        
+
         // Record some prefetch operations
         metrics.record_prefetch_issued();
         metrics.record_prefetch_issued();
         metrics.record_prefetch_used();
-        
+
         // Check that we recorded the prefetch operations correctly
         assert_eq!(metrics.prefetch_issued(), 2);
         assert_eq!(metrics.prefetch_used(), 1);
@@ -379,24 +397,24 @@ mod tests {
     #[test]
     fn test_cache_metrics_reset() {
         let mut metrics = CacheMetrics::new();
-        
+
         // Record some data
         metrics.record_hit("l1");
         metrics.record_eviction("l1");
         metrics.record_prefetch_issued();
         metrics.record_prefetch_used();
         metrics.record_stale_read_avoided();
-        
+
         // Check that we recorded the data correctly
         assert!(metrics.l1_hit_ratio() > 0.0);
         assert_eq!(metrics.evictions("l1"), 1);
         assert_eq!(metrics.prefetch_issued(), 1);
         assert_eq!(metrics.prefetch_used(), 1);
         assert_eq!(metrics.stale_reads_avoided(), 1);
-        
+
         // Reset the metrics
         metrics.reset();
-        
+
         // Check that everything was reset
         assert_eq!(metrics.l1_hit_ratio(), 0.0);
         assert_eq!(metrics.evictions("l1"), 0);
@@ -408,7 +426,7 @@ mod tests {
     #[test]
     fn test_cache_metrics_thread_safety() {
         let metrics = Arc::new(CacheMetrics::new());
-        
+
         // Spawn multiple threads to record metrics concurrently
         let mut handles = vec![];
         for _i in 0..10 {
@@ -424,12 +442,12 @@ mod tests {
             });
             handles.push(handle);
         }
-        
+
         // Wait for all threads to complete
         for handle in handles {
             handle.join().unwrap();
         }
-        
+
         // Check that all metrics were recorded correctly
         assert_eq!(metrics.l1_hit_ratio() as u64, 1000); // 10 threads * 100 hits each
         assert_eq!(metrics.evictions("l1"), 1000); // 10 threads * 100 evictions each

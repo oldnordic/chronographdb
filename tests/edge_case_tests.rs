@@ -3,25 +3,30 @@
 //! These tests verify system behavior under unusual conditions,
 //! boundary cases, and error scenarios.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::concurrency::garbage_collector::{GarbageCollector, GcConfig};
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::NodeRec;
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -91,7 +96,8 @@ fn test_node_with_negative_coordinates() {
     let tx_manager = TransactionManager::new(epoch_manager, storage);
 
     let mut tx = tx_manager.begin_transaction().unwrap();
-    tx.create_node(create_test_node(1, -1.0, -2.0, -3.0)).unwrap();
+    tx.create_node(create_test_node(1, -1.0, -2.0, -3.0))
+        .unwrap();
     assert!(tx.commit().is_ok());
 }
 
@@ -105,7 +111,8 @@ fn test_node_with_large_coordinates() {
     let tx_manager = TransactionManager::new(epoch_manager, storage);
 
     let mut tx = tx_manager.begin_transaction().unwrap();
-    tx.create_node(create_test_node(1, 1000000.0, 1000000.0, 1000000.0)).unwrap();
+    tx.create_node(create_test_node(1, 1000000.0, 1000000.0, 1000000.0))
+        .unwrap();
     assert!(tx.commit().is_ok());
 }
 
@@ -120,17 +127,20 @@ fn test_node_with_float_special_values() {
 
     // Test with very small values
     let mut tx1 = tx_manager.begin_transaction().unwrap();
-    tx1.create_node(create_test_node(1, 0.000001, 0.000001, 0.000001)).unwrap();
+    tx1.create_node(create_test_node(1, 0.000001, 0.000001, 0.000001))
+        .unwrap();
     assert!(tx1.commit().is_ok());
 
     // Test with max f32
     let mut tx2 = tx_manager.begin_transaction().unwrap();
-    tx2.create_node(create_test_node(2, f32::MAX, f32::MAX, f32::MAX)).unwrap();
+    tx2.create_node(create_test_node(2, f32::MAX, f32::MAX, f32::MAX))
+        .unwrap();
     assert!(tx2.commit().is_ok());
 
     // Test with min f32
     let mut tx3 = tx_manager.begin_transaction().unwrap();
-    tx3.create_node(create_test_node(3, f32::MIN, f32::MIN, f32::MIN)).unwrap();
+    tx3.create_node(create_test_node(3, f32::MIN, f32::MIN, f32::MIN))
+        .unwrap();
     assert!(tx3.commit().is_ok());
 }
 
@@ -145,7 +155,8 @@ fn test_many_sequential_aborts() {
 
     for i in 0..50 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         assert!(tx.abort().is_ok());
     }
 
@@ -164,7 +175,8 @@ fn test_alternating_commit_abort() {
 
     for i in 0..20 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
 
         if i % 2 == 0 {
             assert!(tx.commit().is_ok());
@@ -236,7 +248,8 @@ fn test_gc_with_only_current_versions() {
     // Create some current data
     for i in 0..10 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -325,7 +338,8 @@ fn test_rapid_transaction_creation() {
     // Rapidly create and commit transactions
     for i in 0..100 {
         let mut tx = tx_manager.begin_transaction().unwrap();
-        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32)).unwrap();
+        tx.create_node(create_test_node(i, i as f32, i as f32, i as f32))
+            .unwrap();
         tx.commit().unwrap();
     }
 
@@ -432,7 +446,9 @@ fn test_storage_reopen() {
     // Open, write, close
     {
         let storage = StorageManager::open(&path, 8192, 8192, 8192, 8192).unwrap();
-        storage.write_node_at(&create_test_node(1, 1.0, 2.0, 3.0)).unwrap();
+        storage
+            .write_node_at(&create_test_node(1, 1.0, 2.0, 3.0))
+            .unwrap();
         storage.sync_all().unwrap();
     }
 
@@ -454,7 +470,8 @@ fn test_node_with_max_id() {
     let tx_manager = TransactionManager::new(epoch_manager, storage);
 
     let mut tx = tx_manager.begin_transaction().unwrap();
-    tx.create_node(create_test_node(u64::MAX, 1.0, 1.0, 1.0)).unwrap();
+    tx.create_node(create_test_node(u64::MAX, 1.0, 1.0, 1.0))
+        .unwrap();
     assert!(tx.commit().is_ok());
 }
 

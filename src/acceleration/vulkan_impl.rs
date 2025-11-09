@@ -1,19 +1,17 @@
+use anyhow::Result;
+#[cfg(feature = "gpu-acceleration")]
+use ash::vk::{PhysicalDevice, Queue};
 /// Real Vulkan implementation using ash
 ///
 /// This module contains actual Vulkan initialization and compute pipeline code.
 /// Requires the "gpu-acceleration" feature to be enabled.
 
 #[cfg(feature = "gpu-acceleration")]
-use ash::{vk, Entry, Instance, Device};
-#[cfg(feature = "gpu-acceleration")]
-use ash::vk::{PhysicalDevice, Queue};
+use ash::{vk, Device, Entry, Instance};
 #[cfg(feature = "gpu-acceleration")]
 use gpu_allocator::vulkan::{Allocator, AllocatorCreateDesc};
 #[cfg(feature = "gpu-acceleration")]
 use gpu_allocator::MemoryLocation;
-use anyhow::{Result, Context};
-use std::sync::Arc;
-use std::ffi::CStr;
 
 #[cfg(feature = "gpu-acceleration")]
 pub struct VulkanContext {
@@ -41,7 +39,8 @@ impl VulkanContext {
         let (physical_device, compute_queue_family) = Self::select_physical_device(&instance)?;
 
         // Create logical device
-        let (device, compute_queue) = Self::create_device(&instance, physical_device, compute_queue_family)?;
+        let (device, compute_queue) =
+            Self::create_device(&instance, physical_device, compute_queue_family)?;
 
         // Create memory allocator
         let allocator = Self::create_allocator(&instance, physical_device, &device)?;
@@ -69,18 +68,19 @@ impl VulkanContext {
             .api_version(vk::API_VERSION_1_2);
 
         // For compute-only, we don't need validation layers in production
-        let create_info = vk::InstanceCreateInfo::builder()
-            .application_info(&app_info);
+        let create_info = vk::InstanceCreateInfo::builder().application_info(&app_info);
 
         unsafe {
-            entry.create_instance(&create_info, None)
+            entry
+                .create_instance(&create_info, None)
                 .context("Failed to create Vulkan instance")
         }
     }
 
     fn select_physical_device(instance: &Instance) -> Result<(PhysicalDevice, u32)> {
         let physical_devices = unsafe {
-            instance.enumerate_physical_devices()
+            instance
+                .enumerate_physical_devices()
                 .context("Failed to enumerate physical devices")?
         };
 
@@ -90,20 +90,15 @@ impl VulkanContext {
 
         // Find a device with compute queue support
         for &device in &physical_devices {
-            let queue_families = unsafe {
-                instance.get_physical_device_queue_family_properties(device)
-            };
+            let queue_families =
+                unsafe { instance.get_physical_device_queue_family_properties(device) };
 
             for (index, family) in queue_families.iter().enumerate() {
                 if family.queue_flags.contains(vk::QueueFlags::COMPUTE) {
                     // Found a compute-capable device
-                    let props = unsafe {
-                        instance.get_physical_device_properties(device)
-                    };
+                    let props = unsafe { instance.get_physical_device_properties(device) };
 
-                    let device_name = unsafe {
-                        CStr::from_ptr(props.device_name.as_ptr())
-                    };
+                    let device_name = unsafe { CStr::from_ptr(props.device_name.as_ptr()) };
 
                     println!("Selected GPU: {:?}", device_name);
                     println!("Vendor ID: 0x{:04X}", props.vendor_id);
@@ -116,7 +111,11 @@ impl VulkanContext {
         anyhow::bail!("No compute-capable queue family found")
     }
 
-    fn create_device(instance: &Instance, physical_device: PhysicalDevice, queue_family: u32) -> Result<(Device, Queue)> {
+    fn create_device(
+        instance: &Instance,
+        physical_device: PhysicalDevice,
+        queue_family: u32,
+    ) -> Result<(Device, Queue)> {
         let queue_priorities = [1.0];
 
         let queue_create_info = vk::DeviceQueueCreateInfo::builder()
@@ -127,18 +126,21 @@ impl VulkanContext {
             .queue_create_infos(std::slice::from_ref(&queue_create_info));
 
         let device = unsafe {
-            instance.create_device(physical_device, &device_create_info, None)
+            instance
+                .create_device(physical_device, &device_create_info, None)
                 .context("Failed to create logical device")?
         };
 
-        let compute_queue = unsafe {
-            device.get_device_queue(queue_family, 0)
-        };
+        let compute_queue = unsafe { device.get_device_queue(queue_family, 0) };
 
         Ok((device, compute_queue))
     }
 
-    fn create_allocator(instance: &Instance, physical_device: PhysicalDevice, device: &Device) -> Result<Allocator> {
+    fn create_allocator(
+        instance: &Instance,
+        physical_device: PhysicalDevice,
+        device: &Device,
+    ) -> Result<Allocator> {
         let allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
             device: device.clone(),
@@ -146,7 +148,8 @@ impl VulkanContext {
             debug_settings: Default::default(),
             buffer_device_address: false,
             allocation_sizes: Default::default(),
-        }).context("Failed to create GPU memory allocator")?;
+        })
+        .context("Failed to create GPU memory allocator")?;
 
         Ok(allocator)
     }
@@ -154,7 +157,8 @@ impl VulkanContext {
     /// Get vendor ID (0x1002 for AMD, 0x10DE for NVIDIA, 0x8086 for Intel)
     pub fn get_vendor_id(&self) -> u32 {
         let props = unsafe {
-            self.instance.get_physical_device_properties(self.physical_device)
+            self.instance
+                .get_physical_device_properties(self.physical_device)
         };
         props.vendor_id
     }
@@ -190,7 +194,9 @@ pub struct VulkanContext;
 #[cfg(not(feature = "gpu-acceleration"))]
 impl VulkanContext {
     pub fn new() -> Result<Self> {
-        anyhow::bail!("GPU acceleration feature not enabled. Compile with --features gpu-acceleration")
+        anyhow::bail!(
+            "GPU acceleration feature not enabled. Compile with --features gpu-acceleration"
+        )
     }
 
     pub fn is_amd(&self) -> bool {

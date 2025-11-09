@@ -5,51 +5,70 @@
 //! spatial updates that need to be reconciled based on geometric relationships. Uses fencing to ensure
 //! spatial consistency during merge operations.
 
-use std::sync::Arc;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use parking_lot::RwLock;
+use crate::acceleration::mvcc_coordinator::{ModeSnapshot, MvccModeCoordinator};
+use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::spatial::octree::{BoundingBox, Octree};
+use crate::storage::data_structures::{
+    EdgeRec, NodePoint, NodeRec, WalEntry, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
+};
+use crate::storage::manager::StorageManager;
 use anyhow::Result;
 use glam::Vec3;
-use crate::spatial::octree::{Octree, BoundingBox};
-use crate::storage::data_structures::{NodeRec, EdgeRec, NodePoint, WalEntry, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE};
-use crate::storage::manager::StorageManager;
-use crate::concurrency::epoch::{Epoch, EpochManager};
+use parking_lot::RwLock;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+// Transaction visibility constants
+const VERSION_UNCOMMITTED: u8 = 0;
+const VERSION_COMMITTED: u8 = 1;
+const VERSION_ABORTED: u8 = 2;
 
 /// Spatial CRDT state representing a replicable entity with spatial and semantic properties
 #[derive(Debug, Clone)]
 pub struct SpatialEntityState {
     /// The entity ID
     pub entity_id: u64,
-    
+
     /// Spatial coordinates in 3D space
     pub position: Vec3,
-    
+
     /// Semantic properties (weights, labels, etc.)
     pub properties: HashMap<String, f64>,
-    
+
     /// Version vector tracking updates from different replicas
-    pub version_vector: HashMap<String, u64>,  // replica_id -> version
-    
+    pub version_vector: HashMap<String, u64>, // replica_id -> version
+
     /// Spatial fence boundaries (constraints on allowed position changes)
     pub spatial_fence: BoundingBox,
-    
+
     /// Creation epoch
     pub creation_epoch: Epoch,
-    
+
     /// Last update epoch
     pub update_epoch: Epoch,
-    
+
     /// Tombstone flag for soft deletion
     pub is_deleted: bool,
+
+    /// Transaction ID (0 = system/bootstrap)
+    pub tx_id: u64,
+
+    /// Visibility state (0=UNCOMMITTED, 1=COMMITTED, 2=ABORTED)
+    pub visibility: u8,
 }
 
 impl SpatialEntityState {
     /// Create new spatial entity with default fencing
-    pub fn new(entity_id: u64, position: Vec3, replica_id: &str, spatial_fence: BoundingBox) -> Self {
+    pub fn new(
+        entity_id: u64,
+        position: Vec3,
+        replica_id: &str,
+        spatial_fence: BoundingBox,
+    ) -> Self {
         let mut version_vector = HashMap::new();
         version_vector.insert(replica_id.to_string(), 1);
-        
+
         Self {
             entity_id,
             position,
@@ -59,55 +78,63 @@ impl SpatialEntityState {
             creation_epoch: Epoch::new(0),
             update_epoch: Epoch::new(1),
             is_deleted: false,
+            tx_id: 0,                      // System transaction
+            visibility: VERSION_COMMITTED, // Default committed
         }
     }
-    
+
     /// Check if a position update is allowed by the spatial fence
     pub fn is_valid_position(&self, new_position: Vec3) -> bool {
-        new_position.x >= self.spatial_fence.min.x && new_position.x <= self.spatial_fence.max.x &&
-        new_position.y >= self.spatial_fence.min.y && new_position.y <= self.spatial_fence.max.y &&
-        new_position.z >= self.spatial_fence.min.z && new_position.z <= self.spatial_fence.max.z
+        new_position.x >= self.spatial_fence.min.x
+            && new_position.x <= self.spatial_fence.max.x
+            && new_position.y >= self.spatial_fence.min.y
+            && new_position.y <= self.spatial_fence.max.y
+            && new_position.z >= self.spatial_fence.min.z
+            && new_position.z <= self.spatial_fence.max.z
     }
-    
+
     /// Update spatial position if within fence constraints
     pub fn update_position(&mut self, new_position: Vec3, replica_id: &str) -> Result<()> {
         if !self.is_valid_position(new_position) {
             return Err(anyhow::anyhow!(
-                "Position update violates spatial fence: {:?} not within {:?}", 
-                new_position, 
+                "Position update violates spatial fence: {:?} not within {:?}",
+                new_position,
                 self.spatial_fence
             ));
         }
-        
+
         // Update version vector
         let current_version = self.version_vector.get(replica_id).unwrap_or(&0);
-        self.version_vector.insert(replica_id.to_string(), current_version + 1);
-        
+        self.version_vector
+            .insert(replica_id.to_string(), current_version + 1);
+
         self.position = new_position;
         self.update_epoch = Epoch::new(self.update_epoch.as_u64() + 1);
-        
+
         Ok(())
     }
-    
+
     /// Update semantic properties
     pub fn update_property(&mut self, key: &str, value: f64, replica_id: &str) {
         self.properties.insert(key.to_string(), value);
-        
+
         // Update version vector
         let current_version = self.version_vector.get(replica_id).unwrap_or(&0);
-        self.version_vector.insert(replica_id.to_string(), current_version + 1);
-        
+        self.version_vector
+            .insert(replica_id.to_string(), current_version + 1);
+
         self.update_epoch = Epoch::new(self.update_epoch.as_u64() + 1);
     }
-    
+
     /// Mark entity for deletion
     pub fn mark_deleted(&mut self, replica_id: &str) {
         self.is_deleted = true;
-        
+
         // Update version vector
         let current_version = self.version_vector.get(replica_id).unwrap_or(&0);
-        self.version_vector.insert(replica_id.to_string(), current_version + 1);
-        
+        self.version_vector
+            .insert(replica_id.to_string(), current_version + 1);
+
         self.update_epoch = Epoch::new(self.update_epoch.as_u64() + 1);
     }
 }
@@ -117,16 +144,16 @@ impl SpatialEntityState {
 pub struct FencedMergeOperation {
     /// Source replica ID initiating the merge
     pub source_replica: String,
-    
+
     /// Destination replica ID receiving the merge
     pub dest_replica: String,
-    
+
     /// Spatial entity being merged
     pub entity: SpatialEntityState,
-    
+
     /// Spatial fence for this merge operation
     pub merge_fence: BoundingBox,
-    
+
     /// Epoch timestamp for this merge
     pub epoch: Epoch,
 }
@@ -394,7 +421,9 @@ impl EdgePartition {
 
         // Update sync timestamp
         self.last_sync.store(
-            self.last_sync.load(Ordering::Acquire).max(other.last_sync.load(Ordering::Acquire)),
+            self.last_sync
+                .load(Ordering::Acquire)
+                .max(other.last_sync.load(Ordering::Acquire)),
             Ordering::Release,
         );
 
@@ -412,45 +441,64 @@ impl EdgePartition {
     }
 }
 
+/// GC statistics for transaction cleanup
+#[derive(Debug, Clone)]
+pub struct GcStats {
+    pub versions_collected: usize,
+    pub bytes_reclaimed: usize,
+}
+
 /// Manager for spatial CRDT operations
 #[derive(Debug)]
 pub struct SpatialCrdtManager {
     /// Current states of spatial entities
     entity_states: RwLock<HashMap<u64, SpatialEntityState>>,
-    
+
     /// Spatial index for efficient location queries
     octree: RwLock<Octree>,
-    
+
     /// Spatial fences defining valid regions for each entity
     fences: RwLock<HashMap<u64, BoundingBox>>,
-    
+
     /// Replica identifier for this instance
     replica_id: String,
-    
+
     /// Epoch manager for MVCC coordination
     epoch_manager: Arc<EpochManager>,
+
+    /// Uncommitted states tracked by transaction ID (Task 43)
+    uncommitted_states: RwLock<HashMap<u64, Vec<SpatialEntityState>>>,
+
+    /// Aborted states tracked for garbage collection (Task 43)
+    aborted_states: RwLock<Vec<SpatialEntityState>>,
 }
 
 impl SpatialCrdtManager {
     /// Create a new spatial CRDT manager
-    pub fn new(replica_id: String, octree_bounds: BoundingBox, epoch_manager: Arc<EpochManager>) -> Self {
+    pub fn new(
+        replica_id: String,
+        octree_bounds: BoundingBox,
+        epoch_manager: Arc<EpochManager>,
+    ) -> Self {
         Self {
             entity_states: RwLock::new(HashMap::new()),
             octree: RwLock::new(Octree::new(octree_bounds)),
             fences: RwLock::new(HashMap::new()),
             replica_id,
             epoch_manager,
+            uncommitted_states: RwLock::new(HashMap::new()),
+            aborted_states: RwLock::new(Vec::new()),
         }
     }
-    
+
     /// Add a new spatial entity with initial fencing
     pub fn add_entity(&self, entity_id: u64, position: Vec3, fence: BoundingBox) -> Result<()> {
         let mut states = self.entity_states.write();
         let mut octree = self.octree.write();
-        
+
         let entity = SpatialEntityState::new(entity_id, position, &self.replica_id, fence);
         states.insert(entity_id, entity);
-        
+
         // Add to spatial index
         octree.insert(NodePoint {
             id: entity_id,
@@ -458,16 +506,19 @@ impl SpatialCrdtManager {
             y: position.y,
             z: position.z,
         });
-        
+
         Ok(())
     }
-    
-    /// Get an entity by ID
+
+    /// Get an entity by ID (with visibility filtering)
     pub fn get_entity(&self, entity_id: u64) -> Option<SpatialEntityState> {
         let states = self.entity_states.read();
-        states.get(&entity_id).cloned()
+        states
+            .get(&entity_id)
+            .filter(|s| s.visibility == VERSION_COMMITTED)
+            .cloned()
     }
-    
+
     /// Perform a fenced merge operation from another replica
     pub fn fenced_merge(&self, merge_op: FencedMergeOperation) -> Result<()> {
         // Check if merge operation respects the spatial fence
@@ -478,10 +529,10 @@ impl SpatialCrdtManager {
                 merge_op.merge_fence
             ));
         }
-        
+
         let mut states = self.entity_states.write();
         let mut octree = self.octree.write();
-        
+
         // Apply merge based on spatial CRDT rules
         match states.get_mut(&merge_op.entity.entity_id) {
             Some(existing_state) => {
@@ -489,17 +540,20 @@ impl SpatialCrdtManager {
                 if self.is_causally_newer(&merge_op.entity, existing_state) {
                     // Merge version vectors
                     for (replica, version) in &merge_op.entity.version_vector {
-                        let current_version = existing_state.version_vector.entry(replica.clone()).or_insert(0);
+                        let current_version = existing_state
+                            .version_vector
+                            .entry(replica.clone())
+                            .or_insert(0);
                         *current_version = (*current_version).max(*version);
                     }
-                    
+
                     // Only update position if within current spatial fence
                     if existing_state.is_valid_position(merge_op.entity.position) {
                         // Update properties if valid
                         existing_state.position = merge_op.entity.position;
                         existing_state.properties = merge_op.entity.properties.clone();
                         existing_state.update_epoch = merge_op.entity.update_epoch;
-                        
+
                         // Update octree with new position
                         octree.insert(NodePoint {
                             id: merge_op.entity.entity_id,
@@ -512,8 +566,9 @@ impl SpatialCrdtManager {
             }
             None => {
                 // Entity doesn't exist, create it (but validate within destination fence)
-                if merge_op.dest_replica == self.replica_id &&
-                   merge_op.merge_fence.contains(merge_op.entity.position) {
+                if merge_op.dest_replica == self.replica_id
+                    && merge_op.merge_fence.contains(merge_op.entity.position)
+                {
                     states.insert(merge_op.entity.entity_id, merge_op.entity.clone());
 
                     // Add to spatial index
@@ -526,17 +581,21 @@ impl SpatialCrdtManager {
                 }
             }
         }
-        
+
         Ok(())
     }
-    
+
     /// Check if a new state is causally newer than an existing state using version vectors
-    fn is_causally_newer(&self, new_state: &SpatialEntityState, existing_state: &SpatialEntityState) -> bool {
+    fn is_causally_newer(
+        &self,
+        new_state: &SpatialEntityState,
+        existing_state: &SpatialEntityState,
+    ) -> bool {
         // Check if the new state has a greater version in at least one replica
         // and not less than in any other replica (causal dominance)
         let mut has_greater = false;
         let mut has_less = false;
-        
+
         // Check all replicas in new state
         for (replica, &new_version) in &new_state.version_vector {
             let existing_version = existing_state.version_vector.get(replica).unwrap_or(&0);
@@ -544,10 +603,10 @@ impl SpatialCrdtManager {
                 has_greater = true;
             } else if new_version < *existing_version {
                 has_less = true;
-                break;  // Early exit if any dimension is less
+                break; // Early exit if any dimension is less
             }
         }
-        
+
         // Check all replicas in existing state that are not in new state
         for (replica, &existing_version) in &existing_state.version_vector {
             if !new_state.version_vector.contains_key(replica) && existing_version > 0 {
@@ -556,18 +615,18 @@ impl SpatialCrdtManager {
                 // For simplicity in this prototype, we'll prefer the new state
             }
         }
-        
+
         has_greater && !has_less
     }
-    
+
     /// Query entities within a spatial region respecting fence constraints
     pub fn query_in_region(&self, bounds: &BoundingBox) -> Vec<u64> {
         let states = self.entity_states.read();
         let octree = self.octree.read();
-        
+
         // Get candidates from octree within the bounds
         let candidates = octree.query_aabb(bounds);
-        
+
         candidates
             .iter()
             .filter_map(|point| {
@@ -585,13 +644,17 @@ impl SpatialCrdtManager {
             })
             .collect()
     }
-    
+
     /// Resolve conflicting states during merge
-    pub fn resolve_conflicts(&self, entity_id: u64, conflicting_states: Vec<SpatialEntityState>) -> Result<SpatialEntityState> {
+    pub fn resolve_conflicts(
+        &self,
+        entity_id: u64,
+        conflicting_states: Vec<SpatialEntityState>,
+    ) -> Result<SpatialEntityState> {
         if conflicting_states.is_empty() {
             return Err(anyhow::anyhow!("No conflicting states to resolve"));
         }
-        
+
         // Spatial-aware conflict resolution: pick state with highest combined version
         let mut best_state = &conflicting_states[0];
         for state in &conflicting_states[1..] {
@@ -603,21 +666,160 @@ impl SpatialCrdtManager {
                 best_state = state;
             }
         }
-        
+
         Ok(best_state.clone())
     }
-    
+
     /// Score spatial conflicts (lower score means less conflict)
     fn spatial_conflict_score(&self, state: &SpatialEntityState) -> u64 {
         // In a real implementation, this would calculate conflicts with other spatial entities
         // For now, return the timestamp value as a simple proxy
         state.update_epoch.as_u64()
     }
-    
+
     /// Get all managed entities
     pub fn get_all_entities(&self) -> Vec<SpatialEntityState> {
         let states = self.entity_states.read();
         states.values().cloned().collect()
+    }
+
+    // ========== TRANSACTION API (Task 43) ==========
+
+    /// Create uncommitted CRDT state
+    pub fn create_version_uncommitted(&self, mut entity: SpatialEntityState) -> Result<()> {
+        // Validate spatial fence if present
+        if !entity.spatial_fence.contains(entity.position) {
+            anyhow::bail!("Entity position violates spatial fence");
+        }
+
+        entity.visibility = VERSION_UNCOMMITTED;
+
+        let mut uncommitted = self.uncommitted_states.write();
+        uncommitted
+            .entry(entity.tx_id)
+            .or_insert_with(Vec::new)
+            .push(entity);
+        Ok(())
+    }
+
+    /// Publish transaction (make CRDT states visible with merge)
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        let mut uncommitted = self.uncommitted_states.write();
+        if let Some(states) = uncommitted.remove(&tx_id) {
+            drop(uncommitted); // Release lock
+
+            // Apply states with CRDT merge semantics
+            for mut state in states {
+                state.visibility = VERSION_COMMITTED;
+                self.apply_committed_state(state)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Rollback transaction (mark CRDT states as aborted)
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        let mut uncommitted = self.uncommitted_states.write();
+        if let Some(mut states) = uncommitted.remove(&tx_id) {
+            // Mark as aborted
+            for state in &mut states {
+                state.visibility = VERSION_ABORTED;
+            }
+
+            // Store aborted states for GC
+            let mut aborted = self.aborted_states.write();
+            aborted.extend(states);
+        }
+        Ok(())
+    }
+
+    /// Garbage collect aborted CRDT states
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        let mut aborted = self.aborted_states.write();
+        let count = aborted.len();
+
+        // Calculate approximate bytes (rough estimate)
+        let bytes = count * std::mem::size_of::<SpatialEntityState>();
+
+        // Clear all aborted states
+        aborted.clear();
+
+        Ok(GcStats {
+            versions_collected: count,
+            bytes_reclaimed: bytes,
+        })
+    }
+
+    /// Query entities in spatial region (with visibility filtering)
+    pub fn query_spatial_region(&self, bounds: BoundingBox) -> Vec<SpatialEntityState> {
+        let states = self.entity_states.read();
+        let octree = self.octree.read();
+
+        // Get node IDs in region
+        let center = Vec3::new(
+            (bounds.min.x + bounds.max.x) / 2.0,
+            (bounds.min.y + bounds.max.y) / 2.0,
+            (bounds.min.z + bounds.max.z) / 2.0,
+        );
+        let radius = (bounds.max - bounds.min).length() / 2.0;
+        let points = octree.query_sphere(center, radius);
+
+        // Filter by visibility (only committed)
+        points
+            .iter()
+            .filter_map(|p| states.get(&p.id))
+            .filter(|s| s.visibility == VERSION_COMMITTED)
+            .cloned()
+            .collect()
+    }
+
+    // ========== HELPER METHODS ==========
+
+    /// Apply a committed state with CRDT merge semantics (internal)
+    fn apply_committed_state(&self, state: SpatialEntityState) -> Result<()> {
+        let mut states = self.entity_states.write();
+        let mut octree = self.octree.write();
+
+        match states.get_mut(&state.entity_id) {
+            Some(existing) => {
+                // CRDT merge: apply if causally newer
+                if self.is_causally_newer(&state, existing) {
+                    // Merge version vectors
+                    for (replica, version) in &state.version_vector {
+                        let current = existing.version_vector.entry(replica.clone()).or_insert(0);
+                        *current = (*current).max(*version);
+                    }
+
+                    // Update position if within fence
+                    if existing.is_valid_position(state.position) {
+                        existing.position = state.position;
+                        existing.properties = state.properties;
+                        existing.update_epoch = state.update_epoch;
+                        existing.visibility = state.visibility;
+                        existing.tx_id = state.tx_id;
+
+                        // Update octree
+                        octree.insert(NodePoint {
+                            id: state.entity_id,
+                            x: state.position.x,
+                            y: state.position.y,
+                            z: state.position.z,
+                        });
+                    }
+                }
+            }
+            None => {
+                // New entity
+                octree.insert(NodePoint {
+                    id: state.entity_id,
+                    x: state.position.x,
+                    y: state.position.y,
+                    z: state.position.z,
+                });
+                states.insert(state.entity_id, state);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -641,8 +843,16 @@ pub struct ScrdtMvcc {
 
 impl ScrdtMvcc {
     /// Create a new sCRDT-MVCC instance
-    pub fn new(replica_id: String, octree_bounds: BoundingBox, epoch_manager: Arc<EpochManager>) -> Self {
-        let crdt_manager = Arc::new(SpatialCrdtManager::new(replica_id.clone(), octree_bounds, epoch_manager.clone()));
+    pub fn new(
+        replica_id: String,
+        octree_bounds: BoundingBox,
+        epoch_manager: Arc<EpochManager>,
+    ) -> Self {
+        let crdt_manager = Arc::new(SpatialCrdtManager::new(
+            replica_id.clone(),
+            octree_bounds,
+            epoch_manager.clone(),
+        ));
 
         Self {
             crdt_manager,
@@ -652,49 +862,58 @@ impl ScrdtMvcc {
             distributed_optimized: true,
         }
     }
-    
+
     /// Add a new spatial entity with fencing constraints
     pub fn add_entity(&self, entity_id: u64, position: Vec3, fence: BoundingBox) -> Result<()> {
         self.crdt_manager.add_entity(entity_id, position, fence)
     }
-    
+
     /// Get an entity by ID
     pub fn get_entity(&self, entity_id: u64) -> Option<SpatialEntityState> {
         self.crdt_manager.get_entity(entity_id)
     }
-    
+
     /// Perform fenced merge operation from another replica
     pub fn fenced_merge(&self, merge_op: FencedMergeOperation) -> Result<()> {
         self.crdt_manager.fenced_merge(merge_op)
     }
-    
+
     /// Query entities within a spatial region respecting fence constraints
     pub fn query_in_region(&self, bounds: &BoundingBox) -> Vec<u64> {
         self.crdt_manager.query_in_region(bounds)
     }
-    
+
     /// Resolve conflicts between multiple entity states
-    pub fn resolve_spatial_conflicts(&self, entity_id: u64, conflicting_states: Vec<SpatialEntityState>) -> Result<SpatialEntityState> {
-        self.crdt_manager.resolve_conflicts(entity_id, conflicting_states)
+    pub fn resolve_spatial_conflicts(
+        &self,
+        entity_id: u64,
+        conflicting_states: Vec<SpatialEntityState>,
+    ) -> Result<SpatialEntityState> {
+        self.crdt_manager
+            .resolve_conflicts(entity_id, conflicting_states)
     }
-    
+
     /// Check if optimized for distributed operations
     pub fn is_distributed_optimized(&self) -> bool {
         self.distributed_optimized
     }
-    
+
     /// Get the replica identifier
     pub fn replica_id(&self) -> &str {
         &self.replica_id
     }
-    
+
     /// Get all managed entities
     pub fn get_all_entities(&self) -> Vec<SpatialEntityState> {
         self.crdt_manager.get_all_entities()
     }
 
     /// Create a new edge partition
-    pub fn create_edge_partition(&self, partition_id: String, spatial_bounds: BoundingBox) -> Result<Arc<EdgePartition>> {
+    pub fn create_edge_partition(
+        &self,
+        partition_id: String,
+        spatial_bounds: BoundingBox,
+    ) -> Result<Arc<EdgePartition>> {
         let mut partitions = self.edge_partitions.write();
 
         if partitions.contains_key(&partition_id) {
@@ -715,9 +934,14 @@ impl ScrdtMvcc {
     }
 
     /// Sync edge partition with another replica's partition
-    pub fn sync_partitions(&self, partition_id: &str, other_partition: &EdgePartition) -> Result<()> {
+    pub fn sync_partitions(
+        &self,
+        partition_id: &str,
+        other_partition: &EdgePartition,
+    ) -> Result<()> {
         let partitions = self.edge_partitions.read();
-        let partition = partitions.get(partition_id)
+        let partition = partitions
+            .get(partition_id)
             .ok_or_else(|| anyhow::anyhow!("Partition {} not found", partition_id))?;
 
         partition.sync_with(other_partition)
@@ -726,7 +950,11 @@ impl ScrdtMvcc {
     /// Perform fenced merge and assign merge timestamp
     ///
     /// This transforms CRDT state into core transactions per PRD
-    pub fn fenced_merge_with_timestamp(&self, merge_op: FencedMergeOperation, merge_ts: Epoch) -> Result<()> {
+    pub fn fenced_merge_with_timestamp(
+        &self,
+        merge_op: FencedMergeOperation,
+        merge_ts: Epoch,
+    ) -> Result<()> {
         // Record merge timestamp
         let mut updated_merge_op = merge_op.clone();
         updated_merge_op.epoch = merge_ts;
@@ -740,6 +968,131 @@ impl ScrdtMvcc {
         let partitions = self.edge_partitions.read();
         partitions.values().cloned().collect()
     }
+
+    // ========== TRANSACTION API (Task 44) ==========
+
+    /// Create uncommitted CRDT state (delegate to crdt_manager)
+    pub fn create_version_uncommitted(&self, entity: SpatialEntityState) -> Result<()> {
+        self.crdt_manager.create_version_uncommitted(entity)
+    }
+
+    /// Publish transaction (delegate to crdt_manager)
+    pub fn publish(&self, tx_id: u64) -> Result<()> {
+        self.crdt_manager.publish(tx_id)
+    }
+
+    /// Rollback transaction (delegate to crdt_manager)
+    pub fn rollback(&self, tx_id: u64) -> Result<()> {
+        self.crdt_manager.rollback(tx_id)
+    }
+
+    /// Garbage collect aborted CRDT states (delegate to crdt_manager)
+    pub fn gc_aborted_versions(&self) -> Result<GcStats> {
+        self.crdt_manager.gc_aborted_versions()
+    }
+}
+
+// ========== MVCC Mode Coordinator Implementation ==========
+
+/// Snapshot wrapper for sCRDT-MVCC that implements ModeSnapshot trait
+pub struct ScrdtModeSnapshot {
+    snapshot_epoch: Epoch,
+    entity_states: HashMap<u64, SpatialEntityState>,
+}
+
+impl ModeSnapshot for ScrdtModeSnapshot {
+    fn epoch(&self) -> Epoch {
+        self.snapshot_epoch
+    }
+
+    fn read_node(&self, node_id: u64) -> Result<NodeRec> {
+        // Get CRDT entity state and convert to NodeRec
+        let entity = self
+            .entity_states
+            .get(&node_id)
+            .ok_or_else(|| anyhow::anyhow!("Entity {} not found in sCRDT snapshot", node_id))?;
+
+        Ok(NodeRec {
+            id: entity.entity_id,
+            x: entity.position.x,
+            y: entity.position.y,
+            z: entity.position.z,
+            edge_off: 0,
+            edge_len: 0,
+            morton_code: 0,
+            flags: if entity.is_deleted { 1 } else { 0 },
+            begin_ts: entity.creation_epoch.0,
+            end_ts: if entity.is_deleted {
+                entity.update_epoch.0
+            } else {
+                u64::MAX
+            },
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
+        })
+    }
+
+    fn read_edges(&self, _node: &NodeRec) -> Result<Vec<EdgeRec>> {
+        // sCRDT-MVCC manages entity states, edge partitions are separate
+        Ok(Vec::new())
+    }
+
+    fn is_valid(&self) -> bool {
+        // sCRDT snapshots are always valid (CRDT state is immutable)
+        true
+    }
+}
+
+impl MvccModeCoordinator for ScrdtMvcc {
+    fn create_snapshot(&self, epoch: Epoch) -> Result<Box<dyn ModeSnapshot>> {
+        // Clone all entity states at snapshot epoch
+        let entity_states = {
+            let states = self.crdt_manager.entity_states.read();
+            states.clone()
+        };
+
+        Ok(Box::new(ScrdtModeSnapshot {
+            snapshot_epoch: epoch,
+            entity_states,
+        }))
+    }
+
+    fn apply_deltas(&self, _epoch: Epoch) -> Result<()> {
+        // sCRDT applies changes via fenced merge operations
+        Ok(())
+    }
+
+    fn perform_gc(&self, min_active_epoch: Option<Epoch>) -> Result<()> {
+        if let Some(min_epoch) = min_active_epoch {
+            // Remove tombstoned entities older than min_epoch
+            let mut states = self.crdt_manager.entity_states.write();
+            states.retain(|_, entity| !(entity.is_deleted && entity.update_epoch < min_epoch));
+        }
+        Ok(())
+    }
+
+    fn get_statistics(&self) -> u64 {
+        // Return number of active entities
+        let states = self.crdt_manager.entity_states.read();
+        states.len() as u64
+    }
+
+    fn begin_tx(&self) -> Result<Epoch> {
+        Ok(self.epoch_manager.next_timestamp())
+    }
+
+    fn commit_tx(&self, _epoch: Epoch) -> Result<()> {
+        // Commits happen via fenced merge operations
+        Ok(())
+    }
+
+    fn gc_epoch(&self, min_epoch: Epoch) -> Result<()> {
+        // Remove tombstoned entities before min_epoch
+        let mut states = self.crdt_manager.entity_states.write();
+        states.retain(|_, entity| !(entity.is_deleted && entity.update_epoch.0 < min_epoch.0));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -749,12 +1102,9 @@ mod tests {
 
     #[test]
     fn test_spatial_entity_state_creation() {
-        let fence = BoundingBox::new(
-            Vec3::new(-1.0, -1.0, -1.0),
-            Vec3::new(1.0, 1.0, 1.0),
-        );
+        let fence = BoundingBox::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
         let entity = SpatialEntityState::new(1, Vec3::new(0.0, 0.0, 0.0), "replica1", fence);
-        
+
         assert_eq!(entity.entity_id, 1);
         assert_eq!(entity.position, Vec3::new(0.0, 0.0, 0.0));
         assert!(entity.version_vector.contains_key("replica1"));
@@ -764,17 +1114,14 @@ mod tests {
 
     #[test]
     fn test_spatial_entity_position_validation() {
-        let fence = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(5.0, 5.0, 5.0),
-        );
+        let fence = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 5.0));
         let entity = SpatialEntityState::new(1, Vec3::new(1.0, 1.0, 1.0), "replica1", fence);
-        
+
         // Valid positions
         assert!(entity.is_valid_position(Vec3::new(2.0, 3.0, 4.0)));
         assert!(entity.is_valid_position(Vec3::new(0.0, 0.0, 0.0))); // On bounds
         assert!(entity.is_valid_position(Vec3::new(5.0, 5.0, 5.0))); // On bounds
-        
+
         // Invalid positions
         assert!(!entity.is_valid_position(Vec3::new(-1.0, 0.0, 0.0))); // Outside fence
         assert!(!entity.is_valid_position(Vec3::new(0.0, -1.0, 0.0))); // Outside fence
@@ -784,11 +1131,8 @@ mod tests {
     #[test]
     fn test_spatial_crdt_manager_creation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
-        
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+
         let manager = SpatialCrdtManager::new("test_replica".to_string(), bounds, epoch_manager);
         let entities = manager.get_all_entities();
         assert!(entities.is_empty());
@@ -797,20 +1141,16 @@ mod tests {
     #[test]
     fn test_entity_addition_and_retrieval() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
-        
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+
         let scrdt_mvcc = ScrdtMvcc::new("test_replica".to_string(), bounds, epoch_manager);
-        
+
         // Add an entity
-        let entity_fence = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(1.0, 1.0, 1.0),
-        );
-        scrdt_mvcc.add_entity(1, Vec3::new(0.5, 0.5, 0.5), entity_fence).unwrap();
-        
+        let entity_fence = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
+        scrdt_mvcc
+            .add_entity(1, Vec3::new(0.5, 0.5, 0.5), entity_fence)
+            .unwrap();
+
         // Retrieve the entity
         let entity = scrdt_mvcc.get_entity(1).unwrap();
         assert_eq!(entity.entity_id, 1);
@@ -821,24 +1161,25 @@ mod tests {
     #[test]
     fn test_fenced_merge_operations() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
-        
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+
         let scrdt_mvcc = ScrdtMvcc::new("test_replica".to_string(), bounds, epoch_manager);
-        
+
         // Add an entity with fence
-        let entity_fence = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(2.0, 2.0, 2.0),
-        );
-        scrdt_mvcc.add_entity(1, Vec3::new(1.0, 1.0, 1.0), entity_fence.clone()).unwrap();
-        
+        let entity_fence = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 2.0, 2.0));
+        scrdt_mvcc
+            .add_entity(1, Vec3::new(1.0, 1.0, 1.0), entity_fence.clone())
+            .unwrap();
+
         // Try to merge with a position inside the fence
-        let mut merge_entity = SpatialEntityState::new(1, Vec3::new(1.5, 1.5, 1.5), "replica2", entity_fence.clone());
+        let mut merge_entity = SpatialEntityState::new(
+            1,
+            Vec3::new(1.5, 1.5, 1.5),
+            "replica2",
+            entity_fence.clone(),
+        );
         merge_entity.update_epoch = Epoch::new(10); // Higher epoch
-        
+
         let merge_op = FencedMergeOperation {
             source_replica: "replica2".to_string(),
             dest_replica: "test_replica".to_string(),
@@ -846,7 +1187,7 @@ mod tests {
             merge_fence: entity_fence.clone(),
             epoch: Epoch::new(10),
         };
-        
+
         // This should succeed (position is within fence)
         assert!(scrdt_mvcc.fenced_merge(merge_op).is_ok());
     }
@@ -854,24 +1195,25 @@ mod tests {
     #[test]
     fn test_fenced_merge_violation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
-        
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+
         let scrdt_mvcc = ScrdtMvcc::new("test_replica".to_string(), bounds, epoch_manager);
-        
+
         // Add an entity with fence
-        let entity_fence = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(1.0, 1.0, 1.0),
-        );
-        scrdt_mvcc.add_entity(1, Vec3::new(0.5, 0.5, 0.5), entity_fence.clone()).unwrap();
-        
+        let entity_fence = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
+        scrdt_mvcc
+            .add_entity(1, Vec3::new(0.5, 0.5, 0.5), entity_fence.clone())
+            .unwrap();
+
         // Try to merge with a position outside the fence
-        let mut merge_entity = SpatialEntityState::new(1, Vec3::new(5.0, 5.0, 5.0), "replica2", entity_fence.clone());
+        let mut merge_entity = SpatialEntityState::new(
+            1,
+            Vec3::new(5.0, 5.0, 5.0),
+            "replica2",
+            entity_fence.clone(),
+        );
         merge_entity.update_epoch = Epoch::new(10); // Higher epoch
-        
+
         let merge_op = FencedMergeOperation {
             source_replica: "replica2".to_string(),
             dest_replica: "test_replica".to_string(),
@@ -879,7 +1221,7 @@ mod tests {
             merge_fence: entity_fence, // Original fence should reject position (5,5,5)
             epoch: Epoch::new(10),
         };
-        
+
         // This should fail (position is outside fence)
         assert!(scrdt_mvcc.fenced_merge(merge_op).is_err());
     }
@@ -887,10 +1229,7 @@ mod tests {
     #[test]
     fn test_distributed_optimization_flag() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
 
         let scrdt_mvcc = ScrdtMvcc::new("test_replica".to_string(), bounds, epoch_manager);
         assert!(scrdt_mvcc.is_distributed_optimized());
@@ -1005,10 +1344,7 @@ mod tests {
 
     #[test]
     fn test_edge_partition_creation() {
-        let bounds = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
 
         let partition = EdgePartition::new("partition_1".to_string(), bounds);
 
@@ -1018,10 +1354,7 @@ mod tests {
 
     #[test]
     fn test_edge_partition_occupancy() {
-        let bounds = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
 
         let partition = EdgePartition::new("partition_1".to_string(), bounds);
 
@@ -1040,10 +1373,7 @@ mod tests {
 
     #[test]
     fn test_edge_partition_labels() {
-        let bounds = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
 
         let partition = EdgePartition::new("partition_1".to_string(), bounds);
 
@@ -1059,10 +1389,7 @@ mod tests {
 
     #[test]
     fn test_edge_partition_sync() {
-        let bounds = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
 
         let partition1 = EdgePartition::new("partition_1".to_string(), bounds);
         let partition2 = EdgePartition::new("partition_1".to_string(), bounds);
@@ -1086,17 +1413,11 @@ mod tests {
     #[test]
     fn test_scrdt_mvcc_edge_partition_creation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
 
         let scrdt_mvcc = ScrdtMvcc::new("test_replica".to_string(), bounds, epoch_manager);
 
-        let partition_bounds = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(5.0, 5.0, 5.0),
-        );
+        let partition_bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 5.0));
 
         let partition = scrdt_mvcc.create_edge_partition("edge_1".to_string(), partition_bounds);
         assert!(partition.is_ok());
@@ -1112,22 +1433,20 @@ mod tests {
     #[test]
     fn test_scrdt_mvcc_partition_sync() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
 
         let scrdt_mvcc1 = ScrdtMvcc::new("replica1".to_string(), bounds, epoch_manager.clone());
         let scrdt_mvcc2 = ScrdtMvcc::new("replica2".to_string(), bounds, epoch_manager);
 
-        let partition_bounds = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(5.0, 5.0, 5.0),
-        );
+        let partition_bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 5.0));
 
         // Create partition on both replicas
-        let partition1 = scrdt_mvcc1.create_edge_partition("edge_1".to_string(), partition_bounds).unwrap();
-        let partition2 = scrdt_mvcc2.create_edge_partition("edge_1".to_string(), partition_bounds).unwrap();
+        let partition1 = scrdt_mvcc1
+            .create_edge_partition("edge_1".to_string(), partition_bounds)
+            .unwrap();
+        let partition2 = scrdt_mvcc2
+            .create_edge_partition("edge_1".to_string(), partition_bounds)
+            .unwrap();
 
         // Add data to partition1
         partition1.mark_occupied(1, 100);
@@ -1147,22 +1466,23 @@ mod tests {
     #[test]
     fn test_fenced_merge_with_timestamp() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let bounds = BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
 
         let scrdt_mvcc = ScrdtMvcc::new("test_replica".to_string(), bounds, epoch_manager);
 
         // Add an entity
-        let entity_fence = BoundingBox::new(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(2.0, 2.0, 2.0),
-        );
-        scrdt_mvcc.add_entity(1, Vec3::new(1.0, 1.0, 1.0), entity_fence.clone()).unwrap();
+        let entity_fence = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 2.0, 2.0));
+        scrdt_mvcc
+            .add_entity(1, Vec3::new(1.0, 1.0, 1.0), entity_fence.clone())
+            .unwrap();
 
         // Create merge operation
-        let merge_entity = SpatialEntityState::new(1, Vec3::new(1.5, 1.5, 1.5), "replica2", entity_fence.clone());
+        let merge_entity = SpatialEntityState::new(
+            1,
+            Vec3::new(1.5, 1.5, 1.5),
+            "replica2",
+            entity_fence.clone(),
+        );
 
         let merge_op = FencedMergeOperation {
             source_replica: "replica2".to_string(),
@@ -1174,6 +1494,8 @@ mod tests {
 
         // Perform fenced merge with explicit timestamp
         let merge_ts = Epoch::new(1000);
-        assert!(scrdt_mvcc.fenced_merge_with_timestamp(merge_op, merge_ts).is_ok());
+        assert!(scrdt_mvcc
+            .fenced_merge_with_timestamp(merge_op, merge_ts)
+            .is_ok());
     }
 }
