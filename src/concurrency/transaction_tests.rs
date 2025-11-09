@@ -284,6 +284,10 @@ mod transaction_comprehensive_tests {
         let mut tx1 = manager.begin_transaction().unwrap();
         let mut tx2 = manager.begin_transaction().unwrap();
 
+        // Create nodes first
+        tx1.create_node(create_test_node(1, 0.0, 0.0, 0.0)).unwrap();
+        tx1.create_node(create_test_node(2, 1.0, 1.0, 1.0)).unwrap();
+
         // Both transactions try to modify edge (1, 2)
         tx1.create_edge(1, 2, 1.0).unwrap();
         tx2.delete_edge(1, 2).unwrap();
@@ -337,6 +341,12 @@ mod transaction_comprehensive_tests {
 
         let mut tx1 = manager.begin_transaction().unwrap();
         let mut tx2 = manager.begin_transaction().unwrap();
+
+        // Create nodes first
+        tx1.create_node(create_test_node(1, 0.0, 0.0, 0.0)).unwrap();
+        tx1.create_node(create_test_node(2, 1.0, 0.0, 0.0)).unwrap();
+        tx2.create_node(create_test_node(3, 2.0, 0.0, 0.0)).unwrap();
+        tx2.create_node(create_test_node(4, 3.0, 0.0, 0.0)).unwrap();
 
         // Different edges - no conflict
         tx1.create_edge(1, 2, 1.0).unwrap();
@@ -518,14 +528,18 @@ mod transaction_comprehensive_tests {
 
     #[test]
     fn test_large_batch_operations() {
+        // Clean up any previous test data
+        let test_path = PathBuf::from("/tmp/test_large_batch");
+        let _ = std::fs::remove_dir_all(&test_path);
+
         let epoch_manager = Arc::new(EpochManager::new());
         let storage = Arc::new(
             StorageManager::open(
-                &PathBuf::from("/tmp/test_large_batch"),
-                8192,
-                8192,
-                8192,
-                8192, // Larger buffers for this test
+                &test_path,
+                16384,
+                16384,
+                16384,
+                16384, // Larger buffers for this test (201 operations * 64 bytes = ~13KB)
             )
             .unwrap(),
         );
@@ -533,8 +547,8 @@ mod transaction_comprehensive_tests {
         let manager = TransactionManager::new(epoch_manager, storage);
         let mut tx = manager.begin_transaction().unwrap();
 
-        // Batch create 100 nodes
-        for i in 1..=100 {
+        // Batch create 101 nodes (need extra node for edges)
+        for i in 1..=101 {
             tx.create_node(create_test_node(
                 i,
                 i as f32,
@@ -549,7 +563,11 @@ mod transaction_comprehensive_tests {
             tx.create_edge(i, i + 1, i as f32).unwrap();
         }
 
-        assert!(tx.commit().is_ok());
+        let result = tx.commit();
+        if let Err(ref e) = result {
+            eprintln!("Large batch commit failed: {:?}", e);
+        }
+        assert!(result.is_ok());
     }
 
     #[test]

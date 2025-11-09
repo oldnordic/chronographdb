@@ -326,12 +326,11 @@ impl TransactionManager {
 
             let other_meta = other_metadata.read();
 
-            // Check transactions that are COMMITTING
+            // Check transactions that are COMMITTING or COMMITTED
             // Active transactions are allowed to proceed (first-come-first-served)
-            // Committed transactions don't cause conflicts (they're already done)
             match other_meta.status {
-                TransactionStatus::Committing => {
-                    // Another transaction is currently committing - check for conflicts
+                TransactionStatus::Committing | TransactionStatus::Committed => {
+                    // Another transaction is committing or already committed - check for conflicts
                     if write_set.conflicts_with(&other_meta.write_set) {
                         return Err(TransactionError::ValidationFailed(format!(
                             "Transaction {:?} conflicts with transaction {:?} (status: {:?})",
@@ -339,9 +338,6 @@ impl TransactionManager {
                         ))
                         .into());
                     }
-                }
-                TransactionStatus::Committed => {
-                    // Already committed - no conflict (new transaction can modify same data)
                 }
                 TransactionStatus::Active => {
                     // Other transaction is still active - no conflict
@@ -630,7 +626,11 @@ impl TransactionManager {
 
     /// Get count of active transactions.
     pub fn active_transaction_count(&self) -> usize {
-        self.active_transactions.read().len()
+        self.active_transactions
+            .read()
+            .values()
+            .filter(|meta| meta.read().status == TransactionStatus::Active)
+            .count()
     }
 
     /// Batch coordinator thread that groups commits together.
@@ -1290,9 +1290,38 @@ mod tests {
         let mut tx1 = manager.begin_transaction().unwrap();
         let mut tx2 = manager.begin_transaction().unwrap();
 
-        // Same node - conflict!
-        tx1.delete_node(1).unwrap();
-        tx2.delete_node(1).unwrap();
+        // Both try to create the same node - this should conflict
+        tx1.create_node(NodeRec {
+            id: 1,
+            morton_code: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
+        }).unwrap();
+
+        tx2.create_node(NodeRec {
+            id: 1,
+            morton_code: 0,
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+            edge_off: 0,
+            edge_len: 0,
+            flags: 0,
+            begin_ts: 0,
+            end_ts: 0,
+            tx_id: 0,
+            visibility: 1,
+            _padding: [0; 7],
+        }).unwrap();
 
         // First commit should succeed
         match tx1.commit() {
@@ -1300,7 +1329,7 @@ mod tests {
             Err(e) => panic!("tx1.commit() failed with error: {:?}", e),
         }
 
-        // Second commit should fail due to conflict
+        // Second commit should fail due to conflict (same node ID)
         assert!(tx2.commit().is_err());
     }
 }

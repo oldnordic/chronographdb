@@ -55,6 +55,11 @@ mod gc_integration_tests {
             GcConfig::default(),
         );
 
+        // Advance epoch manager to epoch 5
+        for _ in 0..5 {
+            epoch_manager.next_timestamp();
+        }
+
         // Register an active reader at epoch 5
         let reader_epoch = Epoch::new(5);
         epoch_manager.register_reader(reader_epoch);
@@ -63,12 +68,13 @@ mod gc_integration_tests {
         let safe = gc.calculate_safe_epoch();
         assert_eq!(safe, reader_epoch);
 
-        // Unregister the reader
+        // Unregister the reader and advance epoch
         epoch_manager.unregister_reader(reader_epoch);
+        let current_epoch = epoch_manager.next_timestamp();
 
-        // Safe epoch should now be current
+        // Safe epoch should now be current (greater than reader_epoch)
         let safe_after = gc.calculate_safe_epoch();
-        assert!(safe_after > reader_epoch);
+        assert!(safe_after >= current_epoch);
     }
 
     #[test]

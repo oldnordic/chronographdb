@@ -294,7 +294,7 @@ impl StorageManifest {
             nodes_len: 0,
             edges_len: 0,
             wal_len: 0,
-            next_node_id: 0,
+            next_node_id: 1, // Start node IDs at 1 (ID 0 reserved)
             checkpoint_lsn: 0,
         }
     }
@@ -346,7 +346,6 @@ fn open_segment(path: &Path, initial_size: u64, kind: SegmentKind) -> Result<Map
         .read(true)
         .write(true)
         .create(true)
-        .truncate(true)
         .open(path)?;
 
     let expected_size = SEGMENT_HEADER_LEN as u64 + initial_size;
@@ -1062,30 +1061,74 @@ impl StorageManager {
         Ok(())
     }
 
+    fn expand_wal_to_capacity(&self, min_capacity_bytes: u64) -> Result<()> {
+        let current_capacity = {
+            let wal_lock = self.wal.lock();
+            wal_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64
+        };
+
+        if min_capacity_bytes <= current_capacity {
+            return Ok(());
+        }
+
+        // Grow geometrically to reduce future reallocations
+        let mut target_capacity = min_capacity_bytes.max(current_capacity.saturating_mul(2)).max(1);
+
+        let wal_path = self.base_path.join("store.wal");
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&wal_path)?;
+
+        let total_len = SEGMENT_HEADER_LEN as u64 + target_capacity;
+        file.set_len(total_len)?;
+
+        let mut wal_lock = self.wal.lock();
+        wal_lock.mmap = unsafe {
+            MmapMut::map_mut(&file)
+                .map_err(|e| anyhow!("Failed to remap WAL {}: {}", wal_path.display(), e))?
+        };
+        wal_lock.current_len = total_len;
+        Ok(())
+    }
+
+    fn ensure_wal_capacity_for_append(&self, additional_bytes: u64) -> Result<()> {
+        loop {
+            let (logical_len, capacity) = {
+                let wal_lock = self.wal.lock();
+                if wal_lock.mmap.len() <= SEGMENT_HEADER_LEN {
+                    (0, 0)
+                } else {
+                    let header: WalHeader =
+                        *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+                    (
+                        header.logical_len,
+                        wal_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64,
+                    )
+                }
+            };
+
+            if logical_len + additional_bytes <= capacity && capacity > 0 {
+                return Ok(());
+            }
+
+            let required = logical_len + additional_bytes;
+            let target = if capacity == 0 {
+                required.next_power_of_two()
+            } else {
+                required.max(capacity.saturating_mul(2))
+            };
+
+            self.expand_wal_to_capacity(target)?;
+        }
+    }
+
     pub fn append_wal_entry(&self, entry: &WalEntry) -> Result<()> {
         let entry_bytes = bytes_of(entry);
         let entry_size = entry_bytes.len() as u64;
 
-        // Bug #6 Fix: Inline capacity check instead of calling wal_data_capacity()
-        // which would try to lock WAL again (recursive lock deadlock)
-        {
-            let wal_lock = self.wal.lock();
-            if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
-                let header: WalHeader =
-                    *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
-                // Inline capacity calculation to avoid recursive lock
-                let wal_capacity = wal_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64;
-                if header.logical_len + entry_size > wal_capacity {
-                    // Need to resize, but we'll handle this in a more complex scenario
-                    // For now, let's just return an error if resize is needed
-                    if header.logical_len + entry_size
-                        > (wal_lock.mmap.len() - SEGMENT_HEADER_LEN) as u64
-                    {
-                        return Err(anyhow!("WAL is full and needs resize"));
-                    }
-                }
-            }
-        }
+        self.ensure_wal_capacity_for_append(entry_size)?;
 
         let data_offset = SEGMENT_HEADER_LEN as u64;
         {
@@ -1103,6 +1146,15 @@ impl StorageManager {
             new_header.logical_len += entry_size;
             let header_bytes = bytes_of(&new_header);
             wal_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
+
+            wal_lock
+                .mmap
+                .flush_range(actual_offset as usize, entry_size as usize)
+                .map_err(|e| anyhow!("Failed to flush WAL entry: {}", e))?;
+            wal_lock
+                .mmap
+                .flush_range(0, std::mem::size_of::<WalHeader>())
+                .map_err(|e| anyhow!("Failed to flush WAL header: {}", e))?;
         } // Drop wal_lock here (RAII)
 
         // Call mark_dirty() AFTER dropping wal_lock to avoid lock-ordering violation
@@ -1922,7 +1974,8 @@ mod tests {
         let base_path = temp.path().join("store");
         let manager = open_manager(&base_path);
 
-        let node_create = WalEntry {
+        // Create first node (will get ID based on next_node_id)
+        let node_create_0 = WalEntry {
             timestamp: 1,
             node_id: 0,
             edge_dst: 0,
@@ -1936,11 +1989,30 @@ mod tests {
             lsn: 0,
         };
         manager
-            .append_wal_entry(&node_create)
-            .expect("append node wal");
+            .append_wal_entry(&node_create_0)
+            .expect("append node 0 wal");
 
-        let edge_create = WalEntry {
+        // Create second node for edge destination
+        let node_create_1 = WalEntry {
             timestamp: 2,
+            node_id: 1,
+            edge_dst: 0,
+            x: 4.0,
+            y: 5.0,
+            z: 6.0,
+            edge_w: 0.0,
+            entry_type: WAL_ENTRY_NODE_CREATE,
+            _padding: [0; 7],
+            tx_id: 0,
+            lsn: 0,
+        };
+        manager
+            .append_wal_entry(&node_create_1)
+            .expect("append node 1 wal");
+
+        // Create edge from node 0 to node 1
+        let edge_create = WalEntry {
+            timestamp: 3,
             node_id: 0,
             edge_dst: 1,
             x: 0.0,

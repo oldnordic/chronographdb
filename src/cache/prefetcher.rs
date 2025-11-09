@@ -76,7 +76,8 @@ impl OctantCounter {
         let current_window = self.current_window.load(Ordering::Relaxed);
         let mut count = 0;
         for i in 0..recent_epochs.min(window_len) {
-            let index = (current_window + window_len - i - 1) % window_len;
+            // Include current_window (i=0) and walk backwards
+            let index = (current_window + window_len - i) % window_len;
             count += self.access_counts[index].load(Ordering::Relaxed);
         }
         count
@@ -258,15 +259,18 @@ mod tests {
     fn test_octant_counter_scoring() {
         let counter = OctantCounter::new(1, 5, 0.7);
 
-        // Record some accesses
+        // Record some accesses at consecutive epochs
+        counter.record_access(0);
         counter.record_access(1);
         counter.record_access(2);
-        counter.record_access(1); // Second access in same epoch
 
-        // Check access count
+        // Check total access count
         assert_eq!(counter.total_access_count(), 3);
 
-        // Check recent access count
+        // Set current window to the last epoch (2)
+        counter.current_window.store(2, std::sync::atomic::Ordering::Relaxed);
+
+        // Check recent access count (should get epochs 2, 1, 0)
         assert_eq!(counter.recent_access_count(3), 3);
 
         // Check prefetch score

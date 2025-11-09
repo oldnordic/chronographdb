@@ -58,11 +58,11 @@ impl EvictionPolicy {
         let freq_score = self.freq_weight * access_count_f64.ln_1p();
 
         // Calculate recency component
-        let age_epochs = (current_epoch - last_access_epoch) as f64;
+        let age_epochs = current_epoch.saturating_sub(last_access_epoch) as f64;
         let recency_score = self.recency_weight / (1.0 + age_epochs);
 
         // Apply temporal decay based on creation age
-        let creation_age_epochs = (current_epoch - creation_epoch) as f64;
+        let creation_age_epochs = current_epoch.saturating_sub(creation_epoch) as f64;
         let decay_factor = 0.5f64.powf(creation_age_epochs / self.decay_halflife_epochs as f64);
 
         (freq_score + recency_score) * decay_factor
@@ -217,10 +217,13 @@ mod tests {
     fn test_eviction_policy_scoring() {
         let policy = EvictionPolicy::new(0.7, 0.3, 1000);
 
+        // Advance epoch to 150 so we can test with meaningful ages
+        policy.set_current_epoch(150);
+
         // Test scoring with different access counts and ages
-        let score1 = policy.score(1, 1, 1); // 1 access, very recent
-        let score2 = policy.score(10, 1, 1); // 10 accesses, very recent
-        let score3 = policy.score(1, 100, 1); // 1 access, old
+        let score1 = policy.score(1, 149, 1); // 1 access, age=1 (very recent)
+        let score2 = policy.score(10, 149, 1); // 10 accesses, age=1 (very recent)
+        let score3 = policy.score(1, 50, 1); // 1 access, age=100 (old)
 
         // More accesses should lead to higher score
         assert!(score2 > score1);
