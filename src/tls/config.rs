@@ -3,8 +3,8 @@
 // Defines security policies, cipher suites, and protocol versions
 
 use anyhow::Result;
-use rustls::{ServerConfig, ClientConfig, RootCertStore};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::{ClientConfig, RootCertStore, ServerConfig};
 
 /// TLS protocol version
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,8 +103,7 @@ impl TlsConfigBuilder {
             ServerConfig::builder_with_provider(provider.into())
                 .with_safe_default_protocol_versions()?
                 .with_client_cert_verifier(
-                    rustls::server::WebPkiClientVerifier::builder(root_store.into())
-                        .build()?
+                    rustls::server::WebPkiClientVerifier::builder(root_store.into()).build()?,
                 )
                 .with_single_cert(certs, key)?
         } else {
@@ -147,7 +146,10 @@ impl TlsConfigBuilder {
             }
             // Log errors but don't fail if some certs couldn't be loaded
             if !native_certs.errors.is_empty() {
-                eprintln!("Warning: {} errors loading native certificates", native_certs.errors.len());
+                eprintln!(
+                    "Warning: {} errors loading native certificates",
+                    native_certs.errors.len()
+                );
             }
         }
 
@@ -189,7 +191,10 @@ impl TlsConfigBuilder {
             }
             // Log errors but don't fail if some certs couldn't be loaded
             if !native_certs.errors.is_empty() {
-                eprintln!("Warning: {} errors loading native certificates", native_certs.errors.len());
+                eprintln!(
+                    "Warning: {} errors loading native certificates",
+                    native_certs.errors.len()
+                );
             }
         }
 
@@ -274,24 +279,18 @@ mod tests {
     #[test]
     fn test_build_server_config() {
         let mut cert_mgr = CertificateManager::new().unwrap();
-        let (certs, key) = cert_mgr.generate_self_signed_certificate(
-            "Test",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
-
-        let config = TlsConfigBuilder::new()
-            .build_server(certs, key)
+        let (certs, key) = cert_mgr
+            .generate_self_signed_certificate("Test", vec!["localhost".to_string()], 365)
             .unwrap();
+
+        let config = TlsConfigBuilder::new().build_server(certs, key).unwrap();
 
         assert!(config.alpn_protocols.is_empty());
     }
 
     #[test]
     fn test_build_client_config() {
-        let config = TlsConfigBuilder::new()
-            .build_client(None)
-            .unwrap();
+        let config = TlsConfigBuilder::new().build_client(None).unwrap();
 
         assert!(config.alpn_protocols.is_empty());
     }

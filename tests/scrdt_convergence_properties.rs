@@ -16,8 +16,8 @@ use std::collections::HashMap;
 // Simplified LWW-element-set for testing (mirrors src/acceleration/scrdt_mvcc.rs)
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LwwElementSet {
-    add_set: HashMap<u64, u64>,      // element → timestamp
-    remove_set: HashMap<u64, u64>,   // element → timestamp
+    add_set: HashMap<u64, u64>,    // element → timestamp
+    remove_set: HashMap<u64, u64>, // element → timestamp
 }
 
 impl LwwElementSet {
@@ -80,8 +80,8 @@ impl LwwElementSet {
 
 fn arb_lww_operations() -> impl Strategy<Value = Vec<(u64, u64, bool)>> {
     prop::collection::vec(
-        (0u64..10, 1u64..1000, prop::bool::ANY),  // (element, timestamp, is_add)
-        0..20
+        (0u64..10, 1u64..1000, prop::bool::ANY), // (element, timestamp, is_add)
+        0..20,
     )
 }
 
@@ -314,13 +314,13 @@ proptest! {
 #[derive(Debug, Clone, PartialEq)]
 struct MvccEntity {
     id: u64,
-    visibility: u8,  // 0=UNCOMMITTED, 1=COMMITTED, 2=ABORTED
+    visibility: u8, // 0=UNCOMMITTED, 1=COMMITTED, 2=ABORTED
     timestamp: u64,
 }
 
 impl MvccEntity {
     fn is_visible(&self) -> bool {
-        self.visibility == 1  // VERSION_COMMITTED
+        self.visibility == 1 // VERSION_COMMITTED
     }
 }
 
@@ -331,7 +331,7 @@ fn arb_mvcc_entities() -> impl Strategy<Value = Vec<MvccEntity>> {
             visibility: vis,
             timestamp: ts,
         }),
-        0..20
+        0..20,
     )
 }
 
@@ -394,8 +394,8 @@ fn test_all_crdt_properties_integration() {
     set1.remove(3, 150);
 
     let mut set2 = LwwElementSet::new();
-    set2.add(2, 250);  // Later timestamp for element 2
-    set2.add(3, 300);  // Re-add element 3 with later timestamp
+    set2.add(2, 250); // Later timestamp for element 2
+    set2.add(3, 300); // Re-add element 3 with later timestamp
     set2.add(4, 400);
 
     // T1: Commutativity
@@ -430,8 +430,11 @@ fn test_all_crdt_properties_integration() {
     let set1_elems: std::collections::HashSet<_> = set1.elements().into_iter().collect();
     let set2_elems: std::collections::HashSet<_> = set2.elements().into_iter().collect();
     for elem in merged_12.elements() {
-        assert!(set1_elems.contains(&elem) || set2_elems.contains(&elem),
-            "Monotonicity failed: spurious element {}", elem);
+        assert!(
+            set1_elems.contains(&elem) || set2_elems.contains(&elem),
+            "Monotonicity failed: spurious element {}",
+            elem
+        );
     }
 
     // T5: Eventual convergence (verified by commutativity above)

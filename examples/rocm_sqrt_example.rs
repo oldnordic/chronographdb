@@ -9,8 +9,8 @@
 //!
 //! **Build**: `cargo run --example rocm_sqrt_example --features rocm-acceleration`
 
-use geographdb_prototype::acceleration::amd_rocm::AmdRocmBackend;
 use anyhow::Result;
+use geographdb_prototype::acceleration::amd_rocm::AmdRocmBackend;
 use std::ffi::c_void;
 
 fn main() -> Result<()> {
@@ -70,12 +70,8 @@ fn main() -> Result<()> {
 
     // Step 6: Copy data to GPU
     println!("Step 6: Copying data to GPU...");
-    let data_bytes = unsafe {
-        std::slice::from_raw_parts(
-            test_data.as_ptr() as *const u8,
-            data_size,
-        )
-    };
+    let data_bytes =
+        unsafe { std::slice::from_raw_parts(test_data.as_ptr() as *const u8, data_size) };
     backend.copy_to_device(data_bytes, device_ptr)?;
     println!("✓ Data copied to GPU (Host → Device)\n");
 
@@ -111,12 +107,8 @@ fn main() -> Result<()> {
     // Step 9: Copy results back from GPU
     println!("Step 9: Copying results from GPU...");
     let mut result_data = vec![0.0_f32; test_data.len()];
-    let result_bytes = unsafe {
-        std::slice::from_raw_parts_mut(
-            result_data.as_mut_ptr() as *mut u8,
-            data_size,
-        )
-    };
+    let result_bytes =
+        unsafe { std::slice::from_raw_parts_mut(result_data.as_mut_ptr() as *mut u8, data_size) };
     backend.copy_from_device(device_ptr, result_bytes)?;
     println!("✓ Results copied from GPU (Device → Host)\n");
 
@@ -136,7 +128,10 @@ fn main() -> Result<()> {
     for (i, (&result, &expect)) in result_data.iter().zip(expected.iter()).enumerate() {
         let diff = (result - expect).abs();
         if diff > 0.001 {
-            println!("✗ Mismatch at index {}: got {}, expected {}", i, result, expect);
+            println!(
+                "✗ Mismatch at index {}: got {}, expected {}",
+                i, result, expect
+            );
             all_correct = false;
         }
     }

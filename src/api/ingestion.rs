@@ -92,13 +92,21 @@ fn parse_node_line(line: &str) -> Result<Option<Node>> {
         return Ok(None); // Skip invalid lines
     }
 
-    let _id: u64 = parts[0].trim().parse()
+    let _id: u64 = parts[0]
+        .trim()
+        .parse()
         .with_context(|| format!("Invalid node ID: {}", parts[0]))?;
-    let x: f32 = parts[1].trim().parse()
+    let x: f32 = parts[1]
+        .trim()
+        .parse()
         .with_context(|| format!("Invalid x coordinate: {}", parts[1]))?;
-    let y: f32 = parts[2].trim().parse()
+    let y: f32 = parts[2]
+        .trim()
+        .parse()
         .with_context(|| format!("Invalid y coordinate: {}", parts[2]))?;
-    let z: f32 = parts[3].trim().parse()
+    let z: f32 = parts[3]
+        .trim()
+        .parse()
         .with_context(|| format!("Invalid z coordinate: {}", parts[3]))?;
 
     Ok(Some(Node {
@@ -117,11 +125,17 @@ fn parse_edge_line(line: &str) -> Result<Option<(u64, u64, f32)>> {
         return Ok(None); // Skip invalid lines
     }
 
-    let src: u64 = parts[0].trim().parse()
+    let src: u64 = parts[0]
+        .trim()
+        .parse()
         .with_context(|| format!("Invalid source ID: {}", parts[0]))?;
-    let dst: u64 = parts[1].trim().parse()
+    let dst: u64 = parts[1]
+        .trim()
+        .parse()
         .with_context(|| format!("Invalid destination ID: {}", parts[1]))?;
-    let weight: f32 = parts[2].trim().parse()
+    let weight: f32 = parts[2]
+        .trim()
+        .parse()
         .with_context(|| format!("Invalid weight: {}", parts[2]))?;
 
     Ok(Some((src, dst, weight)))

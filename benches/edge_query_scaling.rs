@@ -6,22 +6,25 @@
 //! **Current Implementation:** O(N) linear scan (baseline)
 //! **Future with LSTS:** O(log S + M) where S=slices, M=matches
 
-use criterion::{criterion_group, criterion_main, Criterion, BenchmarkId};
-use geographdb_prototype::{Store, build_store};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use geographdb_prototype::storage::data_structures::{EdgeRec, VERSION_COMMITTED};
+use geographdb_prototype::{build_store, Store};
 use std::time::Duration;
 
 /// Create a store with N temporal edge versions spread across different timestamps
 fn setup_store_with_edge_versions(n_versions: usize) -> anyhow::Result<Store> {
-    std::env::set_var("GEODB_BASE_PATH", format!("./data/bench_edge_temporal_{}", n_versions));
+    std::env::set_var(
+        "GEODB_BASE_PATH",
+        format!("./data/bench_edge_temporal_{}", n_versions),
+    );
     std::env::set_var("GEODB_RESET", "1");
-    std::env::set_var("GEODB_EDGE_SIZE", "1048576");  // 1MB for edge storage (supports 10K+ edges)
+    std::env::set_var("GEODB_EDGE_SIZE", "1048576"); // 1MB for edge storage (supports 10K+ edges)
 
     let mut store = build_store()?;
 
     // Create source and destination nodes (IDs will be auto-assigned)
     let src_node = geographdb_prototype::storage::data_structures::NodeRec {
-        id: 0,  // Will be auto-assigned
+        id: 0, // Will be auto-assigned
         x: 0.0,
         y: 0.0,
         z: 0.0,
@@ -38,7 +41,7 @@ fn setup_store_with_edge_versions(n_versions: usize) -> anyhow::Result<Store> {
     let src_id = store.add_test_node(src_node)?;
 
     let dst_node = geographdb_prototype::storage::data_structures::NodeRec {
-        id: 0,  // Will be auto-assigned
+        id: 0, // Will be auto-assigned
         x: 10.0,
         y: 10.0,
         z: 10.0,
@@ -67,7 +70,7 @@ fn setup_store_with_edge_versions(n_versions: usize) -> anyhow::Result<Store> {
 
         let edge = EdgeRec {
             dst: dst_id,
-            w: (i as f32) * 0.1,  // Vary weight for differentiation
+            w: (i as f32) * 0.1, // Vary weight for differentiation
             flags: 0,
             begin_ts,
             end_ts: 0,
@@ -88,14 +91,14 @@ fn bench_edge_range_scaling(c: &mut Criterion) {
     let mut group = c.benchmark_group("edge_range_scaling");
 
     // Configure for longer benchmarks (edge queries can be slow at large N)
-    group.sample_size(20);  // Reduce sample size for large datasets
+    group.sample_size(20); // Reduce sample size for large datasets
     group.measurement_time(Duration::from_secs(10));
 
     // Test scaling from 100 to 10K edge versions
     // (Mirroring node temporal benchmark structure)
     for n_versions in [100, 500, 1_000, 2_000, 5_000, 10_000] {
-        let store = setup_store_with_edge_versions(n_versions)
-            .expect("Failed to create benchmark store");
+        let store =
+            setup_store_with_edge_versions(n_versions).expect("Failed to create benchmark store");
 
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{}_edge_versions", n_versions)),
@@ -110,10 +113,11 @@ fn bench_edge_range_scaling(c: &mut Criterion) {
                     // src_id and dst_id are captured from setup_store_with_edge_versions
                     // which should be the first two nodes (typically 8 and 9 after bootstrap)
                     // For now, hardcode as first two nodes after initial store creation
-                    let src = 8u64;  // First test node
-                    let dst = 9u64;  // Second test node
+                    let src = 8u64; // First test node
+                    let dst = 9u64; // Second test node
 
-                    store.query_edge_range(src, dst, start_ts, end_ts)
+                    store
+                        .query_edge_range(src, dst, start_ts, end_ts)
                         .expect("Query failed");
                 });
             },
@@ -129,8 +133,8 @@ fn bench_edge_range_selectivity(c: &mut Criterion) {
 
     // Fixed dataset size, vary selectivity (% of versions matched)
     let n_versions = 1_000;
-    let store = setup_store_with_edge_versions(n_versions)
-        .expect("Failed to create benchmark store");
+    let store =
+        setup_store_with_edge_versions(n_versions).expect("Failed to create benchmark store");
 
     for selectivity_pct in [1, 10, 25, 50, 100] {
         let range_size = (100000 * selectivity_pct) / 100;
@@ -140,9 +144,10 @@ fn bench_edge_range_selectivity(c: &mut Criterion) {
             &selectivity_pct,
             |b, &_pct| {
                 b.iter(|| {
-                    let src = 8u64;  // First test node
-                    let dst = 9u64;  // Second test node
-                    store.query_edge_range(src, dst, 100, 100 + range_size)
+                    let src = 8u64; // First test node
+                    let dst = 9u64; // Second test node
+                    store
+                        .query_edge_range(src, dst, 100, 100 + range_size)
                         .expect("Query failed");
                 });
             },
@@ -153,15 +158,15 @@ fn bench_edge_range_selectivity(c: &mut Criterion) {
 }
 
 fn bench_empty_edge_range(c: &mut Criterion) {
-    let store = setup_store_with_edge_versions(1_000)
-        .expect("Failed to create benchmark store");
+    let store = setup_store_with_edge_versions(1_000).expect("Failed to create benchmark store");
 
     c.bench_function("edge_range_empty", |b| {
         b.iter(|| {
             // Query a range with no matching edge versions
-            let src = 8u64;  // First test node
-            let dst = 9u64;  // Second test node
-            store.query_edge_range(src, dst, 200_000, 300_000)
+            let src = 8u64; // First test node
+            let dst = 9u64; // Second test node
+            store
+                .query_edge_range(src, dst, 200_000, 300_000)
                 .expect("Query failed");
         });
     });

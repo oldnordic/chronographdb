@@ -10,11 +10,11 @@
 #![allow(unexpected_cfgs)]
 
 use crate::concurrency::epoch::Epoch;
+use crate::spatial::octree::Octree;
 use crate::storage::data_structures::{EdgeRec, NodePoint, NodeRec};
 use crate::storage::edge_store::EdgeStore;
 use crate::storage::manager::StorageManager;
 use crate::storage::node_store::NodeStore;
-use crate::spatial::octree::Octree;
 use glam::Vec3;
 use morton_encoding::morton_encode;
 use priority_queue::PriorityQueue;
@@ -24,27 +24,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 // use crate::storage::wal::Wal;
 
-pub mod storage;
-pub mod concurrency;
-pub mod geometric;
-pub mod cache;
-pub mod spatial;
 pub mod acceleration;
-pub mod mvcc;  // MVCC coordinator managing all five MVCC modes
-pub mod auth;  // Authentication and authorization with RBAC
-pub mod tls;   // TLS/SSL encryption with certificate management
-pub mod encryption;  // Data encryption at rest with AES-256-GCM and key rotation
-pub mod engine;  // Query engine - Phase B capability layer (temporal, spatial joins)
-pub mod api;  // Public API for external applications
+pub mod api;
+pub mod auth; // Authentication and authorization with RBAC
+pub mod cache;
+pub mod concurrency;
+pub mod encryption; // Data encryption at rest with AES-256-GCM and key rotation
+pub mod engine; // Query engine - Phase B capability layer (temporal, spatial joins)
+pub mod geometric;
+pub mod mvcc; // MVCC coordinator managing all five MVCC modes
+pub mod spatial;
+pub mod storage;
+pub mod tls; // TLS/SSL encryption with certificate management // Public API for external applications
 
-pub mod test_utils;  // Test utilities for recovery integrity testing
+pub mod test_utils; // Test utilities for recovery integrity testing
 
 // Re-export public API types
-pub use api::{GeoGraph, Node, Edge, QueryResults};
+pub use api::{Edge, GeoGraph, Node, QueryResults};
 
 // The Store now holds the Octree for spatial indexing and GPU backend for acceleration.
 pub struct Store {
-    storage_manager: Arc<StorageManager>,  // ✅ Arc-wrapped for LSTS integration
+    storage_manager: Arc<StorageManager>, // ✅ Arc-wrapped for LSTS integration
     node_store: NodeStore,
     edge_store: EdgeStore,
     octree: Octree, // Using Octree instead of RTree
@@ -85,7 +85,9 @@ impl Store {
     /// Add a node to the store (for testing/benchmarking only)
     /// Note: This requires mutable access and is not thread-safe
     pub fn add_test_node(&mut self, mut node: NodeRec) -> anyhow::Result<u64> {
-        let node_id = self.node_store.append(&self.storage_manager, &mut self.octree, &mut node)?;
+        let node_id = self
+            .node_store
+            .append(&self.storage_manager, &mut self.octree, &mut node)?;
 
         // LSTS write hook: populate temporal slices for O(log N) queries
         if let Some(ref lsts) = self.lsts_mvcc {
@@ -121,7 +123,8 @@ impl Store {
 
     /// Add an edge between nodes with LSTS temporal tracking
     pub fn add_edge(&mut self, src_id: u64, dst_id: u64, weight: f32) -> anyhow::Result<()> {
-        self.edge_store.append(&self.storage_manager, src_id, dst_id, weight)?;
+        self.edge_store
+            .append(&self.storage_manager, src_id, dst_id, weight)?;
 
         // LSTS write hook: populate temporal slices for O(log N) queries
         if let Some(ref lsts) = self.lsts_mvcc {
@@ -143,12 +146,18 @@ impl Store {
     }
 
     /// Write an edge directly for temporal testing (bypasses normal append flow)
-    pub fn write_edge_raw(&mut self, src_id: u64, dst_id: u64, edge: &EdgeRec) -> anyhow::Result<()> {
+    pub fn write_edge_raw(
+        &mut self,
+        src_id: u64,
+        dst_id: u64,
+        edge: &EdgeRec,
+    ) -> anyhow::Result<()> {
         // Append edge to storage
         let edge_index = self.storage_manager.append_edge_record(edge)?;
 
         // Register edge with source node's adjacency list
-        self.storage_manager.register_edge_for_node(src_id, edge_index)?;
+        self.storage_manager
+            .register_edge_for_node(src_id, edge_index)?;
 
         // LSTS write hook: populate temporal slices for O(log N) queries
         if let Some(ref lsts) = self.lsts_mvcc {
@@ -207,7 +216,8 @@ impl Store {
                     if edge.dst == dst_id
                         && edge.visibility == VERSION_COMMITTED
                         && edge.begin_ts >= start_ts
-                        && edge.begin_ts < end_ts  // Half-open interval [start, end)
+                        && edge.begin_ts < end_ts
+                    // Half-open interval [start, end)
                     {
                         results.push(edge);
                     }
@@ -269,12 +279,8 @@ impl Store {
             for node_point in spatial_candidates {
                 // Query all temporal versions of this spatially-filtered node
                 // using pre-computed slices (avoids K redundant binary searches)
-                let temporal_versions = lsts.query_node_in_slices(
-                    node_point.id,
-                    &slices,
-                    start_epoch,
-                    end_epoch,
-                );
+                let temporal_versions =
+                    lsts.query_node_in_slices(node_point.id, &slices, start_epoch, end_epoch);
 
                 // All returned versions match both spatial AND temporal constraints
                 results.extend(temporal_versions);
@@ -410,7 +416,10 @@ impl Store {
     pub fn near_query(&self, center: Vec3, radius: f32) -> Vec<u64> {
         // Use Octree for spatial queries instead of RTree
         let candidates = self.octree.query_sphere(center, radius);
-        candidates.into_iter().map(|node_point| node_point.id).collect()
+        candidates
+            .into_iter()
+            .map(|node_point| node_point.id)
+            .collect()
     }
 
     /// Performs a k-Nearest-Neighbor search with GPU acceleration.
@@ -481,15 +490,13 @@ impl Store {
         let distances_gpu = backend.alloc_device(distances_size)?;
 
         // Copy query center to GPU
-        let query_bytes = unsafe {
-            std::slice::from_raw_parts(query_center.as_ptr() as *const u8, query_size)
-        };
+        let query_bytes =
+            unsafe { std::slice::from_raw_parts(query_center.as_ptr() as *const u8, query_size) };
         backend.copy_to_device(query_bytes, query_gpu)?;
 
         // Copy coordinates to GPU
-        let coords_bytes = unsafe {
-            std::slice::from_raw_parts(coords.as_ptr() as *const u8, coords_size)
-        };
+        let coords_bytes =
+            unsafe { std::slice::from_raw_parts(coords.as_ptr() as *const u8, coords_size) };
         backend.copy_to_device(coords_bytes, coords_gpu)?;
 
         // Get kernel function
@@ -508,7 +515,12 @@ impl Store {
             &mut n_param as *mut i32 as *mut c_void,
         ];
 
-        backend.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &kernel_params)?;
+        backend.launch_kernel(
+            kernel,
+            (grid_size, 1, 1),
+            (block_size, 1, 1),
+            &kernel_params,
+        )?;
         backend.synchronize()?;
 
         // Copy distances back from GPU
@@ -748,22 +760,19 @@ fn vfbfs_gpu(
     let distances_gpu = backend.alloc_device(distances_size)?;
 
     // Copy graph structure to GPU
-    let row_offsets_bytes = unsafe {
-        std::slice::from_raw_parts(row_offsets.as_ptr() as *const u8, row_offsets_size)
-    };
+    let row_offsets_bytes =
+        unsafe { std::slice::from_raw_parts(row_offsets.as_ptr() as *const u8, row_offsets_size) };
     backend.copy_to_device(row_offsets_bytes, row_offsets_gpu)?;
 
-    let col_indices_bytes = unsafe {
-        std::slice::from_raw_parts(col_indices.as_ptr() as *const u8, col_indices_size)
-    };
+    let col_indices_bytes =
+        unsafe { std::slice::from_raw_parts(col_indices.as_ptr() as *const u8, col_indices_size) };
     backend.copy_to_device(col_indices_bytes, col_indices_gpu)?;
 
     // Initialize distances to -1 (unvisited)
     let mut distances = vec![-1i32; num_nodes];
     distances[start_idx] = 0;
-    let distances_bytes = unsafe {
-        std::slice::from_raw_parts(distances.as_ptr() as *const u8, distances_size)
-    };
+    let distances_bytes =
+        unsafe { std::slice::from_raw_parts(distances.as_ptr() as *const u8, distances_size) };
     backend.copy_to_device(distances_bytes, distances_gpu)?;
 
     // Initialize frontier
@@ -783,9 +792,8 @@ fn vfbfs_gpu(
 
     while has_frontier {
         // Copy current frontier to GPU
-        let frontier_in_bytes = unsafe {
-            std::slice::from_raw_parts(frontier_in.as_ptr() as *const u8, frontier_size)
-        };
+        let frontier_in_bytes =
+            unsafe { std::slice::from_raw_parts(frontier_in.as_ptr() as *const u8, frontier_size) };
         backend.copy_to_device(frontier_in_bytes, frontier_in_gpu)?;
 
         // Clear next frontier
@@ -808,7 +816,12 @@ fn vfbfs_gpu(
             &mut current_dist_param as *mut i32 as *mut c_void,
         ];
 
-        backend.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &kernel_params)?;
+        backend.launch_kernel(
+            kernel,
+            (grid_size, 1, 1),
+            (block_size, 1, 1),
+            &kernel_params,
+        )?;
         backend.synchronize()?;
 
         // Read next frontier back
@@ -984,14 +997,12 @@ fn compute_distances_gpu(
     let distances_gpu = backend.alloc_device(distances_size)?;
 
     // Copy to GPU
-    let source_bytes = unsafe {
-        std::slice::from_raw_parts(source_pos.as_ptr() as *const u8, source_size)
-    };
+    let source_bytes =
+        unsafe { std::slice::from_raw_parts(source_pos.as_ptr() as *const u8, source_size) };
     backend.copy_to_device(source_bytes, source_gpu)?;
 
-    let coords_bytes = unsafe {
-        std::slice::from_raw_parts(dest_coords.as_ptr() as *const u8, coords_size)
-    };
+    let coords_bytes =
+        unsafe { std::slice::from_raw_parts(dest_coords.as_ptr() as *const u8, coords_size) };
     backend.copy_to_device(coords_bytes, coords_gpu)?;
 
     // Get kernel
@@ -1010,7 +1021,12 @@ fn compute_distances_gpu(
         &mut n_param as *mut i32 as *mut c_void,
     ];
 
-    backend.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &kernel_params)?;
+    backend.launch_kernel(
+        kernel,
+        (grid_size, 1, 1),
+        (block_size, 1, 1),
+        &kernel_params,
+    )?;
     backend.synchronize()?;
 
     // Copy results back
@@ -1050,7 +1066,9 @@ impl TemporalQueryEngine for Store {
             let end_epoch = crate::concurrency::epoch::Epoch(end_ts);
 
             // Query temporal range using LSTS binary search via slice_manager
-            let all_nodes = lsts.slice_manager().query_temporal_range(start_epoch, end_epoch);
+            let all_nodes = lsts
+                .slice_manager()
+                .query_temporal_range(start_epoch, end_epoch);
 
             // Filter by entity_id and convert to EntityVersion
             let mut results: Vec<EntityVersion> = all_nodes
@@ -1083,7 +1101,8 @@ impl TemporalQueryEngine for Store {
             if node.id == entity_id
                 && node.visibility == VERSION_COMMITTED
                 && node.begin_ts >= start_ts
-                && node.begin_ts < end_ts // Half-open interval [start, end)
+                && node.begin_ts < end_ts
+            // Half-open interval [start, end)
             {
                 results.push(EntityVersion::from(node));
             }
@@ -1117,12 +1136,8 @@ impl TemporalQueryEngine for Store {
 
             for point in spatial_candidates {
                 // Query all temporal versions of this spatially-filtered node
-                let temporal_versions = lsts.query_node_in_slices(
-                    point.id,
-                    &slices,
-                    start_epoch,
-                    end_epoch,
-                );
+                let temporal_versions =
+                    lsts.query_node_in_slices(point.id, &slices, start_epoch, end_epoch);
 
                 // Convert to EntityVersion and collect
                 results.extend(temporal_versions.into_iter().map(EntityVersion::from));
@@ -1379,8 +1394,7 @@ pub fn build_store() -> anyhow::Result<Store> {
     // Initialize StorageManager
     let raw_base = std::env::var("GEODB_BASE_PATH").unwrap_or_else(|_| "./data".to_string());
     let base_path = PathBuf::from(&raw_base); // Or some other configurable path
-    if std::env::var("GEODB_RESET").ok().as_deref() == Some("1")
-        && base_path.exists() {
+    if std::env::var("GEODB_RESET").ok().as_deref() == Some("1") && base_path.exists() {
         let _ = std::fs::remove_dir_all(&base_path);
     }
 
@@ -1424,21 +1438,54 @@ pub fn build_store() -> anyhow::Result<Store> {
 
     // MVCC coordinator mode registration (enabled after Arc<StorageManager> refactor) ✅
     let epoch_manager = Arc::new(crate::concurrency::epoch::EpochManager::new());
-    let coordinator = Arc::new(crate::acceleration::mvcc_coordinator::MvccCoordinator::new(storage_manager.clone())?);
+    let coordinator = Arc::new(crate::acceleration::mvcc_coordinator::MvccCoordinator::new(
+        storage_manager.clone(),
+    )?);
 
-    let rcu_mvcc = Arc::new(crate::acceleration::rcu_si::RcusiMvcc::new(octree.clone(), epoch_manager.clone()));
-    let ad_mvcc = Arc::new(crate::acceleration::ad_mvcc::AdMvcc::new(epoch_manager.clone(), octree_bounds));
-    let lsts_mvcc = Arc::new(crate::acceleration::lsts_mvcc::LstsMvcc::new(1000, octree_bounds, epoch_manager.clone()));
-    let scrdt_mvcc = Arc::new(crate::acceleration::scrdt_mvcc::ScrdtMvcc::new("replica0".to_string(), octree_bounds, epoch_manager.clone()));
-    let tuple_mvcc = Arc::new(crate::acceleration::tuple_mvcc::TupleMvcc::new(epoch_manager.clone()));
+    let rcu_mvcc = Arc::new(crate::acceleration::rcu_si::RcusiMvcc::new(
+        octree.clone(),
+        epoch_manager.clone(),
+    ));
+    let ad_mvcc = Arc::new(crate::acceleration::ad_mvcc::AdMvcc::new(
+        epoch_manager.clone(),
+        octree_bounds,
+    ));
+    let lsts_mvcc = Arc::new(crate::acceleration::lsts_mvcc::LstsMvcc::new(
+        1000,
+        octree_bounds,
+        epoch_manager.clone(),
+    ));
+    let scrdt_mvcc = Arc::new(crate::acceleration::scrdt_mvcc::ScrdtMvcc::new(
+        "replica0".to_string(),
+        octree_bounds,
+        epoch_manager.clone(),
+    ));
+    let tuple_mvcc = Arc::new(crate::acceleration::tuple_mvcc::TupleMvcc::new(
+        epoch_manager.clone(),
+    ));
 
-    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::ReadCopyUpdate, rcu_mvcc)?;
-    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::AnchorDelta, ad_mvcc)?;
-    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::LogTemporal, lsts_mvcc.clone())?;
-    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::SpatialCRDT, scrdt_mvcc)?;
-    coordinator.register_mode(crate::acceleration::mvcc_coordinator::MvccMode::Tuple, tuple_mvcc)?;
+    coordinator.register_mode(
+        crate::acceleration::mvcc_coordinator::MvccMode::ReadCopyUpdate,
+        rcu_mvcc,
+    )?;
+    coordinator.register_mode(
+        crate::acceleration::mvcc_coordinator::MvccMode::AnchorDelta,
+        ad_mvcc,
+    )?;
+    coordinator.register_mode(
+        crate::acceleration::mvcc_coordinator::MvccMode::LogTemporal,
+        lsts_mvcc.clone(),
+    )?;
+    coordinator.register_mode(
+        crate::acceleration::mvcc_coordinator::MvccMode::SpatialCRDT,
+        scrdt_mvcc,
+    )?;
+    coordinator.register_mode(
+        crate::acceleration::mvcc_coordinator::MvccMode::Tuple,
+        tuple_mvcc,
+    )?;
     let mvcc_coordinator = Some(coordinator);
-    let lsts_mvcc_ref = Some(lsts_mvcc);  // Store reference for direct O(log N) queries
+    let lsts_mvcc_ref = Some(lsts_mvcc); // Store reference for direct O(log N) queries
 
     // Initialize NodeStore, EdgeStore
     let mut node_store = NodeStore::new();
@@ -1453,7 +1500,11 @@ pub fn build_store() -> anyhow::Result<Store> {
     eprintln!("[DEBUG] build_store: existing_nodes = {}", existing_nodes);
 
     eprintln!("[DEBUG] build_store: existing_nodes = 0, checking bootstrap data...");
-    eprintln!("[DEBUG] build_store: positions.len() = {}, adj.len() = {}", positions.len(), adj.len());
+    eprintln!(
+        "[DEBUG] build_store: positions.len() = {}, adj.len() = {}",
+        positions.len(),
+        adj.len()
+    );
 
     if existing_nodes == 0 {
         eprintln!("[DEBUG] build_store: Starting bootstrap data loading loop...");
@@ -1488,7 +1539,10 @@ pub fn build_store() -> anyhow::Result<Store> {
             eprintln!("[DEBUG] node_store.append() returned {}", generated_node_id);
 
             // Append edges to EdgeStore
-            eprintln!("[DEBUG] about to call edge_store.append() for {} edges", node_edges.len());
+            eprintln!(
+                "[DEBUG] about to call edge_store.append() for {} edges",
+                node_edges.len()
+            );
             for (edge_idx, edge) in node_edges.iter().enumerate() {
                 eprintln!("[DEBUG] edge_store.append() edge {}", edge_idx);
                 edge_store.append(&storage_manager, generated_node_id, edge.dst, edge.w)?;
@@ -1522,8 +1576,8 @@ pub fn build_store() -> anyhow::Result<Store> {
                     Err(e) => println!("⚠ GPU kernels not found (compile first): {}", e),
                 }
                 match backend.load_module("kernels/hip/graph_ops.co") {
-                    Ok(_) => {},
-                    Err(_) => {},
+                    Ok(_) => {}
+                    Err(_) => {}
                 }
                 Some(backend)
             }
@@ -1536,14 +1590,14 @@ pub fn build_store() -> anyhow::Result<Store> {
 
     eprintln!("[DEBUG] build_store: About to construct and return Store struct...");
     let store = Store {
-        storage_manager,  // ✅ Already Arc-wrapped for LSTS
+        storage_manager, // ✅ Already Arc-wrapped for LSTS
         node_store,
         edge_store,
         octree, // Using Octree instead of RTree
         #[cfg(feature = "rocm-acceleration")]
         gpu_backend,
         mvcc_coordinator,
-        lsts_mvcc: lsts_mvcc_ref,  // ✅ Direct LSTS reference for O(log N) queries
+        lsts_mvcc: lsts_mvcc_ref, // ✅ Direct LSTS reference for O(log N) queries
     };
     eprintln!("[DEBUG] build_store: Store struct constructed, returning...");
     Ok(store)
@@ -1716,9 +1770,9 @@ GeoGraphDB Prototype (R-Tree, VFBFS, OAKN, k-NN, SSRS-3D Benchmarks)
 
 /// Run the full benchmark demo that was originally in main()
 pub fn run_benchmark_demo() -> anyhow::Result<()> {
-    use std::collections::{BTreeMap, HashSet, VecDeque};
     use fxhash::FxHashMap;
     use priority_queue::PriorityQueue;
+    use std::collections::{BTreeMap, HashSet, VecDeque};
     use std::time::Instant;
 
     println!(
@@ -1870,7 +1924,10 @@ GeoGraphDB Prototype (Octree, VFBFS, OAKN, k-NN, SSRS-3D Benchmarks)
     let start_time_ssrs = std::time::Instant::now();
     let result_ssrs = store.ssrs_3d(ssrs_params);
     let duration_ssrs = start_time_ssrs.elapsed();
-    println!("    Representatives: {:?} in {:?}", result_ssrs.representatives, duration_ssrs);
+    println!(
+        "    Representatives: {:?} in {:?}",
+        result_ssrs.representatives, duration_ssrs
+    );
     println!("    (Should select nodes that are spatially diverse and cover the graph)");
 
     let total_elapsed = std::time::Instant::now().duration_since(start_time);

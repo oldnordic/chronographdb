@@ -2,13 +2,13 @@
 //
 // Handles TLS server setup, acceptor creation, and connection handling
 
-use anyhow::{Result, Context};
-use rustls::ServerConfig;
+use anyhow::{Context, Result};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use tokio_rustls::TlsAcceptor;
+use rustls::ServerConfig;
 use std::sync::Arc;
+use tokio_rustls::TlsAcceptor;
 
-use super::config::{TlsConfigBuilder, SecurityPolicy};
+use super::config::{SecurityPolicy, TlsConfigBuilder};
 
 /// TLS server configuration wrapper
 pub struct TlsServerConfig {
@@ -49,7 +49,8 @@ impl TlsServerConfig {
         certs: Vec<CertificateDer<'static>>,
         key: PrivateKeyDer<'static>,
     ) -> Result<Self> {
-        let config = builder.build_server(certs, key)
+        let config = builder
+            .build_server(certs, key)
             .context("Failed to build TLS server configuration")?;
 
         let config_arc = Arc::new(config);
@@ -115,13 +116,24 @@ impl TlsListener {
     /// Accept a TLS connection
     ///
     /// Returns the TLS stream and peer address
-    pub async fn accept(&self) -> Result<(tokio_rustls::server::TlsStream<tokio::net::TcpStream>, std::net::SocketAddr)> {
+    pub async fn accept(
+        &self,
+    ) -> Result<(
+        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+        std::net::SocketAddr,
+    )> {
         // Accept TCP connection
-        let (stream, addr) = self.inner.accept().await
+        let (stream, addr) = self
+            .inner
+            .accept()
+            .await
             .context("Failed to accept TCP connection")?;
 
         // Perform TLS handshake
-        let tls_stream = self.acceptor.accept(stream).await
+        let tls_stream = self
+            .acceptor
+            .accept(stream)
+            .await
             .context("TLS handshake failed")?;
 
         Ok((tls_stream, addr))
@@ -129,7 +141,8 @@ impl TlsListener {
 
     /// Get local address
     pub fn local_addr(&self) -> Result<std::net::SocketAddr> {
-        self.inner.local_addr()
+        self.inner
+            .local_addr()
             .context("Failed to get local address")
     }
 }
@@ -184,18 +197,17 @@ impl TlsServerBuilder {
 
     /// Build and start TLS listener
     pub async fn build(self) -> Result<TlsListener> {
-        let certs = self.certs
+        let certs = self
+            .certs
             .ok_or_else(|| anyhow::anyhow!("Certificates not provided"))?;
-        let key = self.key
+        let key = self
+            .key
             .ok_or_else(|| anyhow::anyhow!("Private key not provided"))?;
 
-        let server_config = TlsServerConfig::new_with_builder(
-            self.config_builder,
-            certs,
-            key,
-        )?;
+        let server_config = TlsServerConfig::new_with_builder(self.config_builder, certs, key)?;
 
-        let listener = tokio::net::TcpListener::bind(&self.bind_addr).await
+        let listener = tokio::net::TcpListener::bind(&self.bind_addr)
+            .await
             .context(format!("Failed to bind to address: {}", self.bind_addr))?;
 
         Ok(TlsListener::new(listener, server_config.get_acceptor()))
@@ -210,11 +222,9 @@ mod tests {
     #[test]
     fn test_tls_server_config_creation() {
         let mut cert_mgr = CertificateManager::new().unwrap();
-        let (certs, key) = cert_mgr.generate_self_signed_certificate(
-            "Test Server",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        let (certs, key) = cert_mgr
+            .generate_self_signed_certificate("Test Server", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         let server_cfg = TlsServerConfig::new(certs, key, false).unwrap();
         let _acceptor = server_cfg.get_acceptor();
@@ -225,11 +235,9 @@ mod tests {
         let mut cert_mgr = CertificateManager::new().unwrap();
 
         // Generate server certificate
-        let (server_certs, server_key) = cert_mgr.generate_self_signed_certificate(
-            "Test Server",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        let (server_certs, server_key) = cert_mgr
+            .generate_self_signed_certificate("Test Server", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         // Generate CA certificate for client auth
         let (ca_cert, _ca_key) = cert_mgr.generate_ca_certificate("Test CA", 365).unwrap();
@@ -240,27 +248,24 @@ mod tests {
             .require_client_auth(true)
             .add_client_ca_cert(ca_cert_der);
 
-        let server_cfg = TlsServerConfig::new_with_builder(builder, server_certs, server_key).unwrap();
+        let server_cfg =
+            TlsServerConfig::new_with_builder(builder, server_certs, server_key).unwrap();
         let _acceptor = server_cfg.get_acceptor();
     }
 
     #[test]
     fn test_certificate_reload() {
         let mut cert_mgr = CertificateManager::new().unwrap();
-        let (certs1, key1) = cert_mgr.generate_self_signed_certificate(
-            "Test Server 1",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        let (certs1, key1) = cert_mgr
+            .generate_self_signed_certificate("Test Server 1", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         let mut server_cfg = TlsServerConfig::new(certs1, key1, false).unwrap();
 
         // Generate new certificate
-        let (certs2, key2) = cert_mgr.generate_self_signed_certificate(
-            "Test Server 2",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        let (certs2, key2) = cert_mgr
+            .generate_self_signed_certificate("Test Server 2", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         // Reload certificates
         server_cfg.reload_certificates(certs2, key2).unwrap();
@@ -269,11 +274,9 @@ mod tests {
     #[tokio::test]
     async fn test_tls_server_builder() {
         let mut cert_mgr = CertificateManager::new().unwrap();
-        let (certs, key) = cert_mgr.generate_self_signed_certificate(
-            "Test Server",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        let (certs, key) = cert_mgr
+            .generate_self_signed_certificate("Test Server", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         // Use a random available port
         let listener = TlsServerBuilder::new("127.0.0.1:0")

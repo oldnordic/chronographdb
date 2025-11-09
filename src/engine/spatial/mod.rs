@@ -185,12 +185,8 @@ pub trait SpatialJoinEngine {
         max_distance: f32,
         timestamp: u64,
     ) -> Result<Box<dyn Iterator<Item = SpatialJoinResult> + 'a>> {
-        let results = self.spatial_join_distance(
-            source_ids,
-            candidate_ids,
-            max_distance,
-            timestamp,
-        )?;
+        let results =
+            self.spatial_join_distance(source_ids, candidate_ids, max_distance, timestamp)?;
         Ok(Box::new(results.into_iter()))
     }
 }
@@ -206,9 +202,12 @@ pub fn point_bounding_box(center: Vec3, radius: f32) -> BoundingBox {
 /// Helper: Check if two bounding boxes intersect
 pub fn bboxes_intersect(a: &BoundingBox, b: &BoundingBox) -> bool {
     // AABB intersection test: boxes intersect if they overlap on all three axes
-    a.max.x >= b.min.x && a.min.x <= b.max.x
-        && a.max.y >= b.min.y && a.min.y <= b.max.y
-        && a.max.z >= b.min.z && a.min.z <= b.max.z
+    a.max.x >= b.min.x
+        && a.min.x <= b.max.x
+        && a.max.y >= b.min.y
+        && a.min.y <= b.max.y
+        && a.max.z >= b.min.z
+        && a.min.z <= b.max.z
 }
 
 #[cfg(test)]

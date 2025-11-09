@@ -7,13 +7,13 @@
 //! - Mode migration support
 //! - Global GC coordination
 
-use std::sync::Arc;
-use std::collections::HashMap;
-use parking_lot::RwLock;
-use anyhow::{Result, bail};
 use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::storage::data_structures::{EdgeRec, NodeRec};
 use crate::storage::manager::StorageManager;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
+use anyhow::{bail, Result};
+use parking_lot::RwLock;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// MVCC mode identifiers
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -261,7 +261,8 @@ impl UnifiedSnapshot {
         // Get node's current mode from metadata
         let mode = {
             let metadata = self.coordinator.node_metadata.read();
-            metadata.get(&node_id)
+            metadata
+                .get(&node_id)
                 .map(|m| m.current_mode)
                 .unwrap_or(MvccMode::Tuple)
         };
@@ -276,7 +277,8 @@ impl UnifiedSnapshot {
     pub fn read_edges(&self, node_id: u64) -> Result<Vec<EdgeRec>> {
         let mode = {
             let metadata = self.coordinator.node_metadata.read();
-            metadata.get(&node_id)
+            metadata
+                .get(&node_id)
                 .map(|m| m.current_mode)
                 .unwrap_or(MvccMode::Tuple)
         };
@@ -336,7 +338,8 @@ impl MvccCoordinator {
     /// Get mode coordinator
     fn get_mode_coordinator(&self, mode: MvccMode) -> Result<Arc<dyn ModeCoordinator>> {
         let coordinators = self.mode_coordinators.read();
-        coordinators.get(&mode)
+        coordinators
+            .get(&mode)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Mode coordinator not registered: {:?}", mode))
     }
@@ -354,7 +357,8 @@ impl MvccCoordinator {
 
         // Get or create metadata
         let mut metadata_lock = self.node_metadata.write();
-        let metadata = metadata_lock.entry(node_id)
+        let metadata = metadata_lock
+            .entry(node_id)
             .or_insert_with(|| NodeModeMetadata::new(MvccMode::Tuple, current_epoch));
 
         // Update access tracking
@@ -435,11 +439,11 @@ pub struct CoordinatorStats {
 }
 
 // Import real MVCC implementations
-use crate::acceleration::rcu_si::RcusiMvcc;
-use crate::acceleration::lsts_mvcc::LstsMvcc;
-use crate::acceleration::scrdt_mvcc::ScrdtMvcc;
 use crate::acceleration::ad_mvcc::AdMvcc;
-use crate::spatial::octree::{Octree, BoundingBox};
+use crate::acceleration::lsts_mvcc::LstsMvcc;
+use crate::acceleration::rcu_si::RcusiMvcc;
+use crate::acceleration::scrdt_mvcc::ScrdtMvcc;
+use crate::spatial::octree::{BoundingBox, Octree};
 use glam::Vec3;
 
 /// Tuple-MVCC Mode Coordinator Adapter
@@ -500,7 +504,7 @@ impl TupleMvccCoordinator {
     /// * `Ok(())` on success
     /// * `Err` if any storage write fails
     pub fn publish(&self, tx_id: u64) -> Result<()> {
-        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED};
+        use crate::storage::data_structures::{VERSION_COMMITTED, VERSION_UNCOMMITTED};
 
         // Scan all nodes for versions with matching tx_id and uncommitted visibility
         let node_count = self.storage.node_count();
@@ -519,7 +523,10 @@ impl TupleMvccCoordinator {
         }
 
         if published_count > 0 {
-            println!("Published {} versions for transaction {}", published_count, tx_id);
+            println!(
+                "Published {} versions for transaction {}",
+                published_count, tx_id
+            );
         }
 
         Ok(())
@@ -540,7 +547,7 @@ impl TupleMvccCoordinator {
     /// * `Ok(())` on success
     /// * `Err` if any storage write fails
     pub fn rollback(&self, tx_id: u64) -> Result<()> {
-        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_ABORTED};
+        use crate::storage::data_structures::{VERSION_ABORTED, VERSION_UNCOMMITTED};
 
         // Scan all nodes for versions with matching tx_id and uncommitted visibility
         let node_count = self.storage.node_count();
@@ -559,7 +566,10 @@ impl TupleMvccCoordinator {
         }
 
         if aborted_count > 0 {
-            println!("Aborted {} versions for transaction {}", aborted_count, tx_id);
+            println!(
+                "Aborted {} versions for transaction {}",
+                aborted_count, tx_id
+            );
         }
 
         Ok(())
@@ -577,7 +587,7 @@ impl TupleMvccCoordinator {
     /// # Returns
     /// * `GcStats` with count of collected versions and bytes reclaimed
     pub fn gc_aborted_versions(&self) -> Result<GcStats> {
-        use crate::storage::data_structures::{VERSION_ABORTED, NODE_FLAG_TOMBSTONE};
+        use crate::storage::data_structures::{NODE_FLAG_TOMBSTONE, VERSION_ABORTED};
 
         let mut versions_collected = 0;
         let mut bytes_reclaimed = 0;
@@ -592,12 +602,16 @@ impl TupleMvccCoordinator {
                         node.flags |= NODE_FLAG_TOMBSTONE;
 
                         if let Err(e) = self.storage.write_node_at(&node) {
-                            eprintln!("GC warning: Failed to mark tombstone for aborted version {}: {}", node.id, e);
+                            eprintln!(
+                                "GC warning: Failed to mark tombstone for aborted version {}: {}",
+                                node.id, e
+                            );
                             continue;
                         }
 
                         versions_collected += 1;
-                        bytes_reclaimed += std::mem::size_of::<crate::storage::data_structures::NodeRec>();
+                        bytes_reclaimed +=
+                            std::mem::size_of::<crate::storage::data_structures::NodeRec>();
                     }
                 }
             }
@@ -612,7 +626,10 @@ impl TupleMvccCoordinator {
             // Trigger checkpoint for physical reclamation
             match self.storage.checkpoint() {
                 Ok(_) => {
-                    println!("Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed", bytes_reclaimed);
+                    println!(
+                        "Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed",
+                        bytes_reclaimed
+                    );
                 }
                 Err(e) => {
                     eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {}", e);
@@ -678,12 +695,16 @@ impl ModeCoordinator for TupleMvccCoordinator {
 
                         // Write the tombstone-marked node back to storage
                         if let Err(e) = self.storage.write_node_at(&node) {
-                            eprintln!("GC warning: Failed to mark tombstone for node {}: {}", node.id, e);
+                            eprintln!(
+                                "GC warning: Failed to mark tombstone for node {}: {}",
+                                node.id, e
+                            );
                             continue;
                         }
 
                         versions_collected += 1;
-                        bytes_reclaimed += std::mem::size_of::<crate::storage::data_structures::NodeRec>();
+                        bytes_reclaimed +=
+                            std::mem::size_of::<crate::storage::data_structures::NodeRec>();
                     }
                 }
             }
@@ -700,7 +721,10 @@ impl ModeCoordinator for TupleMvccCoordinator {
             // This compacts the storage by removing tombstoned entries
             match self.storage.checkpoint() {
                 Ok(_) => {
-                    println!("Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed", bytes_reclaimed);
+                    println!(
+                        "Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed",
+                        bytes_reclaimed
+                    );
                 }
                 Err(e) => {
                     eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {}", e);
@@ -767,7 +791,9 @@ impl ModeSnapshot for TupleMvccSnapshot {
     }
 
     fn read_node(&self, node_id: u64) -> Result<Option<NodeRec>> {
-        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED, VERSION_ABORTED};
+        use crate::storage::data_structures::{
+            VERSION_ABORTED, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+        };
 
         // Read node from storage
         match self.storage.get_node_record(node_id) {
@@ -802,7 +828,9 @@ impl ModeSnapshot for TupleMvccSnapshot {
     }
 
     fn read_edges(&self, node_id: u64) -> Result<Vec<EdgeRec>> {
-        use crate::storage::data_structures::{VERSION_UNCOMMITTED, VERSION_COMMITTED, VERSION_ABORTED};
+        use crate::storage::data_structures::{
+            VERSION_ABORTED, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+        };
 
         // Read node to get edge range
         let node = match self.read_node(node_id)? {
@@ -871,11 +899,7 @@ impl ModeCoordinator for AdMvccCoordinator {
 
         // Check if anchor exists, if not, register it
         if ad_mvcc.get_anchor(node_id).is_none() {
-            ad_mvcc.register_anchor(
-                node_id,
-                [node.x, node.y, node.z],
-                node.morton_code,
-            )?;
+            ad_mvcc.register_anchor(node_id, [node.x, node.y, node.z], node.morton_code)?;
         }
 
         // Update property delta (versioned properties)
@@ -930,11 +954,7 @@ impl TransactionalMvcc for AdMvccCoordinator {
 
         // Check if anchor exists, if not, register it first
         if ad_mvcc.get_anchor(node.id).is_none() {
-            ad_mvcc.register_anchor(
-                node.id,
-                [node.x, node.y, node.z],
-                node.morton_code,
-            )?;
+            ad_mvcc.register_anchor(node.id, [node.x, node.y, node.z], node.morton_code)?;
         }
 
         // Convert NodeRec to A+D MVCC delta
@@ -1021,10 +1041,7 @@ impl RcuSiCoordinator {
 impl ModeCoordinator for RcuSiCoordinator {
     fn begin_snapshot(&self, epoch: Epoch) -> Result<Box<dyn ModeSnapshot>> {
         let snapshot = self.rcu_si.get_spatial_snapshot();
-        Ok(Box::new(RcuSiSnapshot {
-            snapshot,
-            epoch,
-        }))
+        Ok(Box::new(RcuSiSnapshot { snapshot, epoch }))
     }
 
     fn apply_write(&self, node_id: u64, node: NodeRec, _epoch: Epoch) -> Result<()> {
@@ -1121,8 +1138,8 @@ impl ModeSnapshot for RcuSiSnapshot {
                 x: node_point.x,
                 y: node_point.y,
                 z: node_point.z,
-                edge_off: 0,   // Not available in spatial-only index
-                edge_len: 0,   // Not available in spatial-only index
+                edge_off: 0, // Not available in spatial-only index
+                edge_len: 0, // Not available in spatial-only index
                 flags: 0,
                 begin_ts: self.snapshot.creation_epoch().as_u64(),
                 end_ts: u64::MAX,
@@ -1419,10 +1436,7 @@ pub fn create_coordinator_with_real_modes(
     storage: Arc<StorageManager>,
     octree_bounds: BoundingBox,
 ) -> Arc<MvccCoordinator> {
-    let coordinator = MvccCoordinator::new(
-        Arc::clone(&epoch_manager),
-        Arc::clone(&storage),
-    );
+    let coordinator = MvccCoordinator::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Create real mode implementations for all 5 MVCC modes
 
@@ -1488,7 +1502,10 @@ mod tests {
         let mut cold_meta = NodeModeMetadata::new(MvccMode::Tuple, Epoch::new(0));
         cold_meta.access_count = 5;
         cold_meta.access_pattern = AccessPattern::Cold;
-        assert_eq!(policy.select_mode(&cold_meta, false), MvccMode::ReadCopyUpdate);
+        assert_eq!(
+            policy.select_mode(&cold_meta, false),
+            MvccMode::ReadCopyUpdate
+        );
 
         // Distributed always uses sCRDT
         let dist_meta = NodeModeMetadata::new(MvccMode::Tuple, epoch);

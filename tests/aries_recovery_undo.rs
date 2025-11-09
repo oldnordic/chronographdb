@@ -8,13 +8,13 @@
 //!
 //! TDD RED Phase: These tests will fail until RecoveryUndo is implemented.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryUndo, UndoResult};
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryUndo, UndoResult};
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_recovery_undo_{}", test_name));
@@ -26,8 +26,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 4096)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 4096).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -36,7 +37,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -85,7 +88,9 @@ fn test_empty_wal_undo() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     let undo = RecoveryUndo::new(Arc::clone(&storage));
-    let result = undo.perform_undo(&analysis).expect("Empty WAL undo should succeed");
+    let result = undo
+        .perform_undo(&analysis)
+        .expect("Empty WAL undo should succeed");
 
     assert_eq!(result.operations_undone, 0, "No operations to undo");
     assert_eq!(result.transactions_undone, 0, "No transactions to undo");
@@ -100,7 +105,9 @@ fn test_single_partial_transaction_undo() {
     // Create a partial transaction (BEGIN but no COMMIT/ABORT)
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -128,14 +135,20 @@ fn test_single_partial_transaction_undo() {
     assert_eq!(result.transactions_undone, 1, "Should undo 1 transaction");
     // Note: operations_undone = 0 because partial transactions don't write operation entries to WAL
     // (operation entries are only written during commit(), which was never called)
-    assert_eq!(result.operations_undone, 0, "Partial transaction has no operation entries in WAL");
+    assert_eq!(
+        result.operations_undone, 0,
+        "Partial transaction has no operation entries in WAL"
+    );
 
     // Node should NOT be visible after undo (partial transaction rolled back)
     let node_result = storage.get_node_record(1);
-    assert!(node_result.is_err() || {
-        let node = node_result.unwrap();
-        node.visibility == 0  // Tombstone
-    }, "Node should not be visible after undo");
+    assert!(
+        node_result.is_err() || {
+            let node = node_result.unwrap();
+            node.visibility == 0 // Tombstone
+        },
+        "Node should not be visible after undo"
+    );
 }
 
 #[test]
@@ -147,7 +160,9 @@ fn test_committed_transaction_not_undone() {
     // Create and commit a transaction
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -166,8 +181,14 @@ fn test_committed_transaction_not_undone() {
     let result = undo.perform_undo(&analysis).expect("Undo should succeed");
 
     // Should NOT undo any transactions (all committed)
-    assert_eq!(result.transactions_undone, 0, "Should not undo committed transactions");
-    assert_eq!(result.operations_undone, 0, "Should not undo committed operations");
+    assert_eq!(
+        result.transactions_undone, 0,
+        "Should not undo committed transactions"
+    );
+    assert_eq!(
+        result.operations_undone, 0,
+        "Should not undo committed operations"
+    );
 
     // Node should still be visible
     let node = storage.get_node_record(1).expect("Node should exist");
@@ -183,7 +204,9 @@ fn test_aborted_transaction_not_undone() {
     // Create and abort a transaction
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -202,8 +225,14 @@ fn test_aborted_transaction_not_undone() {
     let result = undo.perform_undo(&analysis).expect("Undo should succeed");
 
     // Should NOT undo any transactions (already aborted)
-    assert_eq!(result.transactions_undone, 0, "Should not undo already-aborted transactions");
-    assert_eq!(result.operations_undone, 0, "Should not undo aborted operations");
+    assert_eq!(
+        result.transactions_undone, 0,
+        "Should not undo already-aborted transactions"
+    );
+    assert_eq!(
+        result.operations_undone, 0,
+        "Should not undo aborted operations"
+    );
 }
 
 #[test]
@@ -220,12 +249,14 @@ fn test_multiple_partial_transactions_undo() {
     // Create 3 partial transactions
     let mut partial_tx_ids = Vec::new();
     for i in 1..=3 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(i, 10.0 * i as f32, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
         partial_tx_ids.push(tx_id);
-        std::mem::forget(tx);  // Simulate crash
+        std::mem::forget(tx); // Simulate crash
     }
 
     storage.sync_all().expect("Sync should succeed");
@@ -234,7 +265,10 @@ fn test_multiple_partial_transactions_undo() {
     let analyzer = RecoveryAnalyzer::new(Arc::clone(&storage));
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
-    assert_eq!(analysis.active_count, 3, "Should have 3 active transactions");
+    assert_eq!(
+        analysis.active_count, 3,
+        "Should have 3 active transactions"
+    );
 
     // Perform undo
     let undo = RecoveryUndo::new(Arc::clone(&storage));
@@ -243,15 +277,22 @@ fn test_multiple_partial_transactions_undo() {
     // Should undo all 3 partial transactions
     assert_eq!(result.transactions_undone, 3, "Should undo 3 transactions");
     // Note: operations_undone = 0 because partial transactions don't write operation entries to WAL
-    assert_eq!(result.operations_undone, 0, "Partial transactions have no operation entries in WAL");
+    assert_eq!(
+        result.operations_undone, 0,
+        "Partial transactions have no operation entries in WAL"
+    );
 
     // All nodes should NOT be visible
     for i in 1..=3 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || {
-            let node = node_result.unwrap();
-            node.visibility == 0
-        }, "Node {} should not be visible after undo", i);
+        assert!(
+            node_result.is_err() || {
+                let node = node_result.unwrap();
+                node.visibility == 0
+            },
+            "Node {} should not be visible after undo",
+            i
+        );
     }
 }
 
@@ -268,7 +309,9 @@ fn test_mixed_transaction_states_undo() {
 
     // Transaction 1: Committed (should NOT be undone)
     let tx1_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -278,7 +321,9 @@ fn test_mixed_transaction_states_undo() {
 
     // Transaction 2: Aborted (should NOT be undone)
     let tx2_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(2, 15.0, 25.0, 35.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -288,11 +333,13 @@ fn test_mixed_transaction_states_undo() {
 
     // Transaction 3: Partial (SHOULD be undone)
     let tx3_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(3, 20.0, 30.0, 40.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
-        std::mem::forget(tx);  // Simulate crash
+        std::mem::forget(tx); // Simulate crash
         tx_id
     };
 
@@ -311,7 +358,10 @@ fn test_mixed_transaction_states_undo() {
     let result = undo.perform_undo(&analysis).expect("Undo should succeed");
 
     // Should only undo the 1 partial transaction
-    assert_eq!(result.transactions_undone, 1, "Should undo 1 transaction (the partial one)");
+    assert_eq!(
+        result.transactions_undone, 1,
+        "Should undo 1 transaction (the partial one)"
+    );
 
     // Node 1 should be visible (committed)
     let node1 = storage.get_node_record(1).expect("Node 1 should exist");
@@ -319,10 +369,13 @@ fn test_mixed_transaction_states_undo() {
 
     // Node 3 should NOT be visible (partial, undone)
     let node3_result = storage.get_node_record(3);
-    assert!(node3_result.is_err() || {
-        let node = node3_result.unwrap();
-        node.visibility == 0
-    }, "Node 3 should not be visible after undo");
+    assert!(
+        node3_result.is_err() || {
+            let node = node3_result.unwrap();
+            node.visibility == 0
+        },
+        "Node 3 should not be visible after undo"
+    );
 }
 
 #[test]
@@ -335,7 +388,9 @@ fn test_reverse_lsn_ordering_undo() {
 
     // Create a partial transaction with multiple operations
     let tx_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
 
         // Create multiple nodes (will have LSNs: 1, 2, 3, ...)
         for i in 1..=3 {
@@ -344,7 +399,7 @@ fn test_reverse_lsn_ordering_undo() {
         }
 
         let tx_id = tx.get_transaction_id();
-        std::mem::forget(tx);  // Simulate crash
+        std::mem::forget(tx); // Simulate crash
         tx_id
     };
 
@@ -361,15 +416,22 @@ fn test_reverse_lsn_ordering_undo() {
     // Should undo all operations from the partial transaction
     assert_eq!(result.transactions_undone, 1, "Should undo 1 transaction");
     // Note: operations_undone = 0 because partial transactions don't write operation entries to WAL
-    assert_eq!(result.operations_undone, 0, "Partial transaction has no operation entries in WAL");
+    assert_eq!(
+        result.operations_undone, 0,
+        "Partial transaction has no operation entries in WAL"
+    );
 
     // All nodes should be rolled back
     for i in 1..=3 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || {
-            let node = node_result.unwrap();
-            node.visibility == 0
-        }, "Node {} should not be visible after undo", i);
+        assert!(
+            node_result.is_err() || {
+                let node = node_result.unwrap();
+                node.visibility == 0
+            },
+            "Node {} should not be visible after undo",
+            i
+        );
     }
 }
 
@@ -382,7 +444,9 @@ fn test_idempotent_undo() {
     // Create a partial transaction
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -398,22 +462,35 @@ fn test_idempotent_undo() {
 
     // First undo
     let undo = RecoveryUndo::new(Arc::clone(&storage));
-    let result1 = undo.perform_undo(&analysis).expect("First undo should succeed");
+    let result1 = undo
+        .perform_undo(&analysis)
+        .expect("First undo should succeed");
 
-    assert_eq!(result1.transactions_undone, 1, "First undo should undo 1 transaction");
+    assert_eq!(
+        result1.transactions_undone, 1,
+        "First undo should undo 1 transaction"
+    );
 
     // Second undo (should be idempotent - no operations to undo)
-    let result2 = undo.perform_undo(&analysis).expect("Second undo should succeed");
+    let result2 = undo
+        .perform_undo(&analysis)
+        .expect("Second undo should succeed");
 
     // Second undo should find nothing to undo (already undone)
-    assert_eq!(result2.operations_undone, 0, "Second undo should find no operations to undo");
+    assert_eq!(
+        result2.operations_undone, 0,
+        "Second undo should find no operations to undo"
+    );
 
     // Node should still not be visible
     let node_result = storage.get_node_record(1);
-    assert!(node_result.is_err() || {
-        let node = node_result.unwrap();
-        node.visibility == 0
-    }, "Node should not be visible after double undo");
+    assert!(
+        node_result.is_err() || {
+            let node = node_result.unwrap();
+            node.visibility == 0
+        },
+        "Node should not be visible after double undo"
+    );
 }
 
 #[test]
@@ -426,7 +503,9 @@ fn test_undo_with_delete_operation() {
 
     // First, create and commit a node
     {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -434,7 +513,9 @@ fn test_undo_with_delete_operation() {
 
     // Then, create a partial transaction that deletes it
     let tx_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         // In real implementation, would call tx.delete_node(1)
         // For now, this is a placeholder since delete isn't fully implemented
         let tx_id = tx.get_transaction_id();
@@ -464,7 +545,9 @@ fn test_undo_updates_transaction_state() {
     // Create a partial transaction
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -480,10 +563,13 @@ fn test_undo_updates_transaction_state() {
 
     // Should be Active
     use geographdb_prototype::concurrency::recovery::TransactionState;
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id).unwrap(),
-        TransactionState::Active
-    ), "Transaction should be Active before undo");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id).unwrap(),
+            TransactionState::Active
+        ),
+        "Transaction should be Active before undo"
+    );
 
     // Perform undo
     let undo = RecoveryUndo::new(Arc::clone(&storage));
@@ -498,8 +584,11 @@ fn test_undo_updates_transaction_state() {
     let analysis2 = analyzer.analyze().expect("Analysis should succeed");
 
     // Should now be Aborted (undo should have written ABORT_TX to WAL)
-    assert!(matches!(
-        analysis2.transaction_table.get(&tx_id).unwrap(),
-        TransactionState::Aborted
-    ), "Transaction should be Aborted after undo");
+    assert!(
+        matches!(
+            analysis2.transaction_table.get(&tx_id).unwrap(),
+            TransactionState::Aborted
+        ),
+        "Transaction should be Aborted after undo"
+    );
 }

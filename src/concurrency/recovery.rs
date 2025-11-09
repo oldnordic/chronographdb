@@ -36,17 +36,15 @@
 //! }
 //! ```
 
+use crate::concurrency::transaction_manager::TransactionId;
+use crate::storage::data_structures::{
+    VERSION_COMMITTED, WAL_ENTRY_ABORT_TX, WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX,
+    WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
+};
+use crate::storage::manager::StorageManager;
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
-use crate::storage::manager::StorageManager;
-use crate::storage::data_structures::{
-    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
-    WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
-    WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
-    VERSION_COMMITTED,
-};
-use crate::concurrency::transaction_manager::TransactionId;
-use anyhow::{Result, Context};
 
 /// Transaction state as determined by recovery analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,11 +123,15 @@ impl RecoveryAnalyzer {
         let mut transaction_table: HashMap<TransactionId, TransactionState> = HashMap::new();
 
         // Read all WAL entries
-        let entries = self.storage.read_wal_entries()
+        let entries = self
+            .storage
+            .read_wal_entries()
             .context("Failed to read WAL entries during recovery analysis")?;
 
         if checkpoint_lsn > 0 && entries.is_empty() {
-            eprintln!("[Recovery] No WAL entries to replay (checkpoint already applied everything)");
+            eprintln!(
+                "[Recovery] No WAL entries to replay (checkpoint already applied everything)"
+            );
         }
 
         // Track last LSN (for now, using entry count as LSN proxy)
@@ -278,7 +280,9 @@ impl RecoveryRedo {
         let mut transactions_redone = std::collections::HashSet::new();
 
         // Read all WAL entries (already in LSN order)
-        let entries = self.storage.read_wal_entries()
+        let entries = self
+            .storage
+            .read_wal_entries()
             .context("Failed to read WAL entries during redo")?;
 
         // Replay operations from committed transactions only
@@ -309,7 +313,7 @@ impl RecoveryRedo {
                             x: entry.x,
                             y: entry.y,
                             z: entry.z,
-                            morton_code: 0,  // Will be recalculated
+                            morton_code: 0, // Will be recalculated
                             edge_off: 0,
                             edge_len: 0,
                             flags: 0,
@@ -320,7 +324,8 @@ impl RecoveryRedo {
                             _padding: [0; 7],
                         };
 
-                        self.storage.write_node_at(&node)
+                        self.storage
+                            .write_node_at(&node)
                             .context("Failed to replay node creation")?;
 
                         operations_replayed += 1;
@@ -417,11 +422,16 @@ impl RecoveryUndo {
         let mut transactions_undone = std::collections::HashSet::new();
 
         // Read all WAL entries
-        let entries = self.storage.read_wal_entries()
+        let entries = self
+            .storage
+            .read_wal_entries()
             .context("Failed to read WAL entries during undo")?;
 
         // Group operations by transaction ID (only for Active transactions)
-        let mut tx_operations: HashMap<TransactionId, Vec<(usize, &crate::storage::data_structures::WalEntry)>> = HashMap::new();
+        let mut tx_operations: HashMap<
+            TransactionId,
+            Vec<(usize, &crate::storage::data_structures::WalEntry)>,
+        > = HashMap::new();
 
         for (idx, entry) in entries.iter().enumerate() {
             let tx_id = TransactionId(entry.tx_id);
@@ -429,10 +439,14 @@ impl RecoveryUndo {
             // Only process Active/partial transactions
             if let Some(TransactionState::Active) = analysis.transaction_table.get(&tx_id) {
                 // Skip transaction boundary markers
-                if entry.entry_type != WAL_ENTRY_BEGIN_TX &&
-                   entry.entry_type != WAL_ENTRY_COMMIT_TX &&
-                   entry.entry_type != WAL_ENTRY_ABORT_TX {
-                    tx_operations.entry(tx_id).or_insert_with(Vec::new).push((idx, entry));
+                if entry.entry_type != WAL_ENTRY_BEGIN_TX
+                    && entry.entry_type != WAL_ENTRY_COMMIT_TX
+                    && entry.entry_type != WAL_ENTRY_ABORT_TX
+                {
+                    tx_operations
+                        .entry(tx_id)
+                        .or_insert_with(Vec::new)
+                        .push((idx, entry));
                 }
             }
         }
@@ -441,7 +455,7 @@ impl RecoveryUndo {
         // Get all Active transactions from analysis
         for (tx_id, state) in &analysis.transaction_table {
             if !matches!(state, TransactionState::Active) {
-                continue;  // Skip non-Active transactions
+                continue; // Skip non-Active transactions
             }
 
             // Process operations for this transaction (if any)
@@ -461,7 +475,8 @@ impl RecoveryUndo {
                                     node.visibility = 0;
                                     node.end_ts = 0;
 
-                                    self.storage.write_node_at(&node)
+                                    self.storage
+                                        .write_node_at(&node)
                                         .context("Failed to undo node creation")?;
 
                                     operations_undone += 1;
@@ -492,26 +507,30 @@ impl RecoveryUndo {
             transactions_undone.insert(*tx_id);
 
             // Write ABORT_TX marker to WAL to mark transaction as aborted
-            self.storage.append_wal_entry(&crate::storage::data_structures::WalEntry {
-                entry_type: WAL_ENTRY_ABORT_TX,
-                tx_id: tx_id.0,
-                timestamp: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos() as u64,
-                node_id: 0,
-                edge_dst: 0,
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-                edge_w: 0.0,
-                _padding: [0; 7],
-                lsn: 0,  // Will be set by WAL
-            }).context("Failed to write ABORT_TX marker during undo")?;
+            self.storage
+                .append_wal_entry(&crate::storage::data_structures::WalEntry {
+                    entry_type: WAL_ENTRY_ABORT_TX,
+                    tx_id: tx_id.0,
+                    timestamp: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_nanos() as u64,
+                    node_id: 0,
+                    edge_dst: 0,
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                    edge_w: 0.0,
+                    _padding: [0; 7],
+                    lsn: 0, // Will be set by WAL
+                })
+                .context("Failed to write ABORT_TX marker during undo")?;
         }
 
         // Flush WAL to ensure ABORT markers are durable
-        self.storage.sync_all().context("Failed to sync WAL after undo")?;
+        self.storage
+            .sync_all()
+            .context("Failed to sync WAL after undo")?;
 
         Ok(UndoResult {
             operations_undone,

@@ -35,7 +35,7 @@ impl Epoch {
 struct ActiveReaders {
     /// Set of currently active reader epochs (protected by mutex).
     active_epochs: Mutex<std::collections::HashSet<Epoch>>,
-    
+
     /// Count of active readers (for quick checks).
     reader_count: AtomicUsize,
 }
@@ -120,7 +120,7 @@ impl ActiveReaders {
 pub struct EpochManager {
     /// Global counter for transaction timestamps.
     global_timestamp: AtomicU64,
-    
+
     /// Registry of active readers.
     active_readers: ActiveReaders,
 }
@@ -187,7 +187,7 @@ impl Default for EpochManager {
 pub struct Snapshot {
     /// The epoch (timestamp) this snapshot represents.
     epoch: Epoch,
-    
+
     /// Reference to the epoch manager for cleanup.
     epoch_manager: Arc<EpochManager>,
 }
@@ -196,7 +196,10 @@ impl Snapshot {
     /// Create a new snapshot for the given epoch.
     pub fn new(epoch: Epoch, epoch_manager: Arc<EpochManager>) -> Self {
         epoch_manager.register_reader(epoch);
-        Self { epoch, epoch_manager }
+        Self {
+            epoch,
+            epoch_manager,
+        }
     }
 
     /// Get the epoch this snapshot represents.
@@ -248,19 +251,19 @@ mod tests {
     fn test_snapshot_lifecycle() {
         let manager = Arc::new(EpochManager::new());
         let epoch = manager.next_timestamp();
-        
+
         // Initially no active readers
         assert!(!manager.has_active_readers());
-        
+
         // Create a snapshot
         let snapshot = Snapshot::new(epoch, manager.clone());
         assert!(manager.has_active_readers());
-        
+
         // Check visibility
         assert!(snapshot.is_visible(Epoch::new(1)));
         assert!(snapshot.is_visible(epoch));
         assert!(!snapshot.is_visible(Epoch::new(epoch.as_u64() + 1)));
-        
+
         // Drop the snapshot
         drop(snapshot);
         // In our simplified implementation, we don't immediately see the reader count drop

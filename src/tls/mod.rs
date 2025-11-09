@@ -15,12 +15,12 @@
 // - config.rs: TLS configuration with security policies
 
 pub mod certificate;
-pub mod server;
 pub mod client;
-pub mod rotation;
 pub mod config;
+pub mod rotation;
+pub mod server;
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -54,23 +54,22 @@ impl TlsManager {
 
         // Load or generate certificates
         let (cert, key) = if let (Some(cert_path), Some(key_path)) = (cert_path, key_path) {
-            cert_mgr.load_certificate(cert_path, key_path)
+            cert_mgr
+                .load_certificate(cert_path, key_path)
                 .context("Failed to load certificate and key")?
         } else {
             // Generate self-signed certificate for development
-            cert_mgr.generate_self_signed_certificate(
-                "GeoGraphDB Server",
-                vec!["localhost".to_string(), "127.0.0.1".to_string()],
-                365, // Valid for 1 year
-            ).context("Failed to generate self-signed certificate")?
+            cert_mgr
+                .generate_self_signed_certificate(
+                    "GeoGraphDB Server",
+                    vec!["localhost".to_string(), "127.0.0.1".to_string()],
+                    365, // Valid for 1 year
+                )
+                .context("Failed to generate self-signed certificate")?
         };
 
         // Create server config
-        let server_cfg = server::TlsServerConfig::new(
-            cert,
-            key,
-            require_client_auth,
-        )?;
+        let server_cfg = server::TlsServerConfig::new(cert, key, require_client_auth)?;
 
         *self.server_config.write().await = Some(server_cfg);
 
@@ -90,14 +89,15 @@ impl TlsManager {
     ) -> Result<()> {
         let mut cert_mgr = self.cert_manager.write().await;
 
-        let client_cfg = if let (Some(cert_path), Some(key_path)) = (client_cert_path, client_key_path) {
-            // Load client certificate for mTLS
-            let (cert, key) = cert_mgr.load_certificate(cert_path, key_path)?;
-            client::TlsClientConfig::new_with_client_auth(cert, key, ca_cert_path)?
-        } else {
-            // Client without certificate (server-only authentication)
-            client::TlsClientConfig::new(ca_cert_path)?
-        };
+        let client_cfg =
+            if let (Some(cert_path), Some(key_path)) = (client_cert_path, client_key_path) {
+                // Load client certificate for mTLS
+                let (cert, key) = cert_mgr.load_certificate(cert_path, key_path)?;
+                client::TlsClientConfig::new_with_client_auth(cert, key, ca_cert_path)?
+            } else {
+                // Client without certificate (server-only authentication)
+                client::TlsClientConfig::new(ca_cert_path)?
+            };
 
         *self.client_config.write().await = Some(client_cfg);
 
@@ -123,11 +123,7 @@ impl TlsManager {
     }
 
     /// Reload certificates (for rotation)
-    pub async fn reload_certificates(
-        &self,
-        cert_path: &str,
-        key_path: &str,
-    ) -> Result<()> {
+    pub async fn reload_certificates(&self, cert_path: &str, key_path: &str) -> Result<()> {
         let mut cert_mgr = self.cert_manager.write().await;
         let (cert, key) = cert_mgr.load_certificate(cert_path, key_path)?;
 

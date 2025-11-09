@@ -6,8 +6,8 @@
 // This is a framework-agnostic implementation that can be adapted
 // to any web framework's middleware system.
 
-use anyhow::{Result, Context};
-use crate::auth::{AuthManager, rbac::Permission};
+use crate::auth::{rbac::Permission, AuthManager};
+use anyhow::{Context, Result};
 use std::sync::Arc;
 
 /// Authentication result from middleware
@@ -73,24 +73,28 @@ impl AuthMiddleware {
             .context("Failed to extract token from header")?;
 
         // Validate token
-        let user_id = self.auth_manager
+        let user_id = self
+            .auth_manager
             .validate_token(&token)
             .await
             .context("Token validation failed")?;
 
         // Get user info
-        let user = self.auth_manager
+        let user = self
+            .auth_manager
             .get_user(user_id)
             .await
             .context("User not found")?;
 
         // Get roles and permissions
-        let roles = self.auth_manager
+        let roles = self
+            .auth_manager
             .get_user_roles(user_id)
             .await
             .context("Failed to get user roles")?;
 
-        let permissions = self.auth_manager
+        let permissions = self
+            .auth_manager
             .get_user_permissions(user_id)
             .await
             .context("Failed to get user permissions")?;
@@ -124,7 +128,11 @@ impl AuthMiddleware {
     ) -> Result<AuthContext> {
         let auth_ctx = self.authenticate(auth_header).await?;
 
-        if !self.auth_manager.check_permission(auth_ctx.user_id, resource, action).await? {
+        if !self
+            .auth_manager
+            .check_permission(auth_ctx.user_id, resource, action)
+            .await?
+        {
             anyhow::bail!(
                 "User {} does not have permission {}:{}",
                 auth_ctx.username,
@@ -241,10 +249,7 @@ impl AuthMiddleware {
     ///     // Anonymous request
     /// }
     /// ```
-    pub async fn optional_authenticate(
-        &self,
-        auth_header: &str,
-    ) -> Result<Option<AuthContext>> {
+    pub async fn optional_authenticate(&self, auth_header: &str) -> Result<Option<AuthContext>> {
         if auth_header.is_empty() {
             return Ok(None);
         }
@@ -329,7 +334,9 @@ impl RateLimiter {
             .as_secs();
 
         // Get or create attempt list
-        let attempt_list = attempts.entry(identifier.to_string()).or_insert_with(Vec::new);
+        let attempt_list = attempts
+            .entry(identifier.to_string())
+            .or_insert_with(Vec::new);
 
         // Remove old attempts outside window
         attempt_list.retain(|&timestamp| now - timestamp < self.window_seconds);
@@ -350,7 +357,9 @@ impl RateLimiter {
             .unwrap()
             .as_secs();
 
-        let attempt_list = attempts.entry(identifier.to_string()).or_insert_with(Vec::new);
+        let attempt_list = attempts
+            .entry(identifier.to_string())
+            .or_insert_with(Vec::new);
         attempt_list.push(now);
     }
 
@@ -400,7 +409,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_middleware_authenticate() {
-        let auth_manager = Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
+        let auth_manager =
+            Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
         auth_manager.rbac_engine.init_default_roles().await.unwrap();
 
         // Register and authenticate user
@@ -426,7 +436,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_middleware_with_permission() {
-        let auth_manager = Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
+        let auth_manager =
+            Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
         auth_manager.rbac_engine.init_default_roles().await.unwrap();
 
         let user = auth_manager
@@ -454,7 +465,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_middleware_with_role() {
-        let auth_manager = Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
+        let auth_manager =
+            Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
         auth_manager.rbac_engine.init_default_roles().await.unwrap();
 
         let user = auth_manager
@@ -489,7 +501,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_auth_context_helpers() {
-        let auth_manager = Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
+        let auth_manager =
+            Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
         auth_manager.rbac_engine.init_default_roles().await.unwrap();
 
         let user = auth_manager
@@ -517,7 +530,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_optional_authenticate() {
-        let auth_manager = Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
+        let auth_manager =
+            Arc::new(AuthManager::new("test-secret-key-at-least-32-chars-long!").unwrap());
         auth_manager.rbac_engine.init_default_roles().await.unwrap();
         let middleware = AuthMiddleware::new(auth_manager.clone());
 

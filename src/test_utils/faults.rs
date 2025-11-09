@@ -41,7 +41,10 @@ pub enum WalCorruption {
     ZeroEntry { entry_index: usize },
 
     /// Partial entry write
-    PartialEntry { entry_index: usize, bytes_written: usize },
+    PartialEntry {
+        entry_index: usize,
+        bytes_written: usize,
+    },
 }
 
 /// Fault injector for deterministic crash testing
@@ -124,9 +127,12 @@ impl FaultInjector {
     }
 
     /// Apply WAL corruption for testing
-    pub fn apply_wal_corruption(wal_path: &std::path::Path, corruption: WalCorruption) -> std::io::Result<()> {
-        use std::io::{Read, Write, Seek, SeekFrom};
+    pub fn apply_wal_corruption(
+        wal_path: &std::path::Path,
+        corruption: WalCorruption,
+    ) -> std::io::Result<()> {
         use std::fs::OpenOptions;
+        use std::io::{Read, Seek, SeekFrom, Write};
 
         match corruption {
             WalCorruption::TailTruncation { bytes_to_remove } => {
@@ -164,7 +170,10 @@ impl FaultInjector {
                 file.write_all(&vec![0u8; entry_size])?;
             }
 
-            WalCorruption::PartialEntry { entry_index, bytes_written } => {
+            WalCorruption::PartialEntry {
+                entry_index,
+                bytes_written,
+            } => {
                 let file = OpenOptions::new().write(true).open(wal_path)?;
                 let entry_size = 64;
                 let offset = 64 + (entry_index * entry_size);
@@ -213,7 +222,7 @@ mod tests {
 
         assert!(!injector.check_operation_crash()); // op 1
         assert!(!injector.check_operation_crash()); // op 2
-        assert!(injector.check_operation_crash());  // op 3 - crash!
+        assert!(injector.check_operation_crash()); // op 3 - crash!
 
         // Reset and test again
         injector.reset_counter();

@@ -8,12 +8,14 @@
 //!
 //! TDD RED Phase: These tests will fail until error handling is complete.
 
-use geographdb_prototype::concurrency::transaction_manager::{TransactionManager, TransactionError};
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::transaction_manager::{
+    TransactionError, TransactionManager,
+};
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_tx_errors_{}", test_name));
@@ -25,8 +27,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 4096)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 4096).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -35,7 +38,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -82,7 +87,9 @@ fn test_fsync_failure_aborts_transaction() {
     let (epoch_manager, storage, _test_dir) = setup_test_environment("fsync_failure");
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let node = create_test_node(1, 10.0, 20.0, 30.0);
     tx.create_node(node).expect("Create should succeed");
 
@@ -105,8 +112,10 @@ fn test_fsync_failure_aborts_transaction() {
                     TransactionError::FsyncFailed(_) => {
                         // Correct error type - verify node is NOT visible
                         let stored = storage.get_node_record(1);
-                        assert!(stored.is_err() || stored.unwrap().visibility != 1,
-                            "Aborted node should not be visible");
+                        assert!(
+                            stored.is_err() || stored.unwrap().visibility != 1,
+                            "Aborted node should not be visible"
+                        );
                     }
                     _ => panic!("Wrong error type: expected FsyncFailed, got {:?}", tx_err),
                 }
@@ -122,7 +131,9 @@ fn test_publish_failure_marks_for_retry() {
     let (epoch_manager, storage, _test_dir) = setup_test_environment("publish_failure");
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let node = create_test_node(1, 10.0, 20.0, 30.0);
     tx.create_node(node).expect("Create should succeed");
 
@@ -169,7 +180,9 @@ fn test_validation_failure_aborts_without_wal() {
     let storage_clone = Arc::clone(&storage);
 
     let handle1 = std::thread::spawn(move || {
-        let mut tx1 = tx_manager_clone.begin_transaction().expect("Begin should succeed");
+        let mut tx1 = tx_manager_clone
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx1.create_node(node).expect("Create should succeed");
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -179,7 +192,9 @@ fn test_validation_failure_aborts_without_wal() {
     let tx_manager_clone = Arc::clone(&tx_manager);
     let handle2 = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(10));
-        let mut tx2 = tx_manager_clone.begin_transaction().expect("Begin should succeed");
+        let mut tx2 = tx_manager_clone
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 15.0, 25.0, 35.0); // Same ID - conflict
         tx2.create_node(node).expect("Create should succeed");
         tx2.commit()
@@ -189,11 +204,19 @@ fn test_validation_failure_aborts_without_wal() {
     let result2 = handle2.join().expect("Thread 2 should complete");
 
     // At most one should succeed (both may fail if timing causes both to detect conflict)
-    let success_count = [result1.is_ok(), result2.is_ok()].iter().filter(|&&x| x).count();
-    assert!(success_count <= 1, "At most one transaction should succeed, got {}", success_count);
+    let success_count = [result1.is_ok(), result2.is_ok()]
+        .iter()
+        .filter(|&&x| x)
+        .count();
+    assert!(
+        success_count <= 1,
+        "At most one transaction should succeed, got {}",
+        success_count
+    );
 
     // At least one should fail with ValidationFailed error
-    let validation_failures = [&result1, &result2].iter()
+    let validation_failures = [&result1, &result2]
+        .iter()
         .filter(|r| r.is_err())
         .filter(|r| {
             if let Err(e) = r {
@@ -210,10 +233,16 @@ fn test_validation_failure_aborts_without_wal() {
         // If one succeeded, verify exactly one COMMIT_TX in WAL
         let entries = storage_clone.read_wal_entries().expect("Should read WAL");
         let commit_count = entries.iter().filter(|e| e.entry_type == 7).count(); // COMMIT_TX
-        assert_eq!(commit_count, 1, "Only successful transaction should have COMMIT_TX");
+        assert_eq!(
+            commit_count, 1,
+            "Only successful transaction should have COMMIT_TX"
+        );
     } else {
         // Both failed - at least one should be due to validation failure
-        assert!(validation_failures >= 1, "At least one transaction should fail with ValidationFailed");
+        assert!(
+            validation_failures >= 1,
+            "At least one transaction should fail with ValidationFailed"
+        );
     }
 }
 
@@ -230,7 +259,9 @@ fn test_corrupted_wal_entry_detection() {
     // Write a normal transaction
     {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -247,8 +278,9 @@ fn test_corrupted_wal_entry_detection() {
     // that TransactionError::CorruptedWalEntry is returned
 
     // For now, verify that normal recovery works (GREEN phase foundation)
-    let storage_recovered = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 4096)
-        .expect("Failed to reopen storage"));
+    let storage_recovered = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 4096).expect("Failed to reopen storage"),
+    );
 
     // In current implementation: WAL is replayed (if needed) and cleared
     // Data should be in main storage, not WAL
@@ -289,7 +321,9 @@ fn test_partial_operation_failure_rolls_back_all() {
     let (epoch_manager, storage, _test_dir) = setup_test_environment("partial_failure");
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
 
     // Add multiple operations
     let node1 = create_test_node(1, 10.0, 20.0, 30.0);
@@ -307,21 +341,36 @@ fn test_partial_operation_failure_rolls_back_all() {
     match commit_result {
         Ok(_) => {
             // All operations succeeded - verify all visible
-            assert!(storage.get_node_record(1).is_ok(), "Node 1 should be visible");
-            assert!(storage.get_node_record(2).is_ok(), "Node 2 should be visible");
-            assert!(storage.get_node_record(3).is_ok(), "Node 3 should be visible");
+            assert!(
+                storage.get_node_record(1).is_ok(),
+                "Node 1 should be visible"
+            );
+            assert!(
+                storage.get_node_record(2).is_ok(),
+                "Node 2 should be visible"
+            );
+            assert!(
+                storage.get_node_record(3).is_ok(),
+                "Node 3 should be visible"
+            );
         }
         Err(_) => {
             // Failure - verify NONE are visible (atomic rollback)
-            assert!(storage.get_node_record(1).is_err() ||
-                    storage.get_node_record(1).unwrap().visibility != 1,
-                    "Node 1 should not be visible after rollback");
-            assert!(storage.get_node_record(2).is_err() ||
-                    storage.get_node_record(2).unwrap().visibility != 1,
-                    "Node 2 should not be visible after rollback");
-            assert!(storage.get_node_record(3).is_err() ||
-                    storage.get_node_record(3).unwrap().visibility != 1,
-                    "Node 3 should not be visible after rollback");
+            assert!(
+                storage.get_node_record(1).is_err()
+                    || storage.get_node_record(1).unwrap().visibility != 1,
+                "Node 1 should not be visible after rollback"
+            );
+            assert!(
+                storage.get_node_record(2).is_err()
+                    || storage.get_node_record(2).unwrap().visibility != 1,
+                "Node 2 should not be visible after rollback"
+            );
+            assert!(
+                storage.get_node_record(3).is_err()
+                    || storage.get_node_record(3).unwrap().visibility != 1,
+                "Node 3 should not be visible after rollback"
+            );
         }
     }
 }
@@ -341,7 +390,11 @@ fn test_error_messages_are_descriptive() {
     for error in errors {
         let msg = format!("{}", error);
         assert!(!msg.is_empty(), "Error message should not be empty");
-        assert!(msg.len() > 10, "Error message should be descriptive: {}", msg);
+        assert!(
+            msg.len() > 10,
+            "Error message should be descriptive: {}",
+            msg
+        );
     }
 }
 
@@ -353,7 +406,9 @@ fn test_abort_after_fsync_failure_cleans_state() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     let _tx_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
 

@@ -11,14 +11,14 @@
 // - middleware.rs: Authentication middleware for request validation
 // - session.rs: Session management with expiration
 
-pub mod password;
 pub mod jwt;
-pub mod rbac;
-pub mod user;
 pub mod middleware;
+pub mod password;
+pub mod rbac;
 pub mod session;
+pub mod user;
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -59,20 +59,19 @@ impl AuthManager {
         drop(store); // Release write lock before async call
 
         // Assign default role
-        self.rbac_engine.assign_role_to_user_async(user.id, "user").await?;
+        self.rbac_engine
+            .assign_role_to_user_async(user.id, "user")
+            .await?;
 
         Ok(user)
     }
 
     /// Authenticate user and return JWT token
-    pub async fn authenticate(
-        &self,
-        username: &str,
-        password: &str,
-    ) -> Result<String> {
+    pub async fn authenticate(&self, username: &str, password: &str) -> Result<String> {
         // Get user
         let store = self.user_store.read().await;
-        let user = store.get_user_by_username(username)
+        let user = store
+            .get_user_by_username(username)
             .context("User not found")?;
 
         // Verify password
@@ -115,12 +114,16 @@ impl AuthManager {
         resource: &str,
         action: &str,
     ) -> Result<bool> {
-        self.rbac_engine.check_permission_async(user_id, resource, action).await
+        self.rbac_engine
+            .check_permission_async(user_id, resource, action)
+            .await
     }
 
     /// Assign role to user (async version)
     pub async fn assign_role(&self, user_id: u64, role: &str) -> Result<()> {
-        self.rbac_engine.assign_role_to_user_async(user_id, role).await
+        self.rbac_engine
+            .assign_role_to_user_async(user_id, role)
+            .await
     }
 
     /// Revoke user session (logout)
@@ -182,10 +185,7 @@ mod tests {
         assert_eq!(user.email, "test@example.com");
 
         // Authenticate
-        let token = auth
-            .authenticate("testuser", "password123")
-            .await
-            .unwrap();
+        let token = auth.authenticate("testuser", "password123").await.unwrap();
 
         assert!(!token.is_empty());
 
@@ -240,10 +240,7 @@ mod tests {
             .await
             .unwrap();
 
-        let token = auth
-            .authenticate("testuser", "password123")
-            .await
-            .unwrap();
+        let token = auth.authenticate("testuser", "password123").await.unwrap();
 
         // Logout
         auth.logout(user.id, &token).await.unwrap();
@@ -262,10 +259,7 @@ mod tests {
             .await
             .unwrap();
 
-        let old_token = auth
-            .authenticate("testuser", "password123")
-            .await
-            .unwrap();
+        let old_token = auth.authenticate("testuser", "password123").await.unwrap();
 
         // Refresh token
         let new_token = auth.refresh_token(&old_token).await.unwrap();

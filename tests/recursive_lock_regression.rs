@@ -47,17 +47,22 @@ fn test_recursive_manifest_lock_detection() {
             flags: 0,
             begin_ts: 0,
             end_ts: 0,
-            tx_id: 0,              // Added for Task 38
-            visibility: 1,         // VERSION_COMMITTED
-            _padding: [0; 7],      // Added for alignment
+            tx_id: 0,         // Added for Task 38
+            visibility: 1,    // VERSION_COMMITTED
+            _padding: [0; 7], // Added for alignment
         };
 
         // This calls mark_dirty() internally, which used to have the recursive lock bug
-        manager.write_node_at(&node).expect("write node should succeed");
+        manager
+            .write_node_at(&node)
+            .expect("write node should succeed");
     }));
 
     // The operation should succeed (not panic)
-    assert!(result.is_ok(), "write_node_at should not panic - recursive lock bug is fixed");
+    assert!(
+        result.is_ok(),
+        "write_node_at should not panic - recursive lock bug is fixed"
+    );
 }
 
 #[test]
@@ -89,9 +94,9 @@ fn test_no_deadlock_on_append_edge() {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
-        tx_id: 0,              // Added for Task 38
-        visibility: 1,         // VERSION_COMMITTED
-        _padding: [0; 7],      // Added for alignment
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     };
     manager.write_node_at(&node).expect("write node");
 
@@ -102,16 +107,21 @@ fn test_no_deadlock_on_append_edge() {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
-        tx_id: 0,              // Added for Task 38
-        visibility: 1,         // VERSION_COMMITTED
-        _padding: [0; 7],      // Added for alignment
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     };
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        manager.append_edge_record(&edge).expect("append edge should succeed");
+        manager
+            .append_edge_record(&edge)
+            .expect("append edge should succeed");
     }));
 
-    assert!(result.is_ok(), "append_edge should not panic - no recursive lock");
+    assert!(
+        result.is_ok(),
+        "append_edge should not panic - no recursive lock"
+    );
 }
 
 #[test]
@@ -126,12 +136,12 @@ fn test_concurrent_writes_no_deadlock() {
     let manager = Arc::new(
         StorageManager::open(
             &base_path,
-            INITIAL_FILE_SIZE * 10,  // Larger to accommodate concurrent writes
+            INITIAL_FILE_SIZE * 10, // Larger to accommodate concurrent writes
             INITIAL_FILE_SIZE * 10,
             INITIAL_FILE_SIZE * 10,
             INITIAL_FILE_SIZE * 10,
         )
-        .expect("open storage manager")
+        .expect("open storage manager"),
     );
 
     let mut handles = vec![];
@@ -153,9 +163,9 @@ fn test_concurrent_writes_no_deadlock() {
                     flags: 0,
                     begin_ts: 0,
                     end_ts: 0,
-                    tx_id: 0,              // Added for Task 38
-                    visibility: 1,         // VERSION_COMMITTED
-                    _padding: [0; 7],      // Added for alignment
+                    tx_id: 0,         // Added for Task 38
+                    visibility: 1,    // VERSION_COMMITTED
+                    _padding: [0; 7], // Added for alignment
                 };
                 manager_clone.write_node_at(&node).expect("write node");
             }

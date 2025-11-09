@@ -23,7 +23,8 @@ const VERSION_ABORTED: u8 = 2;
 
 fn setup_lsts() -> (Arc<EpochManager>, TemporalSliceManager) {
     let epoch_manager = Arc::new(EpochManager::new());
-    let world_bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
+    let world_bounds =
+        BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
     let lsts = TemporalSliceManager::new(
         1000, // slice_threshold_epochs
         world_bounds,
@@ -59,7 +60,8 @@ fn test_create_uncommitted_log_operation() {
     // Create committed node first
     let committed_node = create_test_node(1, 10.0, 20.0, 30.0, 1, VERSION_COMMITTED);
     let epoch1 = epoch_manager.next_timestamp();
-    lsts.write_node(1, committed_node, epoch1).expect("Write should succeed");
+    lsts.write_node(1, committed_node, epoch1)
+        .expect("Write should succeed");
 
     // Create uncommitted node (different ID to avoid conflict)
     let uncommitted_node = create_test_node(2, 15.0, 25.0, 35.0, 42, VERSION_UNCOMMITTED);
@@ -81,7 +83,8 @@ fn test_uncommitted_invisible_to_historical_queries() {
     for i in 1..=3 {
         let node = create_test_node(i, 10.0 * i as f32, 20.0, 30.0, i, VERSION_COMMITTED);
         let epoch = epoch_manager.next_timestamp();
-        lsts.write_node(i, node, epoch).expect("Write should succeed");
+        lsts.write_node(i, node, epoch)
+            .expect("Write should succeed");
     }
 
     // Create uncommitted node
@@ -94,7 +97,11 @@ fn test_uncommitted_invisible_to_historical_queries() {
     let end_epoch = epoch_manager.next_timestamp();
     let nodes = lsts.query_temporal_range(start_epoch, end_epoch);
 
-    assert_eq!(nodes.len(), 3, "Should only see 3 committed nodes, not uncommitted");
+    assert_eq!(
+        nodes.len(),
+        3,
+        "Should only see 3 committed nodes, not uncommitted"
+    );
 }
 
 #[test]
@@ -122,7 +129,10 @@ fn test_publish_makes_operations_visible() {
     assert!(node_after.is_some(), "Should be visible after publish");
 
     let node = node_after.unwrap();
-    assert_eq!(node.visibility, VERSION_COMMITTED, "Should be committed after publish");
+    assert_eq!(
+        node.visibility, VERSION_COMMITTED,
+        "Should be committed after publish"
+    );
     assert_eq!(node.tx_id, 42, "Transaction ID should be preserved");
 }
 
@@ -164,7 +174,10 @@ fn test_gc_aborted_operations() {
     let gc_stats = lsts.gc_aborted_versions().expect("GC should succeed");
 
     // Verify GC collected aborted operations
-    assert_eq!(gc_stats.versions_collected, 5, "Should collect 5 aborted operations");
+    assert_eq!(
+        gc_stats.versions_collected, 5,
+        "Should collect 5 aborted operations"
+    );
     assert!(gc_stats.bytes_reclaimed > 0, "Should reclaim bytes");
 
     // Verify operations are gone
@@ -193,8 +206,15 @@ fn test_publish_atomicity_multiple_operations() {
     // All operations should be visible
     for i in 1..=10 {
         let node = lsts.read_node(i, epoch_manager.next_timestamp());
-        assert!(node.is_some(), "All operations should be visible after atomic publish");
-        assert_eq!(node.unwrap().visibility, VERSION_COMMITTED, "All should be committed");
+        assert!(
+            node.is_some(),
+            "All operations should be visible after atomic publish"
+        );
+        assert_eq!(
+            node.unwrap().visibility,
+            VERSION_COMMITTED,
+            "All should be committed"
+        );
     }
 }
 
@@ -207,7 +227,8 @@ fn test_temporal_slice_with_transactions() {
     // Create nodes in different temporal slices
     let epoch1 = epoch_manager.next_timestamp();
     let node1 = create_test_node(1, 10.0, 20.0, 30.0, 1, VERSION_COMMITTED);
-    lsts.write_node(1, node1, epoch1).expect("Write should succeed");
+    lsts.write_node(1, node1, epoch1)
+        .expect("Write should succeed");
 
     // Advance many epochs to force new slice
     for _ in 0..1010 {
@@ -216,11 +237,13 @@ fn test_temporal_slice_with_transactions() {
 
     let epoch2 = epoch_manager.next_timestamp();
     let node2 = create_test_node(2, 15.0, 25.0, 35.0, 2, VERSION_COMMITTED);
-    lsts.write_node(2, node2, epoch2).expect("Write should succeed");
+    lsts.write_node(2, node2, epoch2)
+        .expect("Write should succeed");
 
     // Create uncommitted in second slice
     let uncommitted = create_test_node(3, 20.0, 30.0, 40.0, 100, VERSION_UNCOMMITTED);
-    lsts.create_version_uncommitted(uncommitted, epoch2).expect("Create should succeed");
+    lsts.create_version_uncommitted(uncommitted, epoch2)
+        .expect("Create should succeed");
 
     // Query should see committed nodes from both slices, not uncommitted
     let nodes = lsts.query_temporal_range(epoch1, epoch_manager.next_timestamp());

@@ -15,13 +15,13 @@
 // - kdf.rs: HKDF key derivation
 // - storage.rs: Encrypted storage operations
 
-pub mod key_manager;
 pub mod cipher;
 pub mod envelope;
 pub mod kdf;
+pub mod key_manager;
 pub mod storage;
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -68,7 +68,8 @@ impl EncryptionManager {
 
         // Create cipher with current key (supports key rotation)
         let cipher = cipher::AesGcmCipher::new(key)?;
-        let ciphertext = cipher.encrypt(plaintext)
+        let ciphertext = cipher
+            .encrypt(plaintext)
             .context("Failed to encrypt data")?;
 
         Ok((ciphertext, key_version))
@@ -78,15 +79,15 @@ impl EncryptionManager {
     pub async fn decrypt(&self, ciphertext: &[u8], key_version: u32) -> Result<Vec<u8>> {
         let key = {
             let key_mgr = self.key_manager.read().await;
-            key_mgr.get_key_by_version(key_version)
+            key_mgr
+                .get_key_by_version(key_version)
                 .context(format!("Key version {} not found", key_version))?
                 .clone()
         };
 
         // Create cipher with versioned key
         let cipher = cipher::AesGcmCipher::new(key)?;
-        cipher.decrypt(ciphertext)
-            .context("Failed to decrypt data")
+        cipher.decrypt(ciphertext).context("Failed to decrypt data")
     }
 
     /// Rotate master key
@@ -107,7 +108,11 @@ impl EncryptionManager {
     }
 
     /// Re-encrypt data with current key (for key rotation)
-    pub async fn reencrypt(&self, old_ciphertext: &[u8], old_version: u32) -> Result<(Vec<u8>, u32)> {
+    pub async fn reencrypt(
+        &self,
+        old_ciphertext: &[u8],
+        old_version: u32,
+    ) -> Result<(Vec<u8>, u32)> {
         // Decrypt with old key
         let plaintext = self.decrypt(old_ciphertext, old_version).await?;
 
@@ -148,13 +153,13 @@ impl EncryptionManager {
     pub async fn decrypt_large(&self, envelope: &envelope::EncryptedEnvelope) -> Result<Vec<u8>> {
         let master_key = {
             let key_mgr = self.key_manager.read().await;
-            key_mgr.get_key_by_version(envelope.key_version)
+            key_mgr
+                .get_key_by_version(envelope.key_version)
                 .context(format!("Key version {} not found", envelope.key_version))?
                 .clone()
         };
 
-        envelope::decrypt_with_envelope(envelope, &master_key)
-            .context("Failed to decrypt envelope")
+        envelope::decrypt_with_envelope(envelope, &master_key).context("Failed to decrypt envelope")
     }
 }
 
@@ -218,7 +223,10 @@ mod tests {
         let (old_ciphertext, old_version) = manager.encrypt(plaintext).await.unwrap();
         manager.rotate_key().await.unwrap();
 
-        let (new_ciphertext, new_version) = manager.reencrypt(&old_ciphertext, old_version).await.unwrap();
+        let (new_ciphertext, new_version) = manager
+            .reencrypt(&old_ciphertext, old_version)
+            .await
+            .unwrap();
         assert_eq!(new_version, 2);
         assert_ne!(old_ciphertext, new_ciphertext);
 

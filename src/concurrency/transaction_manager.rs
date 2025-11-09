@@ -8,23 +8,21 @@
 //! - WAL integration for durability
 //! - Group commit optimization for batching multiple commits
 
-use std::sync::Arc;
+use crate::concurrency::delta::{DeltaBuffer, PendingOperation};
+use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::storage::data_structures::{
+    EdgeRec, NodeRec, WalEntry, VERSION_COMMITTED, WAL_ENTRY_ABORT_TX, WAL_ENTRY_BEGIN_TX,
+    WAL_ENTRY_COMMIT_TX, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE, WAL_ENTRY_NODE_CREATE,
+    WAL_ENTRY_NODE_DELETE,
+};
+use crate::storage::manager::StorageManager;
+use anyhow::{anyhow, Context, Result};
+use crossbeam::channel::{bounded, Receiver, Sender};
+use parking_lot::{Condvar, Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
-use parking_lot::{RwLock, Mutex, Condvar};
-use crossbeam::channel::{bounded, Sender, Receiver};
-use crate::concurrency::epoch::{Epoch, EpochManager};
-use crate::storage::manager::StorageManager;
-use crate::storage::data_structures::{
-    NodeRec, EdgeRec, WalEntry,
-    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
-    WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
-    WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
-    VERSION_COMMITTED,
-};
-use crate::concurrency::delta::{DeltaBuffer, PendingOperation};
-use anyhow::{Result, anyhow, Context};
 
 #[cfg(debug_assertions)]
 use crate::concurrency::lock_ordering::{check_lock_order, release_lock, LockLevel};
@@ -252,7 +250,7 @@ impl TransactionManager {
             let mut counter = self.next_tx_id.lock();
             let id = *counter;
             *counter += 1;
-            drop(counter);  // Drop the specific lock, but stay at TxManager level
+            drop(counter); // Drop the specific lock, but stay at TxManager level
 
             TransactionId(id)
         };
@@ -335,14 +333,11 @@ impl TransactionManager {
                 TransactionStatus::Committing => {
                     // Another transaction is currently committing - check for conflicts
                     if write_set.conflicts_with(&other_meta.write_set) {
-                        return Err(TransactionError::ValidationFailed(
-                            format!(
-                                "Transaction {:?} conflicts with transaction {:?} (status: {:?})",
-                                tx_id,
-                                other_tx_id,
-                                other_meta.status
-                            )
-                        ).into());
+                        return Err(TransactionError::ValidationFailed(format!(
+                            "Transaction {:?} conflicts with transaction {:?} (status: {:?})",
+                            tx_id, other_tx_id, other_meta.status
+                        ))
+                        .into());
                     }
                 }
                 TransactionStatus::Committed => {
@@ -362,7 +357,12 @@ impl TransactionManager {
     }
 
     /// Convert a pending operation to a WAL entry.
-    fn operation_to_wal_entry(&self, op: &PendingOperation, tx_id: u64, lsn: u64) -> Result<WalEntry> {
+    fn operation_to_wal_entry(
+        &self,
+        op: &PendingOperation,
+        tx_id: u64,
+        lsn: u64,
+    ) -> Result<WalEntry> {
         let timestamp = self.epoch_manager.next_timestamp().as_u64();
 
         Ok(match op {
@@ -440,9 +440,11 @@ impl TransactionManager {
                 #[cfg(debug_assertions)]
                 release_lock(LockLevel::TxManager);
 
-                return Err(TransactionError::InvalidState(
-                    format!("Transaction {:?} is not active (status: {:?})", tx_id, meta.status)
-                ).into());
+                return Err(TransactionError::InvalidState(format!(
+                    "Transaction {:?} is not active (status: {:?})",
+                    tx_id, meta.status
+                ))
+                .into());
             }
 
             // Mark as committing BEFORE validation
@@ -502,7 +504,9 @@ impl TransactionManager {
         // Return result from batch coordinator
         let final_result = {
             let mut res_lock = result.lock();
-            res_lock.take().unwrap_or_else(|| Err(anyhow!("Batch coordinator did not set result")))
+            res_lock
+                .take()
+                .unwrap_or_else(|| Err(anyhow!("Batch coordinator did not set result")))
         };
 
         final_result
@@ -514,11 +518,13 @@ impl TransactionManager {
         for op in operations {
             match op {
                 PendingOperation::NodeCreate(node_op) => {
-                    self.storage.write_node_at(&node_op.node)
+                    self.storage
+                        .write_node_at(&node_op.node)
                         .map_err(|e| anyhow!("Failed to create node: {}", e))?;
                 }
                 PendingOperation::NodeDelete(node_op) => {
-                    self.storage.tombstone_node(node_op.node_id)
+                    self.storage
+                        .tombstone_node(node_op.node_id)
                         .map_err(|e| anyhow!("Failed to delete node: {}", e))?;
                 }
                 PendingOperation::EdgeCreate(edge_op) => {
@@ -532,14 +538,18 @@ impl TransactionManager {
                         visibility: 1,
                         _padding: [0; 7],
                     };
-                    let edge_index = self.storage.append_edge_record(&edge_rec)
+                    let edge_index = self
+                        .storage
+                        .append_edge_record(&edge_rec)
                         .map_err(|e| anyhow!("Failed to append edge: {}", e))?;
 
-                    self.storage.register_edge_for_node(edge_op.src_id, edge_index)
+                    self.storage
+                        .register_edge_for_node(edge_op.src_id, edge_index)
                         .map_err(|e| anyhow!("Failed to register edge: {}", e))?;
                 }
                 PendingOperation::EdgeDelete(edge_op) => {
-                    self.storage.tombstone_edge(edge_op.src_id, edge_op.dst_id)
+                    self.storage
+                        .tombstone_edge(edge_op.src_id, edge_op.dst_id)
                         .map_err(|e| anyhow!("Failed to delete edge: {}", e))?;
                 }
             }
@@ -549,7 +559,11 @@ impl TransactionManager {
     }
 
     /// Abort a transaction.
-    fn abort_transaction(&self, tx_id: TransactionId, metadata: &Arc<RwLock<TransactionMetadata>>) -> Result<()> {
+    fn abort_transaction(
+        &self,
+        tx_id: TransactionId,
+        metadata: &Arc<RwLock<TransactionMetadata>>,
+    ) -> Result<()> {
         // Phase 1: TxManager lock - Mark transaction as aborted
         {
             #[cfg(debug_assertions)]
@@ -562,9 +576,11 @@ impl TransactionManager {
                 #[cfg(debug_assertions)]
                 release_lock(LockLevel::TxManager);
 
-                return Err(TransactionError::InvalidState(
-                    format!("Cannot abort committed transaction {:?}", tx_id)
-                ).into());
+                return Err(TransactionError::InvalidState(format!(
+                    "Cannot abort committed transaction {:?}",
+                    tx_id
+                ))
+                .into());
             }
 
             // Mark as aborted
@@ -594,7 +610,8 @@ impl TransactionManager {
                 lsn: abort_lsn,
             };
             self.storage.append_wal_entry(&abort_entry)?;
-            self.storage.sync_all()
+            self.storage
+                .sync_all()
                 .context("Failed to fsync abort transaction")?;
 
             #[cfg(debug_assertions)]
@@ -683,7 +700,8 @@ impl TransactionManager {
             // Write operations to WAL
             for op in &commit.operations {
                 let lsn = Self::allocate_lsn_static(storage);
-                let entry_result = Self::operation_to_wal_entry_static(op, commit.tx_id.0, lsn, epoch_manager);
+                let entry_result =
+                    Self::operation_to_wal_entry_static(op, commit.tx_id.0, lsn, epoch_manager);
 
                 match entry_result {
                     Ok(entry) => {
@@ -739,12 +757,14 @@ impl TransactionManager {
                             // Mark as aborted due to fsync failure
                             let mut meta = commit.metadata.write();
                             meta.status = TransactionStatus::Aborted;
-                            Err(anyhow!(TransactionError::FsyncFailed(
-                                format!("Transaction {:?} aborted due to fsync failure: {}", commit.tx_id, e)
-                            )))
+                            Err(anyhow!(TransactionError::FsyncFailed(format!(
+                                "Transaction {:?} aborted due to fsync failure: {}",
+                                commit.tx_id, e
+                            ))))
                         } else {
                             // Apply operations to storage
-                            let apply_result = Self::apply_operations_static(&commit.operations, storage);
+                            let apply_result =
+                                Self::apply_operations_static(&commit.operations, storage);
 
                             // Update metadata status
                             let mut meta = commit.metadata.write();
@@ -755,9 +775,10 @@ impl TransactionManager {
                                 }
                                 Err(e) => {
                                     meta.status = TransactionStatus::Aborted;
-                                    Err(anyhow!(TransactionError::PublishFailed(
-                                        format!("Transaction {:?} publish failed: {}", commit.tx_id, e)
-                                    )))
+                                    Err(anyhow!(TransactionError::PublishFailed(format!(
+                                        "Transaction {:?} publish failed: {}",
+                                        commit.tx_id, e
+                                    ))))
                                 }
                             }
                         }
@@ -860,7 +881,10 @@ impl TransactionManager {
     }
 
     /// Static version of apply_operations for use in batch coordinator.
-    fn apply_operations_static(operations: &[PendingOperation], storage: &Arc<StorageManager>) -> Result<()> {
+    fn apply_operations_static(
+        operations: &[PendingOperation],
+        storage: &Arc<StorageManager>,
+    ) -> Result<()> {
         for op in operations {
             match op {
                 PendingOperation::NodeCreate(node_op) => {
@@ -868,11 +892,13 @@ impl TransactionManager {
                     let mut committed_node = node_op.node;
                     committed_node.visibility = VERSION_COMMITTED;
 
-                    storage.write_node_at(&committed_node)
+                    storage
+                        .write_node_at(&committed_node)
                         .map_err(|e| anyhow!("Failed to create node: {}", e))?;
                 }
                 PendingOperation::NodeDelete(node_op) => {
-                    storage.tombstone_node(node_op.node_id)
+                    storage
+                        .tombstone_node(node_op.node_id)
                         .map_err(|e| anyhow!("Failed to delete node: {}", e))?;
                 }
                 PendingOperation::EdgeCreate(edge_op) => {
@@ -886,14 +912,17 @@ impl TransactionManager {
                         visibility: 1,
                         _padding: [0; 7],
                     };
-                    let edge_index = storage.append_edge_record(&edge_rec)
+                    let edge_index = storage
+                        .append_edge_record(&edge_rec)
                         .map_err(|e| anyhow!("Failed to append edge: {}", e))?;
 
-                    storage.register_edge_for_node(edge_op.src_id, edge_index)
+                    storage
+                        .register_edge_for_node(edge_op.src_id, edge_index)
                         .map_err(|e| anyhow!("Failed to register edge: {}", e))?;
                 }
                 PendingOperation::EdgeDelete(edge_op) => {
-                    storage.tombstone_edge(edge_op.src_id, edge_op.dst_id)
+                    storage
+                        .tombstone_edge(edge_op.src_id, edge_op.dst_id)
                         .map_err(|e| anyhow!("Failed to delete edge: {}", e))?;
                 }
             }
@@ -905,7 +934,8 @@ impl TransactionManager {
 impl Drop for TransactionManager {
     fn drop(&mut self) {
         // Signal the batch coordinator thread to stop
-        self.shutdown_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.shutdown_flag
+            .store(true, std::sync::atomic::Ordering::Relaxed);
 
         // Give the thread a chance to exit gracefully
         std::thread::sleep(Duration::from_millis(50));
@@ -952,9 +982,11 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(TransactionError::InvalidState(
-                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
-                ).into());
+                return Err(TransactionError::InvalidState(format!(
+                    "Transaction {:?} is not active (status: {:?})",
+                    self.tx_id, meta.status
+                ))
+                .into());
             }
         }
 
@@ -975,9 +1007,11 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(TransactionError::InvalidState(
-                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
-                ).into());
+                return Err(TransactionError::InvalidState(format!(
+                    "Transaction {:?} is not active (status: {:?})",
+                    self.tx_id, meta.status
+                ))
+                .into());
             }
         }
 
@@ -998,9 +1032,11 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(TransactionError::InvalidState(
-                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
-                ).into());
+                return Err(TransactionError::InvalidState(format!(
+                    "Transaction {:?} is not active (status: {:?})",
+                    self.tx_id, meta.status
+                ))
+                .into());
             }
         }
 
@@ -1011,7 +1047,8 @@ impl<'a> ManagedTransaction<'a> {
         }
 
         // Buffer the operation
-        self.delta_buffer.add_edge_create(src_id, dst_id, weight, self.tx_id.0);
+        self.delta_buffer
+            .add_edge_create(src_id, dst_id, weight, self.tx_id.0);
         Ok(())
     }
 
@@ -1021,9 +1058,11 @@ impl<'a> ManagedTransaction<'a> {
         {
             let meta = self.metadata.read();
             if meta.status != TransactionStatus::Active {
-                return Err(TransactionError::InvalidState(
-                    format!("Transaction {:?} is not active (status: {:?})", self.tx_id, meta.status)
-                ).into());
+                return Err(TransactionError::InvalidState(format!(
+                    "Transaction {:?} is not active (status: {:?})",
+                    self.tx_id, meta.status
+                ))
+                .into());
             }
         }
 
@@ -1034,14 +1073,16 @@ impl<'a> ManagedTransaction<'a> {
         }
 
         // Buffer the operation
-        self.delta_buffer.add_edge_delete(src_id, dst_id, self.tx_id.0);
+        self.delta_buffer
+            .add_edge_delete(src_id, dst_id, self.tx_id.0);
         Ok(())
     }
 
     /// Commit the transaction.
     pub fn commit(self) -> Result<()> {
         let operations = self.delta_buffer.drain();
-        self.manager.commit_transaction(self.tx_id, &self.metadata, operations)
+        self.manager
+            .commit_transaction(self.tx_id, &self.metadata, operations)
     }
 
     /// Abort the transaction.
@@ -1065,10 +1106,16 @@ mod tests {
     #[test]
     fn test_transaction_manager_creation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_tx_manager"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_tx_manager"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let manager = TransactionManager::new(epoch_manager, storage);
         assert_eq!(manager.active_transaction_count(), 0);
@@ -1077,10 +1124,10 @@ mod tests {
     #[test]
     fn test_begin_transaction() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_begin_tx"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(&PathBuf::from("/tmp/test_begin_tx"), 4096, 4096, 4096, 4096)
+                .unwrap(),
+        );
 
         let manager = TransactionManager::new(epoch_manager, storage);
         let tx = manager.begin_transaction().unwrap();
@@ -1093,10 +1140,16 @@ mod tests {
     #[test]
     fn test_transaction_commit() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_tx_commit"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_tx_commit"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let manager = TransactionManager::new(epoch_manager, storage);
         let mut tx = manager.begin_transaction().unwrap();
@@ -1127,10 +1180,10 @@ mod tests {
     #[test]
     fn test_transaction_abort() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_tx_abort"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(&PathBuf::from("/tmp/test_tx_abort"), 4096, 4096, 4096, 4096)
+                .unwrap(),
+        );
 
         let manager = TransactionManager::new(epoch_manager, storage);
         let mut tx = manager.begin_transaction().unwrap();
@@ -1162,10 +1215,16 @@ mod tests {
     #[test]
     fn test_concurrent_transactions_no_conflict() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_concurrent_no_conflict"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_concurrent_no_conflict"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let manager = TransactionManager::new(epoch_manager, storage);
 
@@ -1176,7 +1235,9 @@ mod tests {
         let node1 = NodeRec {
             id: 1,
             morton_code: 0,
-            x: 1.0, y: 2.0, z: 3.0,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
             edge_off: 0,
             edge_len: 0,
             flags: 0,
@@ -1190,7 +1251,9 @@ mod tests {
         let node2 = NodeRec {
             id: 2,
             morton_code: 0,
-            x: 4.0, y: 5.0, z: 6.0,
+            x: 4.0,
+            y: 5.0,
+            z: 6.0,
             edge_off: 0,
             edge_len: 0,
             flags: 0,
@@ -1211,10 +1274,16 @@ mod tests {
     #[test]
     fn test_concurrent_transactions_with_conflict() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_concurrent_conflict"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_concurrent_conflict"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let manager = TransactionManager::new(epoch_manager, storage);
 

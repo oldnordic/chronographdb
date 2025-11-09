@@ -7,32 +7,32 @@
 //! **Baseline:** Spatial query + manual temporal filtering (O(K × N_versions))
 //! **Optimized:** Dual-index pruning (O(log N_spatial + K × log N_temporal))
 
-use criterion::{criterion_group, criterion_main, Criterion, BenchmarkId};
-use geographdb_prototype::{Store, build_store};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
+use geographdb_prototype::{build_store, Store};
 use glam::Vec3;
 use std::time::Duration;
 
 /// Create a spatiotemporal dataset with nodes distributed in 3D space with temporal versions
-fn setup_spatiotemporal_store(
-    n_nodes: usize,
-    n_temporal_versions: usize,
-) -> anyhow::Result<Store> {
+fn setup_spatiotemporal_store(n_nodes: usize, n_temporal_versions: usize) -> anyhow::Result<Store> {
     std::env::set_var(
         "GEODB_BASE_PATH",
-        format!("./data/bench_spatiotemporal_{}_{}", n_nodes, n_temporal_versions)
+        format!(
+            "./data/bench_spatiotemporal_{}_{}",
+            n_nodes, n_temporal_versions
+        ),
     );
     std::env::set_var("GEODB_RESET", "1");
     std::env::set_var("GEODB_NODE_SIZE", "4194304"); // 4MB for nodes
     std::env::set_var("GEODB_EDGE_SIZE", "2097152"); // 2MB for edges
-    std::env::set_var("GEODB_WAL_SIZE", "8388608");  // 8MB for WAL (large temporal datasets)
+    std::env::set_var("GEODB_WAL_SIZE", "8388608"); // 8MB for WAL (large temporal datasets)
 
     let mut store = build_store()?;
 
     // Create nodes distributed in a 100×100×100 cube
     // This ensures spatial queries have varied selectivity
     for i in 0..n_nodes {
-        let x = (i % 10) as f32 * 10.0;  // 0, 10, 20, ..., 90
+        let x = (i % 10) as f32 * 10.0; // 0, 10, 20, ..., 90
         let y = ((i / 10) % 10) as f32 * 10.0;
         let z = ((i / 100) % 10) as f32 * 10.0;
 
@@ -48,7 +48,7 @@ fn setup_spatiotemporal_store(
             let begin_ts = 100 + (v as u64 * time_step);
 
             let node = NodeRec {
-                id: 0,  // Auto-assigned
+                id: 0, // Auto-assigned
                 x,
                 y,
                 z,
@@ -78,8 +78,8 @@ fn bench_spatial_only_baseline(c: &mut Criterion) {
 
     // Test scaling with increasing temporal versions
     for n_versions in [10, 50, 100, 500, 1000] {
-        let store = setup_spatiotemporal_store(100, n_versions)
-            .expect("Failed to create benchmark store");
+        let store =
+            setup_spatiotemporal_store(100, n_versions).expect("Failed to create benchmark store");
 
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{}v_spatial_only", n_versions)),
@@ -91,15 +91,12 @@ fn bench_spatial_only_baseline(c: &mut Criterion) {
                     let center = Vec3::new(50.0, 50.0, 50.0);
                     let radius = 30.0;
                     let start_ts = 100;
-                    let end_ts = 100 + 100000;  // 100% temporal (all versions)
+                    let end_ts = 100 + 100000; // 100% temporal (all versions)
 
                     // Without LSTS optimization, we get all versions and must filter manually
-                    let _results = store.query_nodes_temporal_spatial(
-                        center,
-                        radius,
-                        start_ts,
-                        end_ts,
-                    ).expect("Query failed");
+                    let _results = store
+                        .query_nodes_temporal_spatial(center, radius, start_ts, end_ts)
+                        .expect("Query failed");
                 });
             },
         );
@@ -116,8 +113,8 @@ fn bench_spatiotemporal_optimized(c: &mut Criterion) {
 
     // Test scaling with increasing temporal versions
     for n_versions in [10, 50, 100, 500, 1000] {
-        let store = setup_spatiotemporal_store(100, n_versions)
-            .expect("Failed to create benchmark store");
+        let store =
+            setup_spatiotemporal_store(100, n_versions).expect("Failed to create benchmark store");
 
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{}v_dual_index", n_versions)),
@@ -131,12 +128,9 @@ fn bench_spatiotemporal_optimized(c: &mut Criterion) {
                     let end_ts = 100 + (100000 / 10);
 
                     // Dual-index pruning: Octree + LSTS
-                    let _results = store.query_nodes_temporal_spatial(
-                        center,
-                        radius,
-                        start_ts,
-                        end_ts,
-                    ).expect("Query failed");
+                    let _results = store
+                        .query_nodes_temporal_spatial(center, radius, start_ts, end_ts)
+                        .expect("Query failed");
                 });
             },
         );
@@ -150,12 +144,11 @@ fn bench_spatial_selectivity(c: &mut Criterion) {
     let mut group = c.benchmark_group("spatiotemporal_spatial_selectivity");
     group.sample_size(30);
 
-    let store = setup_spatiotemporal_store(100, 100)
-        .expect("Failed to create benchmark store");
+    let store = setup_spatiotemporal_store(100, 100).expect("Failed to create benchmark store");
 
     for radius_pct in [10, 25, 50, 75, 100] {
         // Radius that covers approx radius_pct% of the 100×100×100 space
-        let radius = (radius_pct as f32 / 100.0) * 70.0;  // Max ~70 covers most nodes
+        let radius = (radius_pct as f32 / 100.0) * 70.0; // Max ~70 covers most nodes
 
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{}pct_spatial", radius_pct)),
@@ -164,14 +157,11 @@ fn bench_spatial_selectivity(c: &mut Criterion) {
                 b.iter(|| {
                     let center = Vec3::new(50.0, 50.0, 50.0);
                     let start_ts = 100;
-                    let end_ts = 100 + (100000 / 10);  // 10% temporal
+                    let end_ts = 100 + (100000 / 10); // 10% temporal
 
-                    let _results = store.query_nodes_temporal_spatial(
-                        center,
-                        radius,
-                        start_ts,
-                        end_ts,
-                    ).expect("Query failed");
+                    let _results = store
+                        .query_nodes_temporal_spatial(center, radius, start_ts, end_ts)
+                        .expect("Query failed");
                 });
             },
         );
@@ -185,8 +175,7 @@ fn bench_temporal_selectivity(c: &mut Criterion) {
     let mut group = c.benchmark_group("spatiotemporal_temporal_selectivity");
     group.sample_size(30);
 
-    let store = setup_spatiotemporal_store(100, 500)
-        .expect("Failed to create benchmark store");
+    let store = setup_spatiotemporal_store(100, 500).expect("Failed to create benchmark store");
 
     for temporal_pct in [1, 10, 25, 50, 100] {
         let time_range = (100000 * temporal_pct) / 100;
@@ -197,16 +186,13 @@ fn bench_temporal_selectivity(c: &mut Criterion) {
             |b, &_pct| {
                 b.iter(|| {
                     let center = Vec3::new(50.0, 50.0, 50.0);
-                    let radius = 30.0;  // Fixed ~30% spatial
+                    let radius = 30.0; // Fixed ~30% spatial
                     let start_ts = 100;
                     let end_ts = 100 + time_range;
 
-                    let _results = store.query_nodes_temporal_spatial(
-                        center,
-                        radius,
-                        start_ts,
-                        end_ts,
-                    ).expect("Query failed");
+                    let _results = store
+                        .query_nodes_temporal_spatial(center, radius, start_ts, end_ts)
+                        .expect("Query failed");
                 });
             },
         );

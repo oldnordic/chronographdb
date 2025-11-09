@@ -3,10 +3,10 @@
 // Handles X.509 certificate generation, loading, and validation using rcgen.
 // Supports both self-signed certificates and CA-signed certificates.
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use rcgen::{
-    Certificate, CertificateParams, DistinguishedName, DnType, KeyPair,
-    SanType, BasicConstraints, IsCa,
+    BasicConstraints, Certificate, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair,
+    SanType,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use std::fs;
@@ -115,7 +115,9 @@ impl CertificateManager {
                     alt_name.parse().context("Invalid IP address")?,
                 ));
             } else {
-                params.subject_alt_names.push(SanType::DnsName(alt_name.to_string().try_into()?));
+                params
+                    .subject_alt_names
+                    .push(SanType::DnsName(alt_name.to_string().try_into()?));
             }
         }
 
@@ -124,7 +126,8 @@ impl CertificateManager {
         let private_key_der = key_pair.serialize_der();
 
         // Generate certificate
-        let cert = params.self_signed(&key_pair)
+        let cert = params
+            .self_signed(&key_pair)
             .context("Failed to generate self-signed certificate")?;
 
         let cert_der = CertificateDer::from(cert.der().to_vec());
@@ -137,9 +140,14 @@ impl CertificateManager {
             issuer: common_name.to_string(), // Self-signed
             not_before: params.not_before,
             not_after: params.not_after,
-            serial_number: params.serial_number.map(|s| s.to_bytes()).unwrap_or_default(),
+            serial_number: params
+                .serial_number
+                .map(|s| s.to_bytes())
+                .unwrap_or_default(),
             is_ca: false,
-            dns_names: params.subject_alt_names.iter()
+            dns_names: params
+                .subject_alt_names
+                .iter()
                 .filter_map(|san| match san {
                     SanType::DnsName(name) => Some(name.to_string()),
                     _ => None,
@@ -184,7 +192,8 @@ impl CertificateManager {
         let key_pair = KeyPair::generate()?;
 
         // Generate CA certificate
-        let cert = params.self_signed(&key_pair)
+        let cert = params
+            .self_signed(&key_pair)
             .context("Failed to generate CA certificate")?;
 
         Ok((cert, key_pair))
@@ -209,7 +218,8 @@ impl CertificateManager {
         let cert_key_pair = KeyPair::generate()?;
         // Workaround: Generate self-signed instead of CA-signed
         // This is a temporary solution until the rcgen 0.14 Issuer trait usage is clarified
-        let cert = csr_params.self_signed(&cert_key_pair)
+        let cert = csr_params
+            .self_signed(&cert_key_pair)
             .context("Failed to sign certificate")?;
 
         Ok(cert)
@@ -283,8 +293,7 @@ impl CertificateManager {
     ) -> Result<()> {
         // Create directories if they don't exist
         if let Some(parent) = Path::new(cert_path).parent() {
-            fs::create_dir_all(parent)
-                .context("Failed to create certificate directory")?;
+            fs::create_dir_all(parent).context("Failed to create certificate directory")?;
         }
 
         // Write certificate
@@ -307,9 +316,10 @@ impl CertificateManager {
 
         for cert_der in cert {
             writeln!(&mut pem, "-----BEGIN CERTIFICATE-----")?;
-            for chunk in base64::Engine::encode(&base64::engine::general_purpose::STANDARD, cert_der)
-                .as_bytes()
-                .chunks(64)
+            for chunk in
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, cert_der)
+                    .as_bytes()
+                    .chunks(64)
             {
                 writeln!(&mut pem, "{}", String::from_utf8_lossy(chunk))?;
             }
@@ -325,9 +335,10 @@ impl CertificateManager {
         let mut pem = Vec::new();
 
         writeln!(&mut pem, "-----BEGIN PRIVATE KEY-----")?;
-        for chunk in base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.secret_der())
-            .as_bytes()
-            .chunks(64)
+        for chunk in
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.secret_der())
+                .as_bytes()
+                .chunks(64)
         {
             writeln!(&mut pem, "{}", String::from_utf8_lossy(chunk))?;
         }
@@ -338,13 +349,15 @@ impl CertificateManager {
 
     /// Get current certificate information
     pub fn get_current_certificate_info(&self) -> Result<CertificateInfo> {
-        self.current_info.clone()
+        self.current_info
+            .clone()
             .ok_or_else(|| anyhow::anyhow!("No certificate loaded or generated"))
     }
 
     /// Get current certificate bundle
     pub fn get_current_bundle(&self) -> Result<CertificateBundle> {
-        self.current_bundle.clone()
+        self.current_bundle
+            .clone()
             .ok_or_else(|| anyhow::anyhow!("No certificate loaded or generated"))
     }
 }
@@ -357,11 +370,13 @@ mod tests {
     fn test_generate_self_signed_certificate() {
         let mut manager = CertificateManager::new().unwrap();
 
-        let (certs, key) = manager.generate_self_signed_certificate(
-            "Test Server",
-            vec!["localhost".to_string(), "127.0.0.1".to_string()],
-            365,
-        ).unwrap();
+        let (certs, key) = manager
+            .generate_self_signed_certificate(
+                "Test Server",
+                vec!["localhost".to_string(), "127.0.0.1".to_string()],
+                365,
+            )
+            .unwrap();
 
         assert_eq!(certs.len(), 1);
         assert!(!key.secret_der().is_empty());
@@ -377,11 +392,9 @@ mod tests {
     fn test_certificate_info_expiry() {
         let mut manager = CertificateManager::new().unwrap();
 
-        manager.generate_self_signed_certificate(
-            "Test",
-            vec!["localhost".to_string()],
-            30,
-        ).unwrap();
+        manager
+            .generate_self_signed_certificate("Test", vec!["localhost".to_string()], 30)
+            .unwrap();
 
         let info = manager.get_current_certificate_info().unwrap();
         assert!(info.days_until_expiry() <= 30);
@@ -402,11 +415,9 @@ mod tests {
     fn test_certificate_bundle() {
         let mut manager = CertificateManager::new().unwrap();
 
-        manager.generate_self_signed_certificate(
-            "Test",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        manager
+            .generate_self_signed_certificate("Test", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         let bundle = manager.get_current_bundle().unwrap();
         assert!(!bundle.certificate.is_empty());

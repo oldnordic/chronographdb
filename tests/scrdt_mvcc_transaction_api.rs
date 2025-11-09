@@ -22,7 +22,8 @@ const VERSION_ABORTED: u8 = 2;
 
 fn setup_scrdt() -> (Arc<EpochManager>, SpatialCrdtManager) {
     let epoch_manager = Arc::new(EpochManager::new());
-    let world_bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
+    let world_bounds =
+        BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
     let scrdt = SpatialCrdtManager::new(
         "replica-1".to_string(),
         world_bounds,
@@ -43,7 +44,8 @@ fn test_create_uncommitted_crdt_state() {
 
     // Create committed entity first
     let fence = create_entity_fence();
-    scrdt.add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence.clone())
+    scrdt
+        .add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence.clone())
         .expect("Add entity should succeed");
 
     // Create uncommitted state for entity 2
@@ -69,7 +71,8 @@ fn test_uncommitted_invisible_to_queries() {
     // Create committed entities
     let fence = create_entity_fence();
     for i in 1..=3 {
-        scrdt.add_entity(i, Vec3::new(10.0 * i as f32, 20.0, 30.0), fence.clone())
+        scrdt
+            .add_entity(i, Vec3::new(10.0 * i as f32, 20.0, 30.0), fence.clone())
             .expect("Add entity should succeed");
     }
 
@@ -84,7 +87,8 @@ fn test_uncommitted_invisible_to_queries() {
     entity_uncommitted.tx_id = 100;
     entity_uncommitted.visibility = VERSION_UNCOMMITTED;
 
-    scrdt.create_version_uncommitted(entity_uncommitted)
+    scrdt
+        .create_version_uncommitted(entity_uncommitted)
         .expect("Create should succeed");
 
     // Query should only see committed entities (3, not 4)
@@ -93,7 +97,11 @@ fn test_uncommitted_invisible_to_queries() {
         Vec3::new(100.0, 100.0, 100.0),
     ));
 
-    assert_eq!(entities.len(), 3, "Should only see 3 committed entities, not uncommitted");
+    assert_eq!(
+        entities.len(),
+        3,
+        "Should only see 3 committed entities, not uncommitted"
+    );
 }
 
 #[test]
@@ -108,12 +116,16 @@ fn test_publish_makes_crdt_visible() {
     entity.tx_id = 42;
     entity.visibility = VERSION_UNCOMMITTED;
 
-    scrdt.create_version_uncommitted(entity.clone())
+    scrdt
+        .create_version_uncommitted(entity.clone())
         .expect("Create should succeed");
 
     // Verify invisible before publish
     let entity_before = scrdt.get_entity(1);
-    assert!(entity_before.is_none(), "Should be invisible before publish");
+    assert!(
+        entity_before.is_none(),
+        "Should be invisible before publish"
+    );
 
     // Publish transaction 42
     let result = scrdt.publish(42);
@@ -124,7 +136,10 @@ fn test_publish_makes_crdt_visible() {
     assert!(entity_after.is_some(), "Should be visible after publish");
 
     let entity = entity_after.unwrap();
-    assert_eq!(entity.visibility, VERSION_COMMITTED, "Should be committed after publish");
+    assert_eq!(
+        entity.visibility, VERSION_COMMITTED,
+        "Should be committed after publish"
+    );
     assert_eq!(entity.tx_id, 42, "Transaction ID should be preserved");
 }
 
@@ -140,7 +155,8 @@ fn test_rollback_marks_crdt_aborted() {
     entity.tx_id = 42;
     entity.visibility = VERSION_UNCOMMITTED;
 
-    scrdt.create_version_uncommitted(entity)
+    scrdt
+        .create_version_uncommitted(entity)
         .expect("Create should succeed");
 
     // Rollback transaction 42
@@ -170,7 +186,8 @@ fn test_gc_aborted_crdt_states() {
         entity.tx_id = 100 + i;
         entity.visibility = VERSION_UNCOMMITTED;
 
-        scrdt.create_version_uncommitted(entity)
+        scrdt
+            .create_version_uncommitted(entity)
             .expect("Create should succeed");
         scrdt.rollback(100 + i).expect("Rollback should succeed");
     }
@@ -179,7 +196,10 @@ fn test_gc_aborted_crdt_states() {
     let gc_stats = scrdt.gc_aborted_versions().expect("GC should succeed");
 
     // Verify GC collected aborted states
-    assert_eq!(gc_stats.versions_collected, 5, "Should collect 5 aborted states");
+    assert_eq!(
+        gc_stats.versions_collected, 5,
+        "Should collect 5 aborted states"
+    );
     assert!(gc_stats.bytes_reclaimed > 0, "Should reclaim bytes");
 
     // Verify states are gone
@@ -207,7 +227,8 @@ fn test_publish_atomicity_multiple_crdt_states() {
         entity.tx_id = 42;
         entity.visibility = VERSION_UNCOMMITTED;
 
-        scrdt.create_version_uncommitted(entity)
+        scrdt
+            .create_version_uncommitted(entity)
             .expect("Create should succeed");
     }
 
@@ -217,8 +238,15 @@ fn test_publish_atomicity_multiple_crdt_states() {
     // All states should be visible
     for i in 1..=10 {
         let entity = scrdt.get_entity(i);
-        assert!(entity.is_some(), "All states should be visible after atomic publish");
-        assert_eq!(entity.unwrap().visibility, VERSION_COMMITTED, "All should be committed");
+        assert!(
+            entity.is_some(),
+            "All states should be visible after atomic publish"
+        );
+        assert_eq!(
+            entity.unwrap().visibility,
+            VERSION_COMMITTED,
+            "All should be committed"
+        );
     }
 }
 
@@ -230,31 +258,41 @@ fn test_crdt_merge_with_transactions() {
 
     // Create committed entity
     let fence = create_entity_fence();
-    scrdt.add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence.clone())
+    scrdt
+        .add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence.clone())
         .expect("Add entity should succeed");
 
     // Create uncommitted update for same entity from different replica
     let mut entity_update = scrdt.get_entity(1).unwrap();
     entity_update.position = Vec3::new(15.0, 25.0, 35.0);
-    entity_update.version_vector.insert("replica-2".to_string(), 2);
+    entity_update
+        .version_vector
+        .insert("replica-2".to_string(), 2);
     entity_update.tx_id = 100;
     entity_update.visibility = VERSION_UNCOMMITTED;
 
-    scrdt.create_version_uncommitted(entity_update)
+    scrdt
+        .create_version_uncommitted(entity_update)
         .expect("Create should succeed");
 
     // Query should see original position (uncommitted update invisible)
     let entity_before = scrdt.get_entity(1).unwrap();
-    assert_eq!(entity_before.position, Vec3::new(10.0, 20.0, 30.0),
-        "Should see original position before publish");
+    assert_eq!(
+        entity_before.position,
+        Vec3::new(10.0, 20.0, 30.0),
+        "Should see original position before publish"
+    );
 
     // Publish the update
     scrdt.publish(100).expect("Publish should succeed");
 
     // Now should see updated position
     let entity_after = scrdt.get_entity(1).unwrap();
-    assert_eq!(entity_after.position, Vec3::new(15.0, 25.0, 35.0),
-        "Should see updated position after publish");
+    assert_eq!(
+        entity_after.position,
+        Vec3::new(15.0, 25.0, 35.0),
+        "Should see updated position after publish"
+    );
 }
 
 #[test]
@@ -265,12 +303,13 @@ fn test_spatial_fence_with_transactions() {
 
     // Create entity with tight fence
     let tight_fence = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(50.0, 50.0, 50.0));
-    scrdt.add_entity(1, Vec3::new(10.0, 20.0, 30.0), tight_fence)
+    scrdt
+        .add_entity(1, Vec3::new(10.0, 20.0, 30.0), tight_fence)
         .expect("Add entity should succeed");
 
     // Try to create uncommitted update outside fence (should fail)
     let mut entity_invalid = scrdt.get_entity(1).unwrap();
-    entity_invalid.position = Vec3::new(100.0, 100.0, 100.0);  // Outside fence
+    entity_invalid.position = Vec3::new(100.0, 100.0, 100.0); // Outside fence
     entity_invalid.tx_id = 100;
     entity_invalid.visibility = VERSION_UNCOMMITTED;
 
@@ -283,11 +322,17 @@ fn test_spatial_fence_with_transactions() {
     if result.is_ok() {
         // Fence check at publish time
         let publish_result = scrdt.publish(100);
-        assert!(publish_result.is_err(), "Publish should fail due to fence violation");
+        assert!(
+            publish_result.is_err(),
+            "Publish should fail due to fence violation"
+        );
     }
 
     // Entity should retain original position
     let entity_final = scrdt.get_entity(1).unwrap();
-    assert_eq!(entity_final.position, Vec3::new(10.0, 20.0, 30.0),
-        "Entity should retain original position after failed fence update");
+    assert_eq!(
+        entity_final.position,
+        Vec3::new(10.0, 20.0, 30.0),
+        "Entity should retain original position after failed fence update"
+    );
 }

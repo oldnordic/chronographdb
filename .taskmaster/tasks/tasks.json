@@ -520,7 +520,7 @@
         "id": 31,
         "title": "Performance Benchmarking Suite",
         "description": "Benchmark RCU-SI read throughput (10x+ target), LSTS time-travel latency (<10ms target), sCRDT merge overhead (<100ms target), cross-mode snapshot overhead (<5% target). Compare against Phase 1 baseline.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 2.5: Integration",
         "dependencies": [
@@ -2065,7 +2065,7 @@
           {
             "id": 1,
             "description": "Run complete test suite and collect results",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
@@ -2087,11 +2087,343 @@
             "estimatedHours": 1
           }
         ]
+      },
+      {
+        "id": 71,
+        "title": "Batch LSTS Slice Lookup Optimization",
+        "description": "Optimize spatiotemporal queries by computing LSTS slice ranges ONCE per query and reusing across K spatial candidates. Achieved 2-3× speedup by eliminating redundant O(log N) lookups. Implemented query_node_in_slices() and query_edge_in_slices() methods. Fixed critical bugs in temporal query path including deduplication, fallback logic, and Octree updates. Validated with property tests and benchmarks.",
+        "status": "done",
+        "priority": "high",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          30
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "lsts",
+          "performance",
+          "optimization",
+          "spatiotemporal"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Implement batch LSTS methods",
+            "description": "Created query_node_in_slices() and query_edge_in_slices() methods that accept pre-computed slice ranges, achieving 2-3× speedup",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Fix temporal query bugs",
+            "description": "Fixed deduplication bug (now uses (node_id, begin_ts) pairs), added LSTS fallback logic, updated query_temporal_spatial() to GREEN phase, fixed missing Octree update",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "Validate with benchmarks",
+            "description": "Created benches/spatiotemporal_query_scaling.rs and validated 2-3× speedup target with 1K-10K nodes",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Add property tests",
+            "description": "Implemented tests/lsts_temporal_correctness.rs validating deduplication, half-open intervals, VERSION_COMMITTED filtering, and multi-version semantics. All tests passing, CI green.",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 72,
+        "title": "Public API Layer (src/api/mod.rs)",
+        "description": "Transform GeoGraphDB from internal research kernel into usable programmatic interface. Expose Store and QueryEngine methods through safe, documented Rust API. Create public wrappers with doc comments and type-safe return structs. Enable external code to: open databases, insert nodes/edges, run temporal+spatial queries, and retrieve results safely.",
+        "status": "pending",
+        "priority": "critical",
+        "phase": "Phase 3: Public API & Usability",
+        "dependencies": [
+          31,
+          71
+        ],
+        "estimatedHours": 3,
+        "tags": [
+          "api",
+          "usability",
+          "documentation",
+          "public-interface"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Design GeoGraph public API struct",
+            "description": "Create src/api/mod.rs with GeoGraph::open(), insert_node(), insert_edge() methods. Hide internal Store complexity behind safe interface.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Implement QueryBuilder pattern",
+            "description": "Add fluent query interface: db.query().temporal_range(start, end).spatial_radius(r).execute(). Return type-safe result structs instead of internal NodeRec/EdgeRec.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Add comprehensive doc comments",
+            "description": "Document all public API methods with examples, explain temporal semantics, spatial units, error conditions. Make API discoverable via cargo doc.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Create basic usage example",
+            "description": "Write examples/api_usage.rs demonstrating: open database, insert Paris/Berlin nodes, create edge, run spatiotemporal query, print results.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 73,
+        "title": "Data Ingestion (CSV/JSON Loader)",
+        "description": "Enable bulk data loading from CSV/JSON files via CLI and programmatic API. Support geographdb import nodes.csv edges.csv command and GeoGraph::from_csv() API. Use WAL batching for fast ingestion. Makes GeoGraphDB practical for real-world datasets.",
+        "status": "pending",
+        "priority": "high",
+        "phase": "Phase 3: Public API & Usability",
+        "dependencies": [
+          72
+        ],
+        "estimatedHours": 3,
+        "tags": [
+          "ingestion",
+          "csv",
+          "json",
+          "cli",
+          "usability"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Add CSV parsing with csv crate",
+            "description": "Parse node CSV (id, x, y, z, metadata) and edge CSV (src, dst, weight). Handle headers, type conversion, error reporting.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Implement GeoGraph::from_csv() API",
+            "description": "Create programmatic CSV loader: GeoGraph::from_csv(nodes_path, edges_path). Use WAL batching for fast bulk inserts. Return Result with detailed error context.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Add CLI import command",
+            "description": "Extend src/bin/geographdb.rs with: geographdb import nodes.csv edges.csv --base-path ./data/imported. Show progress bar, final stats.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Create ingestion example with real data",
+            "description": "Write examples/bulk_import.rs with sample geographic dataset (cities, airports, etc). Document CSV schema format in examples/README.md.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 74,
+        "title": "Iterator Variants for Streaming Results",
+        "description": "Add iterator-based query methods to enable streaming 10M+ results without full materialization. Replace Vec<NodeRec> returns with impl Iterator<Item=NodeRec> where appropriate. Enables memory-efficient processing of large result sets.",
+        "status": "pending",
+        "priority": "medium",
+        "phase": "Phase 3: Public API & Usability",
+        "dependencies": [
+          72,
+          73
+        ],
+        "estimatedHours": 1,
+        "tags": [
+          "iterators",
+          "streaming",
+          "performance",
+          "memory-efficiency"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Add iterator variants to LSTS queries",
+            "description": "Implement query_temporal_range_iter(), query_nodes_temporal_spatial_iter() returning impl Iterator. Avoid Vec allocation for large temporal ranges.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Add iterator variants to spatial queries",
+            "description": "Implement Octree::query_sphere_iter(), query_aabb_iter() for streaming spatial results without full materialization.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Update QueryBuilder for streaming",
+            "description": "Add .execute_iter() method to QueryBuilder returning iterator. Allow chaining with .take(), .filter(), .map() for efficient result processing.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 75,
+        "title": "Adaptive Query Planner",
+        "description": "Implement intelligent query planner that automatically selects optimal execution strategy based on query predicates, data distribution, and available resources. Choose between CPU/GPU, spatial-first/temporal-first, LSTS/linear-scan based on cost estimates. Includes cost model, statistics collection, and benchmarking validation.",
+        "status": "pending",
+        "priority": "medium",
+        "phase": "Phase 3: Public API & Usability",
+        "dependencies": [
+          72,
+          73,
+          74
+        ],
+        "estimatedHours": 6,
+        "tags": [
+          "query-planning",
+          "optimization",
+          "cost-model",
+          "adaptive"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Design query plan representation",
+            "description": "Create QueryPlan enum with variants: SpatialFirst, TemporalFirst, HybridBatch, GPUAccelerated. Define cost model based on selectivity estimates.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Implement statistics collection",
+            "description": "Track: Octree node count, LSTS slice distribution, average spatial/temporal selectivity. Use for cost estimation during planning.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Build adaptive planner heuristics",
+            "description": "Implement planner logic: tight spatial predicate → spatial-first, wide temporal range → LSTS batch, small result set → CPU, large → GPU (future).",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Benchmark and validate planner decisions",
+            "description": "Create benches/query_planner_validation.rs comparing planner choices against manual strategies. Ensure adaptive planner matches or beats hand-tuned queries.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 76,
+        "title": "Real GPU Acceleration (Vulkan/ROCm Compute Kernels)",
+        "description": "Transform GPU stubs into actual compute kernels. Currently all operations run on CPU (SIMD-optimized) with GPU modules logging simulated execution. Implement SPIR-V shader compilation, Vulkan buffer binding, and command queue dispatch for spatiotemporal queries. Target 10-50× speedup for large datasets (>10M records). LSTS + Octree operations are embarrassingly parallel and map naturally to GPU architecture.",
+        "status": "pending",
+        "priority": "low",
+        "phase": "Phase 4: GPU Acceleration",
+        "dependencies": [
+          72,
+          73,
+          74,
+          75
+        ],
+        "estimatedHours": 30,
+        "tags": [
+          "gpu",
+          "vulkan",
+          "rocm",
+          "compute-shaders",
+          "performance"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Data Parallelization (GPU Buffer Layout)",
+            "description": "Flatten spatial + temporal data into GPU-friendly buffers. Convert NodeRec/EdgeRec to Vec4/Mat4 form. Design buffer layouts for positions (x,y,z), timestamps (begin_ts, end_ts), and visibility flags. Estimate 4-6 hours.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "SPIR-V Compute Shader Implementation",
+            "description": "Write kernels/spatiotemporal.comp shader for distance filtering, timestamp range checks, and VERSION_COMMITTED filtering. Compile GLSL to SPIR-V via glsl-to-spirv. Load via ash::Device::create_shader_module(). Dispatch with 1024 threads per block. Estimate 10-12 hours.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Memory-Mapped GPU Integration",
+            "description": "Expose mmap regions to Vulkan buffers via VK_EXT_external_memory_host. Zero-copy access to StorageManager data from GPU. Handle synchronization between WAL writes and GPU reads. Estimate 8 hours.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "GPU Query Dispatcher",
+            "description": "Create async compute queue dispatch for batched queries. Add feature flag gpu = [ash, vk-mem, glsl-to-spirv] to Cargo.toml. Implement fallback to CPU path when GPU unavailable. Estimate 4 hours.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "GPU vs CPU Benchmark Validation",
+            "description": "Create benches/gpu_vs_cpu.rs comparing kernel performance. Measure dispatch overhead vs compute gain. Validate 10-50× speedup on >10M node datasets. Document GPU-optimal workload characteristics. Estimate 2 hours.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 77,
+        "title": "Contributor Guide and Agent Handoff Playbook",
+        "description": "Create AGENTS.md capturing repository guidelines for contributors/agents: module layout, required workflows (fmt/clippy/tests), naming/style conventions, testing expectations, and PR requirements.",
+        "status": "done",
+        "priority": "medium",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          35
+        ],
+        "estimatedHours": 3,
+        "tags": [
+          "documentation",
+          "process",
+          "contributors"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "description": "Document directory/module ownership and data locations",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "description": "Capture build/test/lint expectations and PR checklist",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 78,
+        "title": "Comprehensive Project Examination Report",
+        "description": "Author PROJECT_REPORT.md summarizing storage, MVCC, spatial algorithms, security layers, tooling, and verification posture to close the production readiness documentation gap.",
+        "status": "done",
+        "priority": "medium",
+        "phase": "Phase 2.5: Integration",
+        "dependencies": [
+          34,
+          35
+        ],
+        "estimatedHours": 4,
+        "tags": [
+          "documentation",
+          "readiness",
+          "report"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "description": "Review source modules/tests/logs for architectural coverage",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "description": "Write PROJECT_REPORT.md with findings and next steps",
+            "status": "done"
+          }
+        ]
       }
     ],
     "metadata": {
       "projectName": "GeoGraphDB Phase 2: Advanced MVCC Architecture",
-      "totalTasks": 37,
+      "totalTasks": 39,
       "prdLocation": ".taskmaster/docs/prd.txt",
       "phases": [
         "Phase 2.1: RCU-SI Implementation (Tasks 1-8)",
@@ -2106,7 +2438,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-08T15:06:12.015Z"
+      "updated": "2025-11-09T01:48:23.864Z"
     }
   }
 }

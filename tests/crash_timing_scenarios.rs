@@ -19,13 +19,17 @@
 //! - Proper redo/undo behavior
 //! - Data integrity preservation
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState};
 use geographdb_prototype::concurrency::epoch::EpochManager;
+use geographdb_prototype::concurrency::recovery::{
+    RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState,
+};
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
+use geographdb_prototype::storage::data_structures::{
+    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+};
 use geographdb_prototype::storage::manager::StorageManager;
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED, VERSION_COMMITTED};
-use std::sync::Arc;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_crash_timing_{}", test_name));
@@ -37,8 +41,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 8192)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 8192).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -47,7 +52,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -97,7 +104,9 @@ fn test_scenario_1_crash_before_begin_tx() {
     // Transaction would be created here, but we simulate crash by not creating it
     // (or creating and immediately forgetting)
     {
-        let _tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let _tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         // Crash immediately - drop tx without any operations or commit
         // Transaction object dropped, but BEGIN_TX not even written yet
     }
@@ -134,7 +143,9 @@ fn test_scenario_2_crash_after_begin_before_ops() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Start transaction, crash before any operations
-    let tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let tx_id = tx.get_transaction_id();
 
     // Crash - forget tx without operations or commit
@@ -147,16 +158,22 @@ fn test_scenario_2_crash_after_begin_before_ops() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find Active transaction (BEGIN_TX but no COMMIT_TX)
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id),
-        Some(TransactionState::Active)
-    ), "Transaction should be Active (empty)");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id),
+            Some(TransactionState::Active)
+        ),
+        "Transaction should be Active (empty)"
+    );
 
     // Undo should roll it back
     let undo = RecoveryUndo::new(Arc::clone(&storage));
     let undo_result = undo.perform_undo(&analysis).expect("Undo should succeed");
 
-    assert_eq!(undo_result.transactions_undone, 1, "Should undo 1 empty transaction");
+    assert_eq!(
+        undo_result.transactions_undone, 1,
+        "Should undo 1 empty transaction"
+    );
 
     // Verify no data exists
     let node_result = storage.get_node_record(1);
@@ -177,7 +194,9 @@ fn test_scenario_3_crash_after_ops_before_commit() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Start transaction, perform operations, crash before commit
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let tx_id = tx.get_transaction_id();
 
     // Perform multiple operations
@@ -196,23 +215,32 @@ fn test_scenario_3_crash_after_ops_before_commit() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find Active transaction
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id),
-        Some(TransactionState::Active)
-    ), "Transaction should be Active");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id),
+            Some(TransactionState::Active)
+        ),
+        "Transaction should be Active"
+    );
 
     // Undo should roll back the transaction
     let undo = RecoveryUndo::new(Arc::clone(&storage));
     let undo_result = undo.perform_undo(&analysis).expect("Undo should succeed");
 
-    assert_eq!(undo_result.transactions_undone, 1, "Should undo 1 transaction");
+    assert_eq!(
+        undo_result.transactions_undone, 1,
+        "Should undo 1 transaction"
+    );
     // Note: operations_undone might be 0 if operations weren't fsynced before crash
 
     // Verify ALL nodes are rolled back
     for i in 1..=3 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "Node {} should not be visible (rolled back)", i);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "Node {} should not be visible (rolled back)",
+            i
+        );
     }
 }
 
@@ -233,7 +261,9 @@ fn test_scenario_4_crash_during_commit_tx_write() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Start transaction, perform operations
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let tx_id = tx.get_transaction_id();
 
     tx.create_node(create_test_node(1, 10.0, 20.0, 30.0))
@@ -250,10 +280,13 @@ fn test_scenario_4_crash_during_commit_tx_write() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find Active transaction (no COMMIT_TX)
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id),
-        Some(TransactionState::Active)
-    ), "Transaction should be Active (incomplete COMMIT_TX)");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id),
+            Some(TransactionState::Active)
+        ),
+        "Transaction should be Active (incomplete COMMIT_TX)"
+    );
 
     // Undo should roll it back
     let undo = RecoveryUndo::new(Arc::clone(&storage));
@@ -261,8 +294,10 @@ fn test_scenario_4_crash_during_commit_tx_write() {
 
     // Verify node is rolled back
     let node_result = storage.get_node_record(1);
-    assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-        "Node should not be visible (rolled back)");
+    assert!(
+        node_result.is_err() || node_result.unwrap().visibility == 0,
+        "Node should not be visible (rolled back)"
+    );
 }
 
 //
@@ -282,7 +317,9 @@ fn test_scenario_5_crash_during_fsync() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Start transaction, perform operations
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let tx_id = tx.get_transaction_id();
 
     tx.create_node(create_test_node(1, 10.0, 20.0, 30.0))
@@ -298,10 +335,13 @@ fn test_scenario_5_crash_during_fsync() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find Active transaction
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id),
-        Some(TransactionState::Active)
-    ), "Transaction should be Active (fsync failed)");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id),
+            Some(TransactionState::Active)
+        ),
+        "Transaction should be Active (fsync failed)"
+    );
 
     // Undo should roll it back
     let undo = RecoveryUndo::new(Arc::clone(&storage));
@@ -309,8 +349,10 @@ fn test_scenario_5_crash_during_fsync() {
 
     // Verify node is rolled back
     let node_result = storage.get_node_record(1);
-    assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-        "Node should not be visible (fsync failed)");
+    assert!(
+        node_result.is_err() || node_result.unwrap().visibility == 0,
+        "Node should not be visible (fsync failed)"
+    );
 }
 
 //
@@ -330,7 +372,9 @@ fn test_scenario_6_crash_after_fsync_before_publish() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Start transaction, perform operations, commit fully
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let tx_id = tx.get_transaction_id();
 
     tx.create_node(create_test_node(1, 10.0, 20.0, 30.0))
@@ -345,10 +389,13 @@ fn test_scenario_6_crash_after_fsync_before_publish() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find Committed transaction
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id),
-        Some(TransactionState::Committed)
-    ), "Transaction should be Committed (fsynced)");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id),
+            Some(TransactionState::Committed)
+        ),
+        "Transaction should be Committed (fsynced)"
+    );
 
     // Redo should ensure operations are visible
     let redo = RecoveryRedo::new(Arc::clone(&storage));
@@ -357,8 +404,13 @@ fn test_scenario_6_crash_after_fsync_before_publish() {
     storage.sync_all().expect("Sync should succeed");
 
     // Verify node is visible with correct data
-    let node = storage.get_node_record(1).expect("Node should exist after redo");
-    assert_eq!(node.visibility, VERSION_COMMITTED, "Node should be committed");
+    let node = storage
+        .get_node_record(1)
+        .expect("Node should exist after redo");
+    assert_eq!(
+        node.visibility, VERSION_COMMITTED,
+        "Node should be committed"
+    );
     assert_eq!(node.x, 10.0, "Node data should be correct");
 }
 
@@ -379,7 +431,9 @@ fn test_scenario_7_crash_after_publish_before_manifest() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Start transaction, perform operations, commit fully
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     tx.create_node(create_test_node(1, 10.0, 20.0, 30.0))
         .expect("Create should succeed");
     tx.commit().expect("Commit should succeed");
@@ -399,7 +453,10 @@ fn test_scenario_7_crash_after_publish_before_manifest() {
 
     // Verify node is visible and correct
     let node = storage.get_node_record(1).expect("Node should exist");
-    assert_eq!(node.visibility, VERSION_COMMITTED, "Node should be committed");
+    assert_eq!(
+        node.visibility, VERSION_COMMITTED,
+        "Node should be committed"
+    );
     assert_eq!(node.x, 10.0, "Node data should be correct");
 
     // Manifest is updated during sync_all() - recovery handles this gracefully
@@ -422,29 +479,37 @@ fn test_all_crash_scenarios_comprehensive() {
 
     // Scenario 1-2: Empty transactions (will be rolled back)
     for _i in 1..=2 {
-        let tx = tx_manager.begin_transaction().expect("Begin should succeed");
-        std::mem::forget(tx);  // Crash without operations
+        let tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
+        std::mem::forget(tx); // Crash without operations
     }
 
     // Scenario 3: Transaction with operations, no commit (will be rolled back)
     {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(10, 100.0, 200.0, 300.0))
             .expect("Create should succeed");
-        std::mem::forget(tx);  // Crash before commit
+        std::mem::forget(tx); // Crash before commit
     }
 
     // Scenario 4-5: Partial commits (will be rolled back)
     for i in 4..=5 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(20 + i, 100.0, 200.0, 300.0))
             .expect("Create should succeed");
-        std::mem::forget(tx);  // Crash during commit/fsync
+        std::mem::forget(tx); // Crash during commit/fsync
     }
 
     // Scenario 6-7: Full commits (should survive)
     for i in 6..=7 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -465,11 +530,19 @@ fn test_all_crash_scenarios_comprehensive() {
     assert_eq!(undone, 5, "Should undo 5 transactions");
 
     // Verify only committed nodes exist
-    assert!(storage.get_node_record(6).is_ok(), "Node 6 should exist (committed)");
-    assert!(storage.get_node_record(7).is_ok(), "Node 7 should exist (committed)");
+    assert!(
+        storage.get_node_record(6).is_ok(),
+        "Node 6 should exist (committed)"
+    );
+    assert!(
+        storage.get_node_record(7).is_ok(),
+        "Node 7 should exist (committed)"
+    );
 
     // Verify rolled back nodes do NOT exist
     let node10_result = storage.get_node_record(10);
-    assert!(node10_result.is_err() || node10_result.unwrap().visibility == 0,
-        "Node 10 should not be visible (rolled back)");
+    assert!(
+        node10_result.is_err() || node10_result.unwrap().visibility == 0,
+        "Node 10 should not be visible (rolled back)"
+    );
 }

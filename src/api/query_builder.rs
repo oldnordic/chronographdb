@@ -83,15 +83,18 @@ impl QueryBuilder {
             // Spatial-only query using octree
             let center_vec = glam::Vec3::new(center[0], center[1], center[2]);
             let node_ids = self.store.near_query(center_vec, radius);
-            let node_points: Vec<_> = node_ids.iter().map(|&id| {
-                let node = self.store.node_at(id as usize);
-                crate::storage::data_structures::NodePoint {
-                    id: node.id,
-                    x: node.x,
-                    y: node.y,
-                    z: node.z,
-                }
-            }).collect();
+            let node_points: Vec<_> = node_ids
+                .iter()
+                .map(|&id| {
+                    let node = self.store.node_at(id as usize);
+                    crate::storage::data_structures::NodePoint {
+                        id: node.id,
+                        x: node.x,
+                        y: node.y,
+                        z: node.z,
+                    }
+                })
+                .collect();
             for point in node_points {
                 results.nodes.push(Node {
                     id: point.id,

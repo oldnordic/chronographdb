@@ -5,23 +5,25 @@
 //! snapshot of the spatial structure while writers update in a separate generation that gets
 //! swapped in atomically when complete.
 
-use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
+use std::sync::Arc;
 
 // Transaction visibility constants
 const VERSION_UNCOMMITTED: u8 = 0;
 const VERSION_COMMITTED: u8 = 1;
 const VERSION_ABORTED: u8 = 2;
+use crate::acceleration::mvcc_coordinator::{ModeSnapshot, MvccModeCoordinator};
+use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::spatial::octree::{BoundingBox, Octree};
+use crate::storage::data_structures::{
+    EdgeRec, NodePoint, NodeRec, WalEntry, WAL_ENTRY_NODE_CREATE,
+};
+use crate::storage::manager::StorageManager;
+use anyhow::Result;
+use glam::Vec3;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use anyhow::Result;
-use glam::Vec3;
-use crate::spatial::octree::{Octree, BoundingBox};
-use crate::storage::data_structures::{NodePoint, NodeRec, EdgeRec, WalEntry, WAL_ENTRY_NODE_CREATE};
-use crate::storage::manager::StorageManager;
-use crate::concurrency::epoch::{Epoch, EpochManager};
-use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
 
 /// Thermal state of a generation (for hot/cold classification)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +124,8 @@ impl OctreeGeneration {
     /// Record an access to this generation (for thermal tracking)
     pub fn record_access(&self, current_epoch: Epoch) {
         self.access_count.fetch_add(1, Ordering::Relaxed);
-        self.last_access_epoch.store(current_epoch.0, Ordering::Relaxed);
+        self.last_access_epoch
+            .store(current_epoch.0, Ordering::Relaxed);
     }
 
     /// Get total access count
@@ -141,7 +144,11 @@ impl OctreeGeneration {
         let total_accesses = self.access_count() as f64;
         // Use last_access_epoch as a proxy for current age
         // In practice, this is close enough for thermal classification
-        let age_epochs = self.last_access_epoch().0.saturating_sub(self.creation_epoch.0).max(1) as f64;
+        let age_epochs = self
+            .last_access_epoch()
+            .0
+            .saturating_sub(self.creation_epoch.0)
+            .max(1) as f64;
         total_accesses / age_epochs
     }
 
@@ -162,7 +169,12 @@ impl OctreeGeneration {
     }
 
     /// Determine thermal state based on access patterns
-    pub fn thermal_state(&self, current_epoch: Epoch, hot_threshold: f64, cold_threshold: f64) -> ThermalState {
+    pub fn thermal_state(
+        &self,
+        current_epoch: Epoch,
+        hot_threshold: f64,
+        cold_threshold: f64,
+    ) -> ThermalState {
         let frequency = self.access_frequency_at(current_epoch);
         let recency = self.access_recency(current_epoch);
 
@@ -229,8 +241,8 @@ impl ThermalPolicy {
     /// Create default thermal policy
     pub fn default() -> Self {
         Self {
-            hot_threshold: 50.0,   // 50+ accesses per epoch considered hot
-            cold_threshold: 5.0,    // <5 accesses per epoch considered cold
+            hot_threshold: 50.0, // 50+ accesses per epoch considered hot
+            cold_threshold: 5.0, // <5 accesses per epoch considered cold
             enable_tracking: true,
         }
     }
@@ -293,66 +305,67 @@ impl GenerationManager {
             thermal_policy,
         }
     }
-    
+
     /// Get the current active generation for read operations
     pub fn current_generation(&self) -> Arc<OctreeGeneration> {
         self.current_gen.lock().unwrap().as_ref().unwrap().clone()
     }
-    
+
     /// Create a new generation for write operations
     pub fn create_new_generation(&self) -> Result<Arc<OctreeGeneration>> {
         let current_gen = self.current_gen.lock().unwrap();
         let current_gen_ref = current_gen.as_ref().unwrap();
         let new_octree = current_gen_ref.octree().clone(); // Create new octree from current state
         drop(current_gen); // Release lock before creating new generation
-        
+
         let new_gen = Arc::new(OctreeGeneration::new(
             new_octree,
             self.epoch_manager.next_timestamp(),
             self.next_gen_id.fetch_add(1, Ordering::Relaxed),
         ));
-        
+
         Ok(new_gen)
     }
-    
+
     /// Commit a new generation (atomically swap with current)
     pub fn commit_new_generation(&self, new_gen: Arc<OctreeGeneration>) -> Result<()> {
         let current_gen = self.current_gen.lock().unwrap();
         let current_gen_ref = current_gen.as_ref().unwrap();
-        
+
         // Add old generation to previous generations for GC
-        if current_gen_ref.gen_id != 0 {  // Only add if not the initial generation
+        if current_gen_ref.gen_id != 0 {
+            // Only add if not the initial generation
             let mut prev_lock = self.previous_gens.write();
             prev_lock.insert(current_gen_ref.gen_id, current_gen_ref.clone());
         }
-        
+
         drop(current_gen); // Release initial lock
-        
+
         // Now acquire again to update
         let mut gen_lock = self.current_gen.lock().unwrap();
         *gen_lock = Some(new_gen);
-        
+
         Ok(())
     }
-    
+
     /// Get all available generations (for debugging/checking)
     pub fn get_all_generations(&self) -> Vec<Arc<OctreeGeneration>> {
         let mut gens = Vec::new();
-        
+
         // Add current generation
         if let Some(current) = self.current_gen.lock().unwrap().as_ref() {
             gens.push(current.clone());
         }
-        
+
         // Add previous generations
         let prev_lock = self.previous_gens.read();
         for (_, gen) in prev_lock.iter() {
             gens.push(gen.clone());
         }
-        
+
         gens
     }
-    
+
     /// Perform garbage collection on obsolete generations
     pub fn gc_obsolete_generations(&self) {
         let mut prev_lock = self.previous_gens.write();
@@ -396,14 +409,15 @@ impl GenerationManager {
     pub fn publish_transaction(&self, tx_id: u64) -> Result<()> {
         // Get uncommitted generation
         let mut uncommitted = self.uncommitted_gens.write();
-        let gen = uncommitted.remove(&tx_id)
+        let gen = uncommitted
+            .remove(&tx_id)
             .ok_or_else(|| anyhow::anyhow!("No uncommitted generation for tx_id {}", tx_id))?;
 
         // Mark as committed
         gen.set_visibility(VERSION_COMMITTED);
 
         // Atomically swap to become current generation
-        drop(uncommitted);  // Release lock before commit
+        drop(uncommitted); // Release lock before commit
         self.commit_new_generation(gen)?;
 
         Ok(())
@@ -532,10 +546,10 @@ pub struct ThermalStats {
 pub struct RcusiMvcc {
     /// The generation manager for spatial structure consistency
     gen_manager: Arc<GenerationManager>,
-    
+
     /// Epoch manager for MVCC timestamp coordination
     epoch_manager: Arc<EpochManager>,
-    
+
     /// Flag indicating this is optimized for read-heavy workloads
     read_heavy_optimized: bool,
 }
@@ -598,7 +612,7 @@ impl RcusiMvcc {
     pub fn get_thermal_stats(&self) -> Option<ThermalStats> {
         self.gen_manager.get_thermal_stats()
     }
-    
+
     /// Begin a spatial write operation (creates new generation)
     pub fn begin_spatial_update(&self) -> Result<SpatialUpdater> {
         // Get current generation and clone its octree
@@ -618,12 +632,12 @@ impl RcusiMvcc {
         };
         Ok(updater)
     }
-    
+
     /// Check if optimized for read-heavy workloads
     pub fn is_read_heavy_optimized(&self) -> bool {
         self.read_heavy_optimized
     }
-    
+
     /// Perform periodic garbage collection
     pub fn gc_generations(&self) {
         self.gen_manager.gc_obsolete_generations();
@@ -689,7 +703,12 @@ impl RcusiMvcc {
     }
 
     /// Range query with snapshot isolation (for testing)
-    pub fn range_query(&self, center: [f32; 3], radius: f32, _snapshot_epoch: Epoch) -> Vec<NodePoint> {
+    pub fn range_query(
+        &self,
+        center: [f32; 3],
+        radius: f32,
+        _snapshot_epoch: Epoch,
+    ) -> Vec<NodePoint> {
         let snapshot = self.get_spatial_snapshot();
         snapshot.query_sphere(Vec3::new(center[0], center[1], center[2]), radius)
     }
@@ -706,7 +725,7 @@ pub struct GcStats {
 pub struct SpatialSnapshot {
     /// The octree generation used for this snapshot
     generation: Arc<OctreeGeneration>,
-    
+
     /// Reference to the generation manager
     gen_manager: Arc<GenerationManager>,
 }
@@ -716,7 +735,7 @@ impl SpatialSnapshot {
     pub fn query_sphere(&self, center: Vec3, radius: f32) -> Vec<NodePoint> {
         self.generation.octree().query_sphere(center, radius)
     }
-    
+
     /// Query nodes within a bounding box using the spatial structure snapshot
     pub fn query_aabb(&self, bounds: &BoundingBox) -> Vec<NodePoint> {
         self.generation.octree().query_aabb(bounds)
@@ -729,9 +748,10 @@ impl SpatialSnapshot {
     /// location is known.
     pub fn find_node_by_id(&self, node_id: u64) -> Option<NodePoint> {
         // Query the entire octree bounds to get all nodes
-        let all_nodes = self.generation.octree().query_aabb(
-            self.generation.octree().bounds()
-        );
+        let all_nodes = self
+            .generation
+            .octree()
+            .query_aabb(self.generation.octree().bounds());
 
         // Find the node with matching ID
         all_nodes.into_iter().find(|node| node.id == node_id)
@@ -746,7 +766,7 @@ impl SpatialSnapshot {
     pub fn generation_id(&self) -> u64 {
         self.generation.gen_id
     }
-    
+
     /// Get the epoch when this generation was created
     pub fn creation_epoch(&self) -> Epoch {
         self.generation.creation_epoch
@@ -789,7 +809,10 @@ impl SpatialUpdater {
         if inserted {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("Failed to insert node {} into octree (outside bounds or duplicate)", node.id))
+            Err(anyhow::anyhow!(
+                "Failed to insert node {} into octree (outside bounds or duplicate)",
+                node.id
+            ))
         }
     }
 
@@ -852,7 +875,10 @@ impl ModeSnapshot for RcuModeSnapshot {
                 _padding: [0; 7],
             })
         } else {
-            Err(anyhow::anyhow!("Node {} not found in RCU-SI snapshot", node_id))
+            Err(anyhow::anyhow!(
+                "Node {} not found in RCU-SI snapshot",
+                node_id
+            ))
         }
     }
 
@@ -924,15 +950,13 @@ mod tests {
     #[test]
     fn test_generation_manager_creation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
-        
+
         let manager = GenerationManager::new(initial_octree, epoch_manager);
         let gen = manager.current_generation();
-        
+
         assert_eq!(gen.gen_id, 0);
         assert_eq!(gen.readers(), 0);
     }
@@ -940,18 +964,16 @@ mod tests {
     #[test]
     fn test_spatial_snapshot_consistency() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
-        
+
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
         let snapshot = rcu_mvcc.get_spatial_snapshot();
-        
+
         assert_eq!(snapshot.generation_id(), 0);
         assert!(snapshot.creation_epoch().as_u64() > 0);
-        
+
         // Verify that readers count was incremented
         assert_eq!(snapshot.generation.readers(), 1);
     }
@@ -959,10 +981,8 @@ mod tests {
     #[test]
     fn test_generation_transition() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager.clone());
@@ -982,10 +1002,8 @@ mod tests {
     #[test]
     fn test_read_heavy_optimization_flag() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
@@ -995,10 +1013,8 @@ mod tests {
     #[test]
     fn test_spatial_updater_add_node() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
@@ -1006,8 +1022,18 @@ mod tests {
         // Create updater and add nodes
         let mut updater = rcu_mvcc.begin_spatial_update().unwrap();
 
-        let node1 = NodePoint { id: 100, x: 1.0, y: 2.0, z: 3.0 };
-        let node2 = NodePoint { id: 101, x: -5.0, y: 5.0, z: 0.0 };
+        let node1 = NodePoint {
+            id: 100,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+        };
+        let node2 = NodePoint {
+            id: 101,
+            x: -5.0,
+            y: 5.0,
+            z: 0.0,
+        };
 
         // Add nodes to new generation
         assert!(updater.add_node(&node1).is_ok());
@@ -1024,10 +1050,8 @@ mod tests {
     #[test]
     fn test_spatial_updater_remove_node() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
@@ -1050,17 +1074,20 @@ mod tests {
     #[test]
     fn test_spatial_updater_add_then_remove() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
 
         let mut updater = rcu_mvcc.begin_spatial_update().unwrap();
 
-        let node = NodePoint { id: 200, x: 0.0, y: 0.0, z: 0.0 };
+        let node = NodePoint {
+            id: 200,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
 
         // Add node
         updater.add_node(&node).unwrap();
@@ -1077,10 +1104,8 @@ mod tests {
     #[test]
     fn test_spatial_updater_remove_then_add() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
@@ -1092,7 +1117,12 @@ mod tests {
         assert!(updater.removed_nodes().contains(&300));
 
         // Then add it back (resurrection)
-        let node = NodePoint { id: 300, x: 5.0, y: 5.0, z: 5.0 };
+        let node = NodePoint {
+            id: 300,
+            x: 5.0,
+            y: 5.0,
+            z: 5.0,
+        };
         updater.add_node(&node).unwrap();
 
         // Verify node is NO LONGER in removed set (was resurrected)
@@ -1104,10 +1134,8 @@ mod tests {
     #[test]
     fn test_spatial_updater_add_node_outside_bounds() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
@@ -1115,7 +1143,12 @@ mod tests {
         let mut updater = rcu_mvcc.begin_spatial_update().unwrap();
 
         // Try to add node outside octree bounds
-        let node_outside = NodePoint { id: 400, x: 100.0, y: 100.0, z: 100.0 };
+        let node_outside = NodePoint {
+            id: 400,
+            x: 100.0,
+            y: 100.0,
+            z: 100.0,
+        };
 
         let result = updater.add_node(&node_outside);
 
@@ -1126,10 +1159,8 @@ mod tests {
     #[test]
     fn test_concurrent_readers_during_update() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager);
@@ -1141,7 +1172,12 @@ mod tests {
         // Begin update (writer creates new generation)
         let mut updater = rcu_mvcc.begin_spatial_update().unwrap();
 
-        let node = NodePoint { id: 500, x: 1.0, y: 1.0, z: 1.0 };
+        let node = NodePoint {
+            id: 500,
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+        };
         updater.add_node(&node).unwrap();
 
         // Snapshot should still see old generation (generation 0)
@@ -1179,10 +1215,8 @@ mod tests {
     #[test]
     fn test_access_tracking() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager.clone());
@@ -1204,10 +1238,8 @@ mod tests {
     #[test]
     fn test_thermal_state_hot() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         // Use lower threshold appropriate for test (each access advances an epoch)
@@ -1231,7 +1263,11 @@ mod tests {
 
         // Get thermal stats - frequency will be ~1.0 (200 accesses / ~200 epochs)
         let stats = rcu_mvcc.get_thermal_stats().unwrap();
-        assert!(stats.access_frequency > 0.9, "Access frequency should be close to 1.0: {}", stats.access_frequency);
+        assert!(
+            stats.access_frequency > 0.9,
+            "Access frequency should be close to 1.0: {}",
+            stats.access_frequency
+        );
 
         let thermal_state = rcu_mvcc.get_thermal_state();
         assert_eq!(thermal_state, ThermalState::Hot);
@@ -1240,10 +1276,8 @@ mod tests {
     #[test]
     fn test_thermal_state_cold() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         // Use very low thresholds to ensure cold state
@@ -1270,8 +1304,16 @@ mod tests {
 
         // Verify low access frequency
         let stats = rcu_mvcc.get_thermal_stats().unwrap();
-        assert!(stats.access_frequency < 1.0, "Access frequency should be low: {}", stats.access_frequency);
-        assert!(stats.access_recency < 0.01, "Recency should be very low: {}", stats.access_recency);
+        assert!(
+            stats.access_frequency < 1.0,
+            "Access frequency should be low: {}",
+            stats.access_frequency
+        );
+        assert!(
+            stats.access_recency < 0.01,
+            "Recency should be very low: {}",
+            stats.access_recency
+        );
 
         let thermal_state = rcu_mvcc.get_thermal_state();
         assert_eq!(thermal_state, ThermalState::Cold);
@@ -1280,10 +1322,8 @@ mod tests {
     #[test]
     fn test_thermal_state_warm() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let thermal_policy = ThermalPolicy::with_thresholds(50.0, 5.0);
@@ -1313,10 +1353,8 @@ mod tests {
         let epoch_manager = Arc::new(EpochManager::new());
         let creation_epoch = epoch_manager.next_timestamp();
 
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let octree = Octree::new(octree_bounds);
         let gen = OctreeGeneration::new(octree, creation_epoch, 1);
 
@@ -1335,10 +1373,8 @@ mod tests {
         let epoch_manager = Arc::new(EpochManager::new());
         let creation_epoch = epoch_manager.next_timestamp();
 
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let octree = Octree::new(octree_bounds);
         let gen = OctreeGeneration::new(octree, creation_epoch, 1);
 
@@ -1348,7 +1384,10 @@ mod tests {
 
         // Immediate recency should be high
         let recency_immediate = gen.access_recency(access_epoch);
-        assert!(recency_immediate > 0.9, "Recent access should have high score");
+        assert!(
+            recency_immediate > 0.9,
+            "Recent access should have high score"
+        );
 
         // Advance time significantly
         let mut future_epoch = access_epoch;
@@ -1359,16 +1398,17 @@ mod tests {
         // Recency should decay
         let recency_old = gen.access_recency(future_epoch);
         assert!(recency_old < 0.1, "Old access should have low score");
-        assert!(recency_old < recency_immediate, "Recency should decay over time");
+        assert!(
+            recency_old < recency_immediate,
+            "Recency should decay over time"
+        );
     }
 
     #[test]
     fn test_thermal_stats() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let octree_bounds = BoundingBox::new(
-            Vec3::new(-10.0, -10.0, -10.0),
-            Vec3::new(10.0, 10.0, 10.0),
-        );
+        let octree_bounds =
+            BoundingBox::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
         let initial_octree = Octree::new(octree_bounds);
 
         let rcu_mvcc = RcusiMvcc::new(initial_octree, epoch_manager.clone());

@@ -6,15 +6,18 @@
 //! **Current Implementation:** O(N) linear scan
 //! **Future with LSTS:** O(log S + M) where S=slices, M=matches
 
-use criterion::{criterion_group, criterion_main, Criterion, BenchmarkId};
-use geographdb_prototype::{Store, build_store};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use geographdb_prototype::engine::TemporalQueryEngine;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
+use geographdb_prototype::{build_store, Store};
 use std::time::Duration;
 
 /// Create a store with N temporal versions spread across different timestamps
 fn setup_store_with_versions(n_versions: usize) -> anyhow::Result<Store> {
-    std::env::set_var("GEODB_BASE_PATH", format!("./data/bench_temporal_{}", n_versions));
+    std::env::set_var(
+        "GEODB_BASE_PATH",
+        format!("./data/bench_temporal_{}", n_versions),
+    );
     std::env::set_var("GEODB_RESET", "1");
 
     let mut store = build_store()?;
@@ -35,7 +38,7 @@ fn setup_store_with_versions(n_versions: usize) -> anyhow::Result<Store> {
         let node = NodeRec {
             id: node_id,
             morton_code: 0,
-            x: (i as f32) * 0.1,  // Spread spatially
+            x: (i as f32) * 0.1, // Spread spatially
             y: (i as f32) * 0.1,
             z: 0.0,
             edge_off: 0,
@@ -58,14 +61,14 @@ fn bench_query_range_scaling(c: &mut Criterion) {
     let mut group = c.benchmark_group("query_range_scaling");
 
     // Configure for longer benchmarks (temporal queries can be slow at large N)
-    group.sample_size(20);  // Reduce sample size for large datasets
+    group.sample_size(20); // Reduce sample size for large datasets
     group.measurement_time(Duration::from_secs(10));
 
     // Test scaling from 100 to 10K versions
     // (Limiting to 10K for reasonable benchmark time; expand after LSTS optimization)
     for n_versions in [100, 500, 1_000, 2_000, 5_000, 10_000] {
-        let store = setup_store_with_versions(n_versions)
-            .expect("Failed to create benchmark store");
+        let store =
+            setup_store_with_versions(n_versions).expect("Failed to create benchmark store");
 
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{}_versions", n_versions)),
@@ -77,7 +80,8 @@ fn bench_query_range_scaling(c: &mut Criterion) {
                     let end_ts = 100 + (100000 / 10);
 
                     // Query first entity with temporal versions
-                    store.query_range(8, start_ts, end_ts)
+                    store
+                        .query_range(8, start_ts, end_ts)
                         .expect("Query failed");
                 });
             },
@@ -93,8 +97,7 @@ fn bench_query_range_selectivity(c: &mut Criterion) {
 
     // Fixed dataset size, vary selectivity (% of versions matched)
     let n_versions = 1_000;
-    let store = setup_store_with_versions(n_versions)
-        .expect("Failed to create benchmark store");
+    let store = setup_store_with_versions(n_versions).expect("Failed to create benchmark store");
 
     for selectivity_pct in [1, 10, 25, 50, 100] {
         let range_size = (100000 * selectivity_pct) / 100;
@@ -104,7 +107,8 @@ fn bench_query_range_selectivity(c: &mut Criterion) {
             &selectivity_pct,
             |b, &_pct| {
                 b.iter(|| {
-                    store.query_range(8, 100, 100 + range_size)
+                    store
+                        .query_range(8, 100, 100 + range_size)
                         .expect("Query failed");
                 });
             },
@@ -115,13 +119,13 @@ fn bench_query_range_selectivity(c: &mut Criterion) {
 }
 
 fn bench_empty_range(c: &mut Criterion) {
-    let store = setup_store_with_versions(1_000)
-        .expect("Failed to create benchmark store");
+    let store = setup_store_with_versions(1_000).expect("Failed to create benchmark store");
 
     c.bench_function("query_range_empty", |b| {
         b.iter(|| {
             // Query a range with no matching versions
-            store.query_range(8, 200_000, 300_000)
+            store
+                .query_range(8, 200_000, 300_000)
                 .expect("Query failed");
         });
     });

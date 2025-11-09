@@ -7,8 +7,8 @@
 
 #[cfg(feature = "rocm-acceleration")]
 mod rocm_tests {
-    use geographdb_prototype::acceleration::amd_rocm::AmdRocmBackend;
     use anyhow::Result;
+    use geographdb_prototype::acceleration::amd_rocm::AmdRocmBackend;
 
     /// Helper to check if ROCm is available
     fn rocm_available() -> bool {
@@ -97,23 +97,15 @@ mod rocm_tests {
         let device_ptr = backend.alloc_device(size)?;
 
         // Copy to GPU
-        let data_bytes = unsafe {
-            std::slice::from_raw_parts(
-                test_data.as_ptr() as *const u8,
-                size,
-            )
-        };
+        let data_bytes =
+            unsafe { std::slice::from_raw_parts(test_data.as_ptr() as *const u8, size) };
         backend.copy_to_device(data_bytes, device_ptr)?;
         println!("✓ Copied {} bytes to GPU", size);
 
         // Copy back from GPU
         let mut result_data = vec![0.0_f32; test_data.len()];
-        let result_bytes = unsafe {
-            std::slice::from_raw_parts_mut(
-                result_data.as_mut_ptr() as *mut u8,
-                size,
-            )
-        };
+        let result_bytes =
+            unsafe { std::slice::from_raw_parts_mut(result_data.as_mut_ptr() as *mut u8, size) };
         backend.copy_from_device(device_ptr, result_bytes)?;
         println!("✓ Copied {} bytes from GPU", size);
 

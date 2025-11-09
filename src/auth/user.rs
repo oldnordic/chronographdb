@@ -4,7 +4,7 @@
 // In production, this should be backed by a persistent database.
 // For now, uses in-memory storage with eventual disk persistence.
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -162,8 +162,7 @@ impl UserStore {
 
         // Store user
         self.users.insert(user_id, user.clone());
-        self.username_index
-            .insert(username.to_string(), user_id);
+        self.username_index.insert(username.to_string(), user_id);
         self.email_index.insert(email.to_string(), user_id);
 
         Ok(user)

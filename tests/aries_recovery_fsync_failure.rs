@@ -9,13 +9,17 @@
 //! Expected behavior: Transactions without complete COMMIT_TX are treated as Active
 //! and rolled back during undo phase.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState};
 use geographdb_prototype::concurrency::epoch::EpochManager;
+use geographdb_prototype::concurrency::recovery::{
+    RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState,
+};
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
+use geographdb_prototype::storage::data_structures::{
+    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+};
 use geographdb_prototype::storage::manager::StorageManager;
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED, VERSION_COMMITTED};
-use std::sync::Arc;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_fsync_failure_{}", test_name));
@@ -27,8 +31,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 4096)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 4096).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -37,7 +42,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -58,7 +65,9 @@ fn test_crash_before_commit_tx_written() {
 
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -77,27 +86,39 @@ fn test_crash_before_commit_tx_written() {
 
     // Transaction should be Active (missing COMMIT_TX)
     assert_eq!(analysis.active_count, 1, "Should have 1 active transaction");
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id).unwrap(),
-        TransactionState::Active
-    ), "Transaction should be Active (missing COMMIT_TX)");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id).unwrap(),
+            TransactionState::Active
+        ),
+        "Transaction should be Active (missing COMMIT_TX)"
+    );
 
     // Redo phase (should skip Active transactions)
     let redo = RecoveryRedo::new(Arc::clone(&storage));
     let redo_result = redo.perform_redo(&analysis).expect("Redo should succeed");
-    assert_eq!(redo_result.transactions_redone, 0, "Should not redo Active transaction");
+    assert_eq!(
+        redo_result.transactions_redone, 0,
+        "Should not redo Active transaction"
+    );
 
     // Undo phase (should rollback Active transaction)
     let undo = RecoveryUndo::new(Arc::clone(&storage));
     let undo_result = undo.perform_undo(&analysis).expect("Undo should succeed");
-    assert_eq!(undo_result.transactions_undone, 1, "Should undo 1 transaction");
+    assert_eq!(
+        undo_result.transactions_undone, 1,
+        "Should undo 1 transaction"
+    );
 
     // Verify node is NOT visible after recovery
     let node_result = storage.get_node_record(1);
-    assert!(node_result.is_err() || {
-        let node = node_result.unwrap();
-        node.visibility == 0
-    }, "Node should not be visible after recovery");
+    assert!(
+        node_result.is_err() || {
+            let node = node_result.unwrap();
+            node.visibility == 0
+        },
+        "Node should not be visible after recovery"
+    );
 }
 
 #[test]
@@ -113,7 +134,9 @@ fn test_crash_during_fsync_of_commit_tx() {
 
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -130,10 +153,13 @@ fn test_crash_during_fsync_of_commit_tx() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Verify transaction is treated as Active
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id).unwrap(),
-        TransactionState::Active
-    ), "Transaction without complete COMMIT_TX should be Active");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id).unwrap(),
+            TransactionState::Active
+        ),
+        "Transaction without complete COMMIT_TX should be Active"
+    );
 
     // Undo should rollback
     let undo = RecoveryUndo::new(Arc::clone(&storage));
@@ -142,10 +168,13 @@ fn test_crash_during_fsync_of_commit_tx() {
     // Verify rollback
     storage.sync_all().expect("Sync should succeed");
     let analysis2 = analyzer.analyze().expect("Analysis should succeed");
-    assert!(matches!(
-        analysis2.transaction_table.get(&tx_id).unwrap(),
-        TransactionState::Aborted
-    ), "Transaction should be Aborted after undo");
+    assert!(
+        matches!(
+            analysis2.transaction_table.get(&tx_id).unwrap(),
+            TransactionState::Aborted
+        ),
+        "Transaction should be Aborted after undo"
+    );
 }
 
 #[test]
@@ -162,7 +191,9 @@ fn test_mixed_committed_and_fsync_failed_transactions() {
 
     // Transaction 1: Fully committed (SHOULD survive)
     let tx1_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -172,7 +203,9 @@ fn test_mixed_committed_and_fsync_failed_transactions() {
 
     // Transaction 2: Fully committed (SHOULD survive)
     let tx2_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(2, 15.0, 25.0, 35.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -182,7 +215,9 @@ fn test_mixed_committed_and_fsync_failed_transactions() {
 
     // Transaction 3: Failed during fsync (SHOULD be rolled back)
     let tx3_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(3, 20.0, 30.0, 40.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -198,23 +233,38 @@ fn test_mixed_committed_and_fsync_failed_transactions() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Verify states
-    assert_eq!(analysis.committed_count, 2, "2 transactions fully committed");
-    assert_eq!(analysis.active_count, 1, "1 transaction incomplete (fsync failed)");
+    assert_eq!(
+        analysis.committed_count, 2,
+        "2 transactions fully committed"
+    );
+    assert_eq!(
+        analysis.active_count, 1,
+        "1 transaction incomplete (fsync failed)"
+    );
 
-    assert!(matches!(
-        analysis.transaction_table.get(&tx1_id).unwrap(),
-        TransactionState::Committed
-    ), "Tx1 should be Committed");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx1_id).unwrap(),
+            TransactionState::Committed
+        ),
+        "Tx1 should be Committed"
+    );
 
-    assert!(matches!(
-        analysis.transaction_table.get(&tx2_id).unwrap(),
-        TransactionState::Committed
-    ), "Tx2 should be Committed");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx2_id).unwrap(),
+            TransactionState::Committed
+        ),
+        "Tx2 should be Committed"
+    );
 
-    assert!(matches!(
-        analysis.transaction_table.get(&tx3_id).unwrap(),
-        TransactionState::Active
-    ), "Tx3 should be Active (incomplete)");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx3_id).unwrap(),
+            TransactionState::Active
+        ),
+        "Tx3 should be Active (incomplete)"
+    );
 
     // Redo committed transactions
     let redo = RecoveryRedo::new(Arc::clone(&storage));
@@ -223,21 +273,31 @@ fn test_mixed_committed_and_fsync_failed_transactions() {
     // Undo incomplete transactions
     let undo = RecoveryUndo::new(Arc::clone(&storage));
     let undo_result = undo.perform_undo(&analysis).expect("Undo should succeed");
-    assert_eq!(undo_result.transactions_undone, 1, "Should undo 1 incomplete transaction");
+    assert_eq!(
+        undo_result.transactions_undone, 1,
+        "Should undo 1 incomplete transaction"
+    );
 
     // Verify final state
-    let node1 = storage.get_node_record(1).expect("Node 1 should exist (committed)");
+    let node1 = storage
+        .get_node_record(1)
+        .expect("Node 1 should exist (committed)");
     assert!(node1.visibility > 0, "Node 1 should be visible");
 
-    let node2 = storage.get_node_record(2).expect("Node 2 should exist (committed)");
+    let node2 = storage
+        .get_node_record(2)
+        .expect("Node 2 should exist (committed)");
     assert!(node2.visibility > 0, "Node 2 should be visible");
 
     // Node 3 should NOT be visible (rolled back)
     let node3_result = storage.get_node_record(3);
-    assert!(node3_result.is_err() || {
-        let node = node3_result.unwrap();
-        node.visibility == 0
-    }, "Node 3 should not be visible (rolled back)");
+    assert!(
+        node3_result.is_err() || {
+            let node = node3_result.unwrap();
+            node.visibility == 0
+        },
+        "Node 3 should not be visible (rolled back)"
+    );
 }
 
 #[test]
@@ -249,7 +309,9 @@ fn test_fsync_failure_with_multiple_operations() {
 
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
 
         // Create multiple nodes
         for i in 1..=5 {
@@ -271,10 +333,13 @@ fn test_fsync_failure_with_multiple_operations() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Should be Active
-    assert!(matches!(
-        analysis.transaction_table.get(&tx_id).unwrap(),
-        TransactionState::Active
-    ), "Transaction should be Active");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx_id).unwrap(),
+            TransactionState::Active
+        ),
+        "Transaction should be Active"
+    );
 
     // Undo
     let undo = RecoveryUndo::new(Arc::clone(&storage));
@@ -283,10 +348,14 @@ fn test_fsync_failure_with_multiple_operations() {
     // Verify ALL nodes are rolled back (atomic rollback)
     for i in 1..=5 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || {
-            let node = node_result.unwrap();
-            node.visibility == 0
-        }, "Node {} should not be visible after rollback", i);
+        assert!(
+            node_result.is_err() || {
+                let node = node_result.unwrap();
+                node.visibility == 0
+            },
+            "Node {} should not be visible after rollback",
+            i
+        );
     }
 }
 
@@ -299,7 +368,9 @@ fn test_idempotent_recovery_after_fsync_failure() {
 
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -322,14 +393,23 @@ fn test_idempotent_recovery_after_fsync_failure() {
     let result2 = undo.perform_undo(&analysis2).expect("Undo should succeed");
 
     // Second recovery should find nothing to undo (already done)
-    assert_eq!(result2.transactions_undone, 0, "Second recovery should find no transactions to undo");
-    assert_eq!(result2.operations_undone, 0, "Second recovery should find no operations to undo");
+    assert_eq!(
+        result2.transactions_undone, 0,
+        "Second recovery should find no transactions to undo"
+    );
+    assert_eq!(
+        result2.operations_undone, 0,
+        "Second recovery should find no operations to undo"
+    );
 
     // Transaction should now be Aborted (from first recovery)
-    assert!(matches!(
-        analysis2.transaction_table.get(&tx_id).unwrap(),
-        TransactionState::Aborted
-    ), "Transaction should be Aborted after first recovery");
+    assert!(
+        matches!(
+            analysis2.transaction_table.get(&tx_id).unwrap(),
+            TransactionState::Aborted
+        ),
+        "Transaction should be Aborted after first recovery"
+    );
 }
 
 #[test]
@@ -347,15 +427,18 @@ fn test_concurrent_transactions_with_fsync_failures() {
     // Start multiple transactions concurrently
     let mut tx1 = tx_manager.begin_transaction().expect("Begin Tx1");
     let tx1_id = tx1.get_transaction_id();
-    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
+    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Tx1 create");
 
     let mut tx2 = tx_manager.begin_transaction().expect("Begin Tx2");
     let tx2_id = tx2.get_transaction_id();
-    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0)).expect("Tx2 create");
+    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
+        .expect("Tx2 create");
 
     let mut tx3 = tx_manager.begin_transaction().expect("Begin Tx3");
     let tx3_id = tx3.get_transaction_id();
-    tx3.create_node(create_test_node(3, 20.0, 30.0, 40.0)).expect("Tx3 create");
+    tx3.create_node(create_test_node(3, 20.0, 30.0, 40.0))
+        .expect("Tx3 create");
 
     // Commit Tx1 (succeeds)
     tx1.commit().expect("Tx1 commit");
@@ -384,12 +467,21 @@ fn test_concurrent_transactions_with_fsync_failures() {
     undo.perform_undo(&analysis).expect("Undo should succeed");
 
     // Verify final state
-    assert!(storage.get_node_record(1).is_ok(), "Node 1 should exist (Tx1 committed)");
-    assert!(storage.get_node_record(3).is_ok(), "Node 3 should exist (Tx3 committed)");
+    assert!(
+        storage.get_node_record(1).is_ok(),
+        "Node 1 should exist (Tx1 committed)"
+    );
+    assert!(
+        storage.get_node_record(3).is_ok(),
+        "Node 3 should exist (Tx3 committed)"
+    );
 
     let node2_result = storage.get_node_record(2);
-    assert!(node2_result.is_err() || {
-        let node = node2_result.unwrap();
-        node.visibility == 0
-    }, "Node 2 should not be visible (Tx2 failed)");
+    assert!(
+        node2_result.is_err() || {
+            let node = node2_result.unwrap();
+            node.visibility == 0
+        },
+        "Node 2 should not be visible (Tx2 failed)"
+    );
 }

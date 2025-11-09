@@ -28,9 +28,17 @@ impl EvictionPolicy {
     pub fn new(freq_weight: f64, recency_weight: f64, decay_halflife_epochs: u64) -> Self {
         // Normalize weights to sum to 1.0
         let total_weight = freq_weight + recency_weight;
-        let freq_weight = if total_weight > 0.0 { freq_weight / total_weight } else { 0.5 };
-        let recency_weight = if total_weight > 0.0 { recency_weight / total_weight } else { 0.5 };
-        
+        let freq_weight = if total_weight > 0.0 {
+            freq_weight / total_weight
+        } else {
+            0.5
+        };
+        let recency_weight = if total_weight > 0.0 {
+            recency_weight / total_weight
+        } else {
+            0.5
+        };
+
         Self {
             freq_weight,
             recency_weight,
@@ -44,26 +52,32 @@ impl EvictionPolicy {
     /// score = freq_weight * log1p(access_count) + recency_weight / (1 + age_epochs)
     pub fn score(&self, access_count: u64, last_access_epoch: u64, creation_epoch: u64) -> f64 {
         let current_epoch = self.current_epoch.load(Ordering::Relaxed);
-        
+
         // Calculate frequency component
         let access_count_f64 = access_count as f64;
         let freq_score = self.freq_weight * access_count_f64.ln_1p();
-        
+
         // Calculate recency component
         let age_epochs = (current_epoch - last_access_epoch) as f64;
         let recency_score = self.recency_weight / (1.0 + age_epochs);
-        
+
         // Apply temporal decay based on creation age
         let creation_age_epochs = (current_epoch - creation_epoch) as f64;
         let decay_factor = 0.5f64.powf(creation_age_epochs / self.decay_halflife_epochs as f64);
-        
+
         (freq_score + recency_score) * decay_factor
     }
 
     /// Determine if an entry should be evicted based on its score.
     ///
     /// Returns true if the entry should be evicted.
-    pub fn should_evict(&self, access_count: u64, last_access_epoch: u64, creation_epoch: u64, threshold: f64) -> bool {
+    pub fn should_evict(
+        &self,
+        access_count: u64,
+        last_access_epoch: u64,
+        creation_epoch: u64,
+        threshold: f64,
+    ) -> bool {
         let score = self.score(access_count, last_access_epoch, creation_epoch);
         score < threshold
     }
@@ -141,7 +155,12 @@ pub struct EntryMetadata {
 
 impl EntryMetadata {
     /// Create new entry metadata.
-    pub fn new(access_count: u64, last_access_epoch: u64, creation_epoch: u64, size_bytes: usize) -> Self {
+    pub fn new(
+        access_count: u64,
+        last_access_epoch: u64,
+        creation_epoch: u64,
+        size_bytes: usize,
+    ) -> Self {
         Self {
             access_count,
             last_access_epoch,
@@ -156,7 +175,7 @@ impl EntryMetadata {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(1);
-        
+
         Self {
             access_count: 1, // Initial access
             last_access_epoch: current_epoch,
@@ -187,7 +206,7 @@ mod tests {
     #[test]
     fn test_eviction_policy_creation() {
         let policy = EvictionPolicy::new(0.7, 0.3, 1000);
-        
+
         // Test that weights are normalized
         assert!((policy.freq_weight() + policy.recency_weight() - 1.0).abs() < 1e-9);
         assert_eq!(policy.decay_halflife_epochs(), 1000);
@@ -197,15 +216,15 @@ mod tests {
     #[test]
     fn test_eviction_policy_scoring() {
         let policy = EvictionPolicy::new(0.7, 0.3, 1000);
-        
+
         // Test scoring with different access counts and ages
         let score1 = policy.score(1, 1, 1); // 1 access, very recent
         let score2 = policy.score(10, 1, 1); // 10 accesses, very recent
         let score3 = policy.score(1, 100, 1); // 1 access, old
-        
+
         // More accesses should lead to higher score
         assert!(score2 > score1);
-        
+
         // More recent access should lead to higher score
         assert!(score1 > score3);
     }
@@ -213,11 +232,11 @@ mod tests {
     #[test]
     fn test_eviction_policy_epoch_advancement() {
         let policy = EvictionPolicy::new(0.7, 0.3, 1000);
-        
+
         let initial_epoch = policy.current_epoch();
         policy.advance_epoch();
         assert_eq!(policy.current_epoch(), initial_epoch + 1);
-        
+
         policy.set_current_epoch(100);
         assert_eq!(policy.current_epoch(), 100);
     }
@@ -225,7 +244,7 @@ mod tests {
     #[test]
     fn test_entry_metadata_creation() {
         let metadata = EntryMetadata::new_entry(1024);
-        
+
         // Test that we got reasonable values
         assert_eq!(metadata.access_count, 1);
         assert_eq!(metadata.size_bytes(), 1024);
@@ -237,16 +256,16 @@ mod tests {
     #[test]
     fn test_entry_metadata_access_recording() {
         let mut metadata = EntryMetadata::new(5, 100, 50, 2048);
-        
+
         // Test initial values
         assert_eq!(metadata.access_count, 5);
         assert_eq!(metadata.last_access_epoch, 100);
         assert_eq!(metadata.creation_epoch, 50);
         assert_eq!(metadata.size_bytes(), 2048);
-        
+
         // Record an access
         metadata.record_access();
-        
+
         // Test updated values
         assert_eq!(metadata.access_count, 6);
         assert!(metadata.last_access_epoch >= 100);
@@ -257,7 +276,7 @@ mod tests {
     #[test]
     fn test_eviction_policy_weight_normalization() {
         let mut policy = EvictionPolicy::new(1.4, 0.6, 1000);
-        
+
         // Test that weights are normalized
         policy.normalize_weights();
         assert!((policy.freq_weight() + policy.recency_weight() - 1.0).abs() < 1e-9);
@@ -268,7 +287,7 @@ mod tests {
     #[test]
     fn test_eviction_policy_zero_weights() {
         let policy = EvictionPolicy::new(0.0, 0.0, 1000);
-        
+
         // Test that zero weights are normalized to equal weights
         assert_eq!(policy.freq_weight(), 0.5);
         assert_eq!(policy.recency_weight(), 0.5);

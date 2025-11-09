@@ -8,13 +8,12 @@
 //!
 //! TDD RED Phase: These tests will fail until implementation is complete.
 
+use bytemuck::{bytes_of, from_bytes, Pod, Zeroable};
 use geographdb_prototype::storage::data_structures::{
-    WalEntry, WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
-    WAL_ENTRY_NODE_CREATE,
+    WalEntry, WAL_ENTRY_ABORT_TX, WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_NODE_CREATE,
 };
 use geographdb_prototype::storage::wal::Wal;
 use std::path::PathBuf;
-use bytemuck::{Pod, Zeroable, bytes_of, from_bytes};
 
 fn setup_test_wal(test_name: &str) -> (PathBuf, Wal) {
     let test_dir = PathBuf::from(format!("./data/test_wal_tx_{}", test_name));
@@ -85,9 +84,15 @@ fn test_wal_entry_pod_compatibility() {
     let bytes = bytes_of(&entry);
     let reconstructed: &WalEntry = from_bytes(bytes);
 
-    assert_eq!(reconstructed.tx_id, 42, "tx_id should survive serialization");
+    assert_eq!(
+        reconstructed.tx_id, 42,
+        "tx_id should survive serialization"
+    );
     assert_eq!(reconstructed.lsn, 12345, "lsn should survive serialization");
-    assert_eq!(reconstructed.timestamp, 1000, "timestamp should survive serialization");
+    assert_eq!(
+        reconstructed.timestamp, 1000,
+        "timestamp should survive serialization"
+    );
 }
 
 #[test]
@@ -98,7 +103,10 @@ fn test_begin_tx_entry_type_exists() {
     assert!(entry_type > 0, "WAL_ENTRY_BEGIN_TX should be defined");
 
     // Verify it's distinct from existing types
-    assert_ne!(entry_type, WAL_ENTRY_NODE_CREATE, "BEGIN_TX should be distinct from NODE_CREATE");
+    assert_ne!(
+        entry_type, WAL_ENTRY_NODE_CREATE,
+        "BEGIN_TX should be distinct from NODE_CREATE"
+    );
 }
 
 #[test]
@@ -109,7 +117,10 @@ fn test_commit_tx_entry_type_exists() {
     assert!(entry_type > 0, "WAL_ENTRY_COMMIT_TX should be defined");
 
     // Verify it's distinct from BEGIN_TX
-    assert_ne!(entry_type, WAL_ENTRY_BEGIN_TX, "COMMIT_TX should be distinct from BEGIN_TX");
+    assert_ne!(
+        entry_type, WAL_ENTRY_BEGIN_TX,
+        "COMMIT_TX should be distinct from BEGIN_TX"
+    );
 }
 
 #[test]
@@ -120,8 +131,14 @@ fn test_abort_tx_entry_type_exists() {
     assert!(entry_type > 0, "WAL_ENTRY_ABORT_TX should be defined");
 
     // Verify it's distinct from other TX entry types
-    assert_ne!(entry_type, WAL_ENTRY_BEGIN_TX, "ABORT_TX should be distinct from BEGIN_TX");
-    assert_ne!(entry_type, WAL_ENTRY_COMMIT_TX, "ABORT_TX should be distinct from COMMIT_TX");
+    assert_ne!(
+        entry_type, WAL_ENTRY_BEGIN_TX,
+        "ABORT_TX should be distinct from BEGIN_TX"
+    );
+    assert_ne!(
+        entry_type, WAL_ENTRY_COMMIT_TX,
+        "ABORT_TX should be distinct from COMMIT_TX"
+    );
 }
 
 #[test]
@@ -294,7 +311,16 @@ fn test_wal_replay_preserves_tx_boundaries() {
 
     // Verify tx_id and lsn preserved
     assert_eq!(replayed_entries.len(), 1, "Should replay 1 entry");
-    assert_eq!(replayed_entries[0].tx_id, tx_id, "tx_id should be preserved in replay");
-    assert_eq!(replayed_entries[0].lsn, 1, "lsn should be preserved in replay");
-    assert_eq!(replayed_entries[0].entry_type, WAL_ENTRY_BEGIN_TX, "entry_type should be preserved");
+    assert_eq!(
+        replayed_entries[0].tx_id, tx_id,
+        "tx_id should be preserved in replay"
+    );
+    assert_eq!(
+        replayed_entries[0].lsn, 1,
+        "lsn should be preserved in replay"
+    );
+    assert_eq!(
+        replayed_entries[0].entry_type, WAL_ENTRY_BEGIN_TX,
+        "entry_type should be preserved"
+    );
 }

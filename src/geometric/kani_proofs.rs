@@ -30,7 +30,10 @@ fn verify_l2_distance_calculation() {
 
     // 2. Symmetry: d(a,b) = d(b,a)
     let dist_reverse = ((x1 - x2).powi(2) + (y1 - y2).powi(2) + (z1 - z2).powi(2)).sqrt();
-    kani::assert((dist - dist_reverse).abs() < 1e-6, "Distance should be symmetric");
+    kani::assert(
+        (dist - dist_reverse).abs() < 1e-6,
+        "Distance should be symmetric",
+    );
 }
 
 /// Verify that L2 distance is non-negative.
@@ -69,7 +72,10 @@ fn verify_l2_squared_properties() {
     let dist = (b - a).length();
 
     // Verify that dist_sq = dist^2
-    kani::assert((dist_sq - dist * dist).abs() < 1e-3, "Squared distance should equal distance squared");
+    kani::assert(
+        (dist_sq - dist * dist).abs() < 1e-3,
+        "Squared distance should equal distance squared",
+    );
 
     // Verify that squared distance is non-negative
     kani::assert(dist_sq >= 0.0, "Squared distance should be non-negative");
@@ -81,7 +87,7 @@ fn verify_node_point_distance_comparison() {
     let x1: f32 = kani::any_where(|x: &f32| x.abs() < 1e6);
     let y1: f32 = kani::any_where(|y: &f32| y.abs() < 1e6);
     let z1: f32 = kani::any_where(|z: &f32| z.abs() < 1e6);
-    
+
     let x2: f32 = kani::any_where(|x: &f32| x.abs() < 1e6);
     let y2: f32 = kani::any_where(|y: &f32| y.abs() < 1e6);
     let z2: f32 = kani::any_where(|z: &f32| z.abs() < 1e6);
@@ -92,10 +98,16 @@ fn verify_node_point_distance_comparison() {
     // Verify that distance calculations are consistent
     kani::assert(dist >= 0.0, "Distance should be non-negative");
     kani::assert(dist_sq >= 0.0, "Distance squared should be non-negative");
-    
+
     if x1 == x2 && y1 == y2 && z1 == z2 {
-        kani::assert(dist < 1e-6, "Distance between identical points should be ~0");
-        kani::assert(dist_sq < 1e-6, "Distance squared between identical points should be ~0");
+        kani::assert(
+            dist < 1e-6,
+            "Distance between identical points should be ~0",
+        );
+        kani::assert(
+            dist_sq < 1e-6,
+            "Distance squared between identical points should be ~0",
+        );
     }
 }
 
@@ -109,10 +121,13 @@ fn verify_morton_code_properties() {
     // In a real implementation with morton-encoding crate:
     // let morton_code = morton_encode([x, y, z]);
     // This verifies that morton operations are safe within bounds
-    let morton_code = ((x << 2) | (y << 1) | z) & 0x92492492;  // Simplified morton pattern
-    
+    let morton_code = ((x << 2) | (y << 1) | z) & 0x92492492; // Simplified morton pattern
+
     // Verify that morton code is within expected range
-    kani::assert(morton_code <= 0xFFFFFFFF, "Morton code should fit in 32 bits");
+    kani::assert(
+        morton_code <= 0xFFFFFFFF,
+        "Morton code should fit in 32 bits",
+    );
 }
 
 #[kani::proof]
@@ -127,9 +142,13 @@ fn verify_geometric_range_queries() {
     let point_inside_y = center_y;
     let point_inside_z = center_z;
 
-    let dist_inside = ((point_inside_x - center_x).powi(2) + 
-                      (point_inside_y - center_y).powi(2) + 
-                      (point_inside_z - center_z).powi(2)).sqrt();
-    
-    kani::assert(dist_inside <= radius + 1e-6, "Point inside sphere should be within radius");
+    let dist_inside = ((point_inside_x - center_x).powi(2)
+        + (point_inside_y - center_y).powi(2)
+        + (point_inside_z - center_z).powi(2))
+    .sqrt();
+
+    kani::assert(
+        dist_inside <= radius + 1e-6,
+        "Point inside sphere should be within radius",
+    );
 }

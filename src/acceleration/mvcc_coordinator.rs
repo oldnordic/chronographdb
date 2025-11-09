@@ -4,31 +4,31 @@
 //! Tuple-MVCC, A+D-MVCC, RCU-SI, LSTS-MVCC, and sCRDT-MVCC. The coordinator manages
 //! unified timestamps, cross-mode snapshots, placement policies, and global garbage collection.
 
-use std::sync::Arc;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex; // Changed from parking_lot to standard library
+use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::storage::data_structures::{EdgeRec, NodeRec};
+use crate::storage::manager::StorageManager;
 use anyhow::Result;
 use glam::Vec3;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
-use crate::storage::manager::StorageManager;
-use crate::concurrency::epoch::{Epoch, EpochManager};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::Mutex; // Changed from parking_lot to standard library
 
 /// Represents the five different MVCC modes in GeoGraphDB
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MvccMode {
     /// Basic MVCC with tuple-level versioning (Tuple-MVCC)
     Tuple,
-    
+
     /// Anchor+Delta with stable spatial structure and versioned properties (A+D-MVCC)
     AnchorDelta,
-    
+
     /// Read-Copy-Update with generation-based snapshot isolation (RCU-SI)
     ReadCopyUpdate,
-    
+
     /// Log-Structured Temporal Slices for time-series operations (LSTS-MVCC)
     LogTemporal,
-    
+
     /// Spatial CRDT with fenced merge operations (sCRDT-MVCC)
     SpatialCRDT,
 }
@@ -38,13 +38,13 @@ pub enum MvccMode {
 pub struct PlacementPolicy {
     /// Hot data (frequently accessed) threshold
     hot_data_threshold: u64,
-    
+
     /// Cold data (infrequently accessed) threshold  
     cold_data_threshold: u64,
-    
+
     /// Spatial query detection radius
     spatial_query_radius: f32,
-    
+
     /// Temporal query detection window
     temporal_window: u64,
 }
@@ -53,33 +53,39 @@ impl PlacementPolicy {
     /// Create a new placement policy with default thresholds
     pub fn new() -> Self {
         Self {
-            hot_data_threshold: 1000,     // Access frequency > 1000/s considered hot
-            cold_data_threshold: 1,       // Access frequency < 10/s considered cold
-            spatial_query_radius: 10.0,   // Queries with radius < 10.0 considered local
-            temporal_window: 1000000,     // 1M epoch window for temporal queries
+            hot_data_threshold: 1000,   // Access frequency > 1000/s considered hot
+            cold_data_threshold: 1,     // Access frequency < 10/s considered cold
+            spatial_query_radius: 10.0, // Queries with radius < 10.0 considered local
+            temporal_window: 1000000,   // 1M epoch window for temporal queries
         }
     }
-    
+
     /// Determine the optimal MVCC mode for a query based on its characteristics
     pub fn determine_mode(&self, query_characteristics: &QueryCharacteristics) -> MvccMode {
         match query_characteristics {
             QueryCharacteristics::Spatial { radius, .. } if *radius < self.spatial_query_radius => {
-                MvccMode::AnchorDelta  // For spatial queries with local access patterns
-            },
-            QueryCharacteristics::Temporal { timeframe, .. } if *timeframe > self.temporal_window => {
-                MvccMode::LogTemporal  // For long-term temporal queries
-            },
-            QueryCharacteristics::HighFrequency { access_rate } if *access_rate > self.hot_data_threshold => {
-                MvccMode::AnchorDelta  // For high-frequency, hot data access
-            },
-            QueryCharacteristics::LowFrequency { access_rate } if *access_rate < self.cold_data_threshold => {
-                MvccMode::ReadCopyUpdate  // For low-frequency, cold data access
-            },
+                MvccMode::AnchorDelta // For spatial queries with local access patterns
+            }
+            QueryCharacteristics::Temporal { timeframe, .. }
+                if *timeframe > self.temporal_window =>
+            {
+                MvccMode::LogTemporal // For long-term temporal queries
+            }
+            QueryCharacteristics::HighFrequency { access_rate }
+                if *access_rate > self.hot_data_threshold =>
+            {
+                MvccMode::AnchorDelta // For high-frequency, hot data access
+            }
+            QueryCharacteristics::LowFrequency { access_rate }
+                if *access_rate < self.cold_data_threshold =>
+            {
+                MvccMode::ReadCopyUpdate // For low-frequency, cold data access
+            }
             QueryCharacteristics::Distributed { .. } => {
-                MvccMode::SpatialCRDT  // For distributed conflict resolution
-            },
+                MvccMode::SpatialCRDT // For distributed conflict resolution
+            }
             _ => {
-                MvccMode::Tuple  // Default to basic MVCC for general operations
+                MvccMode::Tuple // Default to basic MVCC for general operations
             }
         }
     }
@@ -90,19 +96,19 @@ impl PlacementPolicy {
 pub enum QueryCharacteristics {
     /// Spatial query with radius and center point
     Spatial { radius: f32, center: glam::Vec3 },
-    
+
     /// Temporal query with time window
     Temporal { timeframe: u64, start_epoch: Epoch },
-    
+
     /// High frequency access query
     HighFrequency { access_rate: u64 },
-    
+
     /// Low frequency access query
     LowFrequency { access_rate: u64 },
-    
+
     /// Distributed query for remote data
     Distributed { replicas: Vec<String> },
-    
+
     /// Generic query (default behavior)
     Generic,
 }
@@ -159,17 +165,26 @@ impl MigrationPolicy {
 
         // RCU-SI ⇄ A+D migration (read-heavy ⇄ write-heavy)
         transitions.insert(MvccMode::ReadCopyUpdate, vec![MvccMode::AnchorDelta]);
-        transitions.insert(MvccMode::AnchorDelta, vec![MvccMode::ReadCopyUpdate, MvccMode::LogTemporal]);
+        transitions.insert(
+            MvccMode::AnchorDelta,
+            vec![MvccMode::ReadCopyUpdate, MvccMode::LogTemporal],
+        );
 
         // sCRDT can receive from any mode (distributed replication target)
         transitions.insert(MvccMode::Tuple, vec![MvccMode::SpatialCRDT]);
-        transitions.insert(MvccMode::ReadCopyUpdate, vec![MvccMode::AnchorDelta, MvccMode::SpatialCRDT]);
-        transitions.insert(MvccMode::LogTemporal, vec![MvccMode::AnchorDelta, MvccMode::SpatialCRDT]);
+        transitions.insert(
+            MvccMode::ReadCopyUpdate,
+            vec![MvccMode::AnchorDelta, MvccMode::SpatialCRDT],
+        );
+        transitions.insert(
+            MvccMode::LogTemporal,
+            vec![MvccMode::AnchorDelta, MvccMode::SpatialCRDT],
+        );
         transitions.insert(MvccMode::SpatialCRDT, vec![MvccMode::AnchorDelta]);
 
         Self {
             allowed_transitions: transitions,
-            min_epoch_gap: 100,      // Minimum 100 epochs between migrations
+            min_epoch_gap: 100,         // Minimum 100 epochs between migrations
             max_migration_epochs: 1000, // Maximum 1000 epochs for migration
         }
     }
@@ -183,7 +198,11 @@ impl MigrationPolicy {
     }
 
     /// Validate migration timing constraints
-    pub fn validate_migration_timing(&self, last_migration_epoch: Epoch, current_epoch: Epoch) -> bool {
+    pub fn validate_migration_timing(
+        &self,
+        last_migration_epoch: Epoch,
+        current_epoch: Epoch,
+    ) -> bool {
         current_epoch.0 >= last_migration_epoch.0 + self.min_epoch_gap
     }
 }
@@ -227,7 +246,11 @@ impl GlobalInvariants {
 
         loop {
             if epoch.0 <= current {
-                return Err(anyhow::anyhow!("Monotonicity violation: epoch {} not greater than current {}", epoch.0, current));
+                return Err(anyhow::anyhow!(
+                    "Monotonicity violation: epoch {} not greater than current {}",
+                    epoch.0,
+                    current
+                ));
             }
 
             match self.max_committed_epoch.compare_exchange(
@@ -286,13 +309,13 @@ pub trait MvccModeCoordinator: Send + Sync {
 pub trait ModeSnapshot {
     /// Get the epoch of this snapshot
     fn epoch(&self) -> Epoch;
-    
+
     /// Read a node record from this snapshot
     fn read_node(&self, node_id: u64) -> Result<NodeRec>;
-    
+
     /// Read edge connections for a node from this snapshot
     fn read_edges(&self, node: &NodeRec) -> Result<Vec<EdgeRec>>;
-    
+
     /// Check if this snapshot is still valid
     fn is_valid(&self) -> bool;
 }
@@ -329,9 +352,7 @@ pub struct MvccCoordinator {
 
 impl MvccCoordinator {
     /// Create a new MVCC coordinator
-    pub fn new(
-        storage: Arc<StorageManager>,
-    ) -> Result<Self> {
+    pub fn new(storage: Arc<StorageManager>) -> Result<Self> {
         let epoch_manager = Arc::new(EpochManager::new());
 
         Ok(Self {
@@ -358,7 +379,11 @@ impl MvccCoordinator {
     }
 
     /// Execute a transaction using the appropriate MVCC mode
-    pub fn execute_transaction(&self, characteristics: &QueryCharacteristics, node_id: u64) -> Result<NodeRec> {
+    pub fn execute_transaction(
+        &self,
+        characteristics: &QueryCharacteristics,
+        node_id: u64,
+    ) -> Result<NodeRec> {
         let mode = self.select_mode(characteristics);
 
         // Record mode selection for statistics
@@ -375,11 +400,14 @@ impl MvccCoordinator {
         let current_epoch = self.next_global_timestamp();
 
         // Coordinate GC across all registered modes
-        let coordinators = self.mode_coordinators.lock()
+        let coordinators = self
+            .mode_coordinators
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
 
         for (mode, coordinator) in coordinators.iter() {
-            coordinator.gc_epoch(current_epoch)
+            coordinator
+                .gc_epoch(current_epoch)
                 .map_err(|e| anyhow::anyhow!("GC failed for mode {:?}: {}", mode, e))?;
         }
 
@@ -393,8 +421,14 @@ impl MvccCoordinator {
     }
 
     /// Register a mode coordinator with the global coordinator
-    pub fn register_mode(&self, mode: MvccMode, coordinator: Arc<dyn MvccModeCoordinator>) -> Result<()> {
-        let mut coordinators = self.mode_coordinators.lock()
+    pub fn register_mode(
+        &self,
+        mode: MvccMode,
+        coordinator: Arc<dyn MvccModeCoordinator>,
+    ) -> Result<()> {
+        let mut coordinators = self
+            .mode_coordinators
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
         coordinators.insert(mode, coordinator);
         Ok(())
@@ -408,7 +442,8 @@ impl MvccCoordinator {
         if !self.migration_policy.is_transition_allowed(from, to) {
             return Err(anyhow::anyhow!(
                 "Migration from {:?} to {:?} is not allowed by policy",
-                from, to
+                from,
+                to
             ));
         }
 
@@ -416,7 +451,10 @@ impl MvccCoordinator {
         let last_migration = Epoch::new(self.last_migration_epoch.load(Ordering::Relaxed));
         let current_epoch = self.next_global_timestamp();
 
-        if !self.migration_policy.validate_migration_timing(last_migration, current_epoch) {
+        if !self
+            .migration_policy
+            .validate_migration_timing(last_migration, current_epoch)
+        {
             return Err(anyhow::anyhow!(
                 "Migration timing constraint violated: too soon after last migration at epoch {}",
                 last_migration.0
@@ -424,12 +462,17 @@ impl MvccCoordinator {
         }
 
         // Acquire migration state lock
-        let mut state = self.migration_state.lock()
+        let mut state = self
+            .migration_state
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
 
         // Check not already migrating
         if !matches!(*state, MigrationState::Idle) {
-            return Err(anyhow::anyhow!("Cannot begin migration: already in state {:?}", *state));
+            return Err(anyhow::anyhow!(
+                "Cannot begin migration: already in state {:?}",
+                *state
+            ));
         }
 
         // Update migration state
@@ -443,9 +486,16 @@ impl MvccCoordinator {
     }
 
     /// Complete a migration after data has been transferred
-    pub fn complete_migration(&self, from: MvccMode, to: MvccMode, final_epoch: Epoch) -> Result<()> {
+    pub fn complete_migration(
+        &self,
+        from: MvccMode,
+        to: MvccMode,
+        final_epoch: Epoch,
+    ) -> Result<()> {
         // Acquire migration state lock
-        let mut state = self.migration_state.lock()
+        let mut state = self
+            .migration_state
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
 
         // Validate current state matches expected migration
@@ -460,7 +510,9 @@ impl MvccCoordinator {
             _ => {
                 return Err(anyhow::anyhow!(
                     "Migration state mismatch: expected {:?}→{:?}, got {:?}",
-                    from, to, *state
+                    from,
+                    to,
+                    *state
                 ));
             }
         }
@@ -473,14 +525,17 @@ impl MvccCoordinator {
         };
 
         // Update last migration timestamp
-        self.last_migration_epoch.store(final_epoch.0, Ordering::Relaxed);
+        self.last_migration_epoch
+            .store(final_epoch.0, Ordering::Relaxed);
 
         Ok(())
     }
 
     /// Rollback a failed migration
     pub fn rollback_migration(&self, error_epoch: Epoch) -> Result<()> {
-        let mut state = self.migration_state.lock()
+        let mut state = self
+            .migration_state
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
 
         match *state {
@@ -498,7 +553,9 @@ impl MvccCoordinator {
 
     /// Reset migration state back to idle
     pub fn reset_migration(&self) -> Result<()> {
-        let mut state = self.migration_state.lock()
+        let mut state = self
+            .migration_state
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
         *state = MigrationState::Idle;
         Ok(())
@@ -506,7 +563,9 @@ impl MvccCoordinator {
 
     /// Get current migration state
     pub fn get_migration_state(&self) -> Result<MigrationState> {
-        let state = self.migration_state.lock()
+        let state = self
+            .migration_state
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
         Ok(*state)
     }
@@ -518,7 +577,8 @@ impl MvccCoordinator {
         if !self.invariants.check_visibility(read_epoch, write_epoch) {
             return Err(anyhow::anyhow!(
                 "Visibility invariant violation: read epoch {} cannot see write epoch {}",
-                read_epoch.0, write_epoch.0
+                read_epoch.0,
+                write_epoch.0
             ));
         }
         Ok(())
@@ -551,7 +611,9 @@ impl MvccCoordinator {
         self.invariants.begin_transaction();
 
         // Get epoch from mode coordinator
-        let coordinators = self.mode_coordinators.lock()
+        let coordinators = self
+            .mode_coordinators
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
 
         let epoch = if let Some(coordinator) = coordinators.get(&mode) {
@@ -573,7 +635,9 @@ impl MvccCoordinator {
         self.validate_commit(epoch)?;
 
         // Commit via mode coordinator
-        let coordinators = self.mode_coordinators.lock()
+        let coordinators = self
+            .mode_coordinators
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
 
         if let Some(coordinator) = coordinators.get(&mode) {
@@ -588,11 +652,14 @@ impl MvccCoordinator {
 
     /// Perform epoch-based garbage collection across all modes
     pub fn gc_epoch(&self, min_epoch: Epoch) -> Result<()> {
-        let coordinators = self.mode_coordinators.lock()
+        let coordinators = self
+            .mode_coordinators
+            .lock()
             .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
 
         for (mode, coordinator) in coordinators.iter() {
-            coordinator.gc_epoch(min_epoch)
+            coordinator
+                .gc_epoch(min_epoch)
                 .map_err(|e| anyhow::anyhow!("GC failed for mode {:?}: {}", mode, e))?;
         }
 
@@ -610,10 +677,10 @@ impl MvccCoordinator {
 pub struct CoordinatorStats {
     /// How many transactions have been coordinated
     pub transactions_coordinated: AtomicU64,
-    
+
     /// How many queries were routed to each mode
     pub mode_distribution: Mutex<HashMap<MvccMode, u64>>,
-    
+
     /// Global GC operations performed
     pub gc_operations: AtomicU64,
 }
@@ -626,29 +693,30 @@ impl CoordinatorStats {
         distribution.insert(MvccMode::ReadCopyUpdate, 0);
         distribution.insert(MvccMode::LogTemporal, 0);
         distribution.insert(MvccMode::SpatialCRDT, 0);
-        
+
         Self {
             transactions_coordinated: AtomicU64::new(0),
             mode_distribution: Mutex::new(distribution),
             gc_operations: AtomicU64::new(0),
         }
     }
-    
+
     pub fn record_mode_selection(&self, mode: MvccMode) {
         if let Ok(mut dist) = self.mode_distribution.lock() {
             let count = dist.entry(mode).or_insert(0);
             *count += 1;
         }
     }
-    
+
     pub fn record_transaction(&self) {
-        self.transactions_coordinated.fetch_add(1, Ordering::Relaxed);
+        self.transactions_coordinated
+            .fetch_add(1, Ordering::Relaxed);
     }
-    
+
     pub fn record_gc_operation(&self) {
         self.gc_operations.fetch_add(1, Ordering::Relaxed);
     }
-    
+
     pub fn get_mode_distribution(&self) -> HashMap<MvccMode, u64> {
         if let Ok(dist) = self.mode_distribution.lock() {
             dist.clone()
@@ -680,29 +748,35 @@ mod tests {
 
         // Test spatial query selection
         let spatial_char = QueryCharacteristics::Spatial {
-            radius: 5.0,  // Within spatial radius threshold
+            radius: 5.0, // Within spatial radius threshold
             center: Vec3::new(0.0, 0.0, 0.0),
         };
         assert_eq!(policy.determine_mode(&spatial_char), MvccMode::AnchorDelta);
 
         // Test temporal query selection
         let temporal_char = QueryCharacteristics::Temporal {
-            timeframe: 2000000,  // Above temporal window threshold
+            timeframe: 2000000, // Above temporal window threshold
             start_epoch: Epoch::new(0),
         };
         assert_eq!(policy.determine_mode(&temporal_char), MvccMode::LogTemporal);
 
         // Test high frequency query selection
         let high_freq_char = QueryCharacteristics::HighFrequency {
-            access_rate: 2000,  // Above hot threshold
+            access_rate: 2000, // Above hot threshold
         };
-        assert_eq!(policy.determine_mode(&high_freq_char), MvccMode::AnchorDelta);
+        assert_eq!(
+            policy.determine_mode(&high_freq_char),
+            MvccMode::AnchorDelta
+        );
 
         // Test low frequency query selection
         let low_freq_char = QueryCharacteristics::LowFrequency {
-            access_rate: 0,  // Below cold threshold
+            access_rate: 0, // Below cold threshold
         };
-        assert_eq!(policy.determine_mode(&low_freq_char), MvccMode::ReadCopyUpdate);
+        assert_eq!(
+            policy.determine_mode(&low_freq_char),
+            MvccMode::ReadCopyUpdate
+        );
 
         // Test distributed query selection
         let dist_char = QueryCharacteristics::Distributed {
@@ -747,8 +821,8 @@ mod tests {
         let policy = MigrationPolicy::new();
 
         let last_migration = Epoch::new(1000);
-        let too_soon = Epoch::new(1050);  // Only 50 epochs later
-        let valid = Epoch::new(1150);     // 150 epochs later
+        let too_soon = Epoch::new(1050); // Only 50 epochs later
+        let valid = Epoch::new(1150); // 150 epochs later
 
         assert!(!policy.validate_migration_timing(last_migration, too_soon));
         assert!(policy.validate_migration_timing(last_migration, valid));
@@ -789,8 +863,8 @@ mod tests {
         let invariants = GlobalInvariants::new();
 
         let write_epoch = Epoch::new(100);
-        let read_epoch_valid = Epoch::new(150);    // Read after write
-        let read_epoch_invalid = Epoch::new(50);   // Read before write
+        let read_epoch_valid = Epoch::new(150); // Read after write
+        let read_epoch_invalid = Epoch::new(50); // Read before write
 
         assert!(invariants.check_visibility(read_epoch_valid, write_epoch));
         assert!(!invariants.check_visibility(read_epoch_invalid, write_epoch));
@@ -802,7 +876,7 @@ mod tests {
 
         let epoch1 = Epoch::new(100);
         let epoch2 = Epoch::new(200);
-        let epoch3 = Epoch::new(150);  // Out of order
+        let epoch3 = Epoch::new(150); // Out of order
 
         // First commit should succeed
         assert!(invariants.check_monotonicity(epoch1));

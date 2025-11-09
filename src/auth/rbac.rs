@@ -9,7 +9,7 @@
 // Permission Format: "resource:action"
 // Examples: "users:create", "nodes:read", "edges:delete", "*:*" (admin)
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -36,7 +36,10 @@ impl Permission {
     pub fn from_str(perm: &str) -> Result<Self> {
         let parts: Vec<&str> = perm.split(':').collect();
         if parts.len() != 2 {
-            anyhow::bail!("Invalid permission format. Expected 'resource:action', got '{}'", perm);
+            anyhow::bail!(
+                "Invalid permission format. Expected 'resource:action', got '{}'",
+                perm
+            );
         }
 
         Ok(Self {
@@ -270,10 +273,7 @@ impl RbacEngine {
     pub async fn get_user_permissions_async(&self, user_id: u64) -> Result<Vec<Permission>> {
         let user_role_names = {
             let user_roles = self.user_roles.read().await;
-            user_roles
-                .get(&user_id)
-                .cloned()
-                .unwrap_or_default()
+            user_roles.get(&user_id).cloned().unwrap_or_default()
         };
 
         let roles_lock = self.roles.read().await;
@@ -308,7 +308,12 @@ impl RbacEngine {
     }
 
     /// Check if user has specific permission (async version)
-    pub async fn check_permission_async(&self, user_id: u64, resource: &str, action: &str) -> Result<bool> {
+    pub async fn check_permission_async(
+        &self,
+        user_id: u64,
+        resource: &str,
+        action: &str,
+    ) -> Result<bool> {
         let required_permission = Permission::new(resource, action);
         let user_permissions = self.get_user_permissions_async(user_id).await?;
 
@@ -411,7 +416,9 @@ mod tests {
 
         let retrieved = engine.get_role("moderator").await.unwrap();
         assert_eq!(retrieved.name, "moderator");
-        assert!(retrieved.permissions.contains(&Permission::from_str("content:delete").unwrap()));
+        assert!(retrieved
+            .permissions
+            .contains(&Permission::from_str("content:delete").unwrap()));
     }
 
     #[tokio::test]
@@ -425,7 +432,9 @@ mod tests {
 
         // Check user role exists
         let user = engine.get_role("user").await.unwrap();
-        assert!(user.permissions.contains(&Permission::from_str("nodes:read").unwrap()));
+        assert!(user
+            .permissions
+            .contains(&Permission::from_str("nodes:read").unwrap()));
     }
 
     #[tokio::test]
@@ -450,19 +459,37 @@ mod tests {
         engine.assign_role_to_user_async(1, "admin").await.unwrap();
 
         // Admin should have all permissions
-        assert!(engine.check_permission_async(1, "users", "create").await.unwrap());
-        assert!(engine.check_permission_async(1, "anything", "anything").await.unwrap());
+        assert!(engine
+            .check_permission_async(1, "users", "create")
+            .await
+            .unwrap());
+        assert!(engine
+            .check_permission_async(1, "anything", "anything")
+            .await
+            .unwrap());
 
         // Assign user role to different user
         engine.assign_role_to_user_async(2, "user").await.unwrap();
 
         // User should have read permissions
-        assert!(engine.check_permission_async(2, "nodes", "read").await.unwrap());
-        assert!(engine.check_permission_async(2, "edges", "read").await.unwrap());
+        assert!(engine
+            .check_permission_async(2, "nodes", "read")
+            .await
+            .unwrap());
+        assert!(engine
+            .check_permission_async(2, "edges", "read")
+            .await
+            .unwrap());
 
         // User should NOT have write permissions
-        assert!(!engine.check_permission_async(2, "nodes", "create").await.unwrap());
-        assert!(!engine.check_permission_async(2, "edges", "delete").await.unwrap());
+        assert!(!engine
+            .check_permission_async(2, "nodes", "create")
+            .await
+            .unwrap());
+        assert!(!engine
+            .check_permission_async(2, "edges", "delete")
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
@@ -486,10 +513,16 @@ mod tests {
         engine.init_default_roles().await.unwrap();
 
         engine.assign_role_to_user_async(1, "admin").await.unwrap();
-        assert!(engine.check_permission_async(1, "users", "delete").await.unwrap());
+        assert!(engine
+            .check_permission_async(1, "users", "delete")
+            .await
+            .unwrap());
 
         engine.remove_role_from_user(1, "admin").await.unwrap();
-        assert!(!engine.check_permission_async(1, "users", "delete").await.unwrap());
+        assert!(!engine
+            .check_permission_async(1, "users", "delete")
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
@@ -508,14 +541,27 @@ mod tests {
         ];
 
         for (resource, action) in permissions_to_check {
-            let has_perm = engine.check_permission_async(1, resource, action).await.unwrap();
+            let has_perm = engine
+                .check_permission_async(1, resource, action)
+                .await
+                .unwrap();
             // Editor has read/create/update permissions for nodes and edges
-            assert!(has_perm, "Editor should have {} permission on {}", action, resource);
+            assert!(
+                has_perm,
+                "Editor should have {} permission on {}",
+                action, resource
+            );
         }
 
         // Check permissions editor should NOT have
-        assert!(!engine.check_permission_async(1, "users", "create").await.unwrap());
-        assert!(!engine.check_permission_async(1, "system", "admin").await.unwrap());
+        assert!(!engine
+            .check_permission_async(1, "users", "create")
+            .await
+            .unwrap());
+        assert!(!engine
+            .check_permission_async(1, "system", "admin")
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
@@ -558,7 +604,10 @@ mod tests {
             .map(|_| {
                 let engine = engine.clone();
                 tokio::spawn(async move {
-                    engine.check_permission_async(1, "users", "create").await.unwrap()
+                    engine
+                        .check_permission_async(1, "users", "create")
+                        .await
+                        .unwrap()
                 })
             })
             .collect();

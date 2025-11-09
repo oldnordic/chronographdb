@@ -4,8 +4,8 @@
 
 #![allow(unused)]
 
-use std::io::{self, Write};
 use clap::{Parser, Subcommand};
+use std::io::{self, Write};
 
 #[derive(Parser)]
 #[command(name = "geographdb")]
@@ -42,11 +42,11 @@ enum Commands {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    
+
     match cli.command {
         Commands::Benchmark | Commands::Demo => {
             run_benchmark_example()?;
-        },
+        }
         Commands::Info => {
             println!("GeoGraphDB - 3D-Native Graph Database");
             println!("Version: 0.1.0");
@@ -61,12 +61,16 @@ fn main() -> anyhow::Result<()> {
             println!("  - Formal verification with Kani, Dafny, Lean");
             println!("  - Lock-free concurrent operations");
             println!("  - Spatial-graph duality with Morton ordering");
-        },
-        Commands::Import { nodes, edges, db_path } => {
+        }
+        Commands::Import {
+            nodes,
+            edges,
+            db_path,
+        } => {
             run_import(&nodes, edges.as_deref(), &db_path)?;
-        },
+        }
     }
-    
+
     Ok(())
 }
 

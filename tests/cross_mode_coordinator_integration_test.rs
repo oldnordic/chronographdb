@@ -4,18 +4,18 @@
 //! MVCC modes. Since individual modes don't yet implement MvccModeCoordinator trait,
 //! these tests use mock coordinators to validate orchestration logic.
 
+use anyhow::Result;
 use geographdb_prototype::acceleration::mvcc_coordinator::{
-    MvccCoordinator, MvccMode, QueryCharacteristics, PlacementPolicy,
-    MvccModeCoordinator, ModeSnapshot, GlobalInvariants,
+    GlobalInvariants, ModeSnapshot, MvccCoordinator, MvccMode, MvccModeCoordinator,
+    PlacementPolicy, QueryCharacteristics,
 };
 use geographdb_prototype::concurrency::epoch::{Epoch, EpochManager};
 use geographdb_prototype::storage::data_structures::NodeRec;
 use geographdb_prototype::storage::manager::StorageManager;
+use glam::Vec3;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::collections::HashMap;
-use anyhow::Result;
-use glam::Vec3;
 
 /// Mock mode coordinator for testing orchestration logic
 struct MockModeCoordinator {
@@ -78,13 +78,16 @@ impl ModeSnapshot for MockSnapshot {
             flags: 0,
             begin_ts: self.epoch.0,
             end_ts: u64::MAX,
-            tx_id: 0,              // Added for Task 38
-            visibility: 1,         // VERSION_COMMITTED
-            _padding: [0; 7],      // Added for alignment
+            tx_id: 0,         // Added for Task 38
+            visibility: 1,    // VERSION_COMMITTED
+            _padding: [0; 7], // Added for alignment
         })
     }
 
-    fn read_edges(&self, _node: &NodeRec) -> Result<Vec<geographdb_prototype::storage::data_structures::EdgeRec>> {
+    fn read_edges(
+        &self,
+        _node: &NodeRec,
+    ) -> Result<Vec<geographdb_prototype::storage::data_structures::EdgeRec>> {
         // Mock implementation - returns empty edges
         Ok(Vec::new())
     }
@@ -131,7 +134,10 @@ impl MvccModeCoordinator for MockModeCoordinator {
 }
 
 /// Helper to create coordinator with mock mode coordinators
-fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMode, Arc<MockModeCoordinator>>) {
+fn create_test_coordinator_with_mocks() -> (
+    Arc<MvccCoordinator>,
+    HashMap<MvccMode, Arc<MockModeCoordinator>>,
+) {
     use std::collections::HashMap;
     use std::env;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -149,13 +155,16 @@ fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMo
 
     // StorageManager::open() requires 5 arguments (base_path + 4 file sizes)
     let initial_size = 4096;
-    let storage = Arc::new(StorageManager::open(
-        &base_path,
-        initial_size,
-        initial_size,
-        initial_size,
-        initial_size,
-    ).unwrap());
+    let storage = Arc::new(
+        StorageManager::open(
+            &base_path,
+            initial_size,
+            initial_size,
+            initial_size,
+            initial_size,
+        )
+        .unwrap(),
+    );
 
     // MvccCoordinator::new() only takes storage argument
     let coordinator = Arc::new(MvccCoordinator::new(storage).unwrap());
@@ -173,8 +182,11 @@ fn create_test_coordinator_with_mocks() -> (Arc<MvccCoordinator>, HashMap<MvccMo
         MvccMode::LogTemporal,
         MvccMode::SpatialCRDT,
     ] {
-        let mock = Arc::new(MockModeCoordinator::new_with_shared_epoch(mode, shared_epoch.clone()));
-        coordinator.register_mode(mode, mock.clone()).unwrap();  // Unwrap the Result
+        let mock = Arc::new(MockModeCoordinator::new_with_shared_epoch(
+            mode,
+            shared_epoch.clone(),
+        ));
+        coordinator.register_mode(mode, mock.clone()).unwrap(); // Unwrap the Result
         mocks.insert(mode, mock);
     }
 
@@ -188,12 +200,16 @@ fn test_coordinator_mode_selection_spatial() {
     let (coordinator, _mocks) = create_test_coordinator_with_mocks();
 
     let characteristics = QueryCharacteristics::Spatial {
-        radius: 5.0,  // Small radius -> local query
+        radius: 5.0, // Small radius -> local query
         center: Vec3::new(0.0, 0.0, 0.0),
     };
 
     let mode = coordinator.select_mode(&characteristics);
-    assert_eq!(mode, MvccMode::AnchorDelta, "Local spatial queries should use AnchorDelta");
+    assert_eq!(
+        mode,
+        MvccMode::AnchorDelta,
+        "Local spatial queries should use AnchorDelta"
+    );
 }
 
 #[test]
@@ -203,12 +219,16 @@ fn test_coordinator_mode_selection_temporal() {
     let (coordinator, _mocks) = create_test_coordinator_with_mocks();
 
     let characteristics = QueryCharacteristics::Temporal {
-        timeframe: 2000000,  // Large timeframe -> LSTS
+        timeframe: 2000000, // Large timeframe -> LSTS
         start_epoch: Epoch::new(1),
     };
 
     let mode = coordinator.select_mode(&characteristics);
-    assert_eq!(mode, MvccMode::LogTemporal, "Long-term temporal queries should use LogTemporal");
+    assert_eq!(
+        mode,
+        MvccMode::LogTemporal,
+        "Long-term temporal queries should use LogTemporal"
+    );
 }
 
 #[test]
@@ -218,11 +238,19 @@ fn test_coordinator_mode_selection_distributed() {
     let (coordinator, _mocks) = create_test_coordinator_with_mocks();
 
     let characteristics = QueryCharacteristics::Distributed {
-        replicas: vec!["replica1".to_string(), "replica2".to_string(), "replica3".to_string()],
+        replicas: vec![
+            "replica1".to_string(),
+            "replica2".to_string(),
+            "replica3".to_string(),
+        ],
     };
 
     let mode = coordinator.select_mode(&characteristics);
-    assert_eq!(mode, MvccMode::SpatialCRDT, "Distributed queries should use SpatialCRDT");
+    assert_eq!(
+        mode,
+        MvccMode::SpatialCRDT,
+        "Distributed queries should use SpatialCRDT"
+    );
 }
 
 #[test]
@@ -245,7 +273,11 @@ fn test_coordinator_begin_commit_cycle() {
 
     // Verify mock coordinator recorded the commit
     let anchor_delta_mock = mocks.get(&MvccMode::AnchorDelta).unwrap();
-    assert_eq!(anchor_delta_mock.committed_count(), 1, "AnchorDelta should have 1 commit");
+    assert_eq!(
+        anchor_delta_mock.committed_count(),
+        1,
+        "AnchorDelta should have 1 commit"
+    );
 }
 
 #[test]
@@ -260,7 +292,9 @@ fn test_coordinator_cross_mode_transactions() {
         center: Vec3::new(0.0, 0.0, 0.0),
     };
     let epoch1 = coordinator.begin_tx(&spatial_char).unwrap();
-    coordinator.commit_tx(epoch1, MvccMode::AnchorDelta).unwrap();
+    coordinator
+        .commit_tx(epoch1, MvccMode::AnchorDelta)
+        .unwrap();
 
     // Transaction 2: Temporal (LogTemporal)
     let temporal_char = QueryCharacteristics::Temporal {
@@ -268,19 +302,36 @@ fn test_coordinator_cross_mode_transactions() {
         start_epoch: Epoch::new(1),
     };
     let epoch2 = coordinator.begin_tx(&temporal_char).unwrap();
-    coordinator.commit_tx(epoch2, MvccMode::LogTemporal).unwrap();
+    coordinator
+        .commit_tx(epoch2, MvccMode::LogTemporal)
+        .unwrap();
 
     // Transaction 3: Distributed (SpatialCRDT)
     let distributed_char = QueryCharacteristics::Distributed {
-        replicas: vec!["replica1".to_string(), "replica2".to_string(), "replica3".to_string()],
+        replicas: vec![
+            "replica1".to_string(),
+            "replica2".to_string(),
+            "replica3".to_string(),
+        ],
     };
     let epoch3 = coordinator.begin_tx(&distributed_char).unwrap();
-    coordinator.commit_tx(epoch3, MvccMode::SpatialCRDT).unwrap();
+    coordinator
+        .commit_tx(epoch3, MvccMode::SpatialCRDT)
+        .unwrap();
 
     // Verify each mode recorded its commit
-    assert_eq!(mocks.get(&MvccMode::AnchorDelta).unwrap().committed_count(), 1);
-    assert_eq!(mocks.get(&MvccMode::LogTemporal).unwrap().committed_count(), 1);
-    assert_eq!(mocks.get(&MvccMode::SpatialCRDT).unwrap().committed_count(), 1);
+    assert_eq!(
+        mocks.get(&MvccMode::AnchorDelta).unwrap().committed_count(),
+        1
+    );
+    assert_eq!(
+        mocks.get(&MvccMode::LogTemporal).unwrap().committed_count(),
+        1
+    );
+    assert_eq!(
+        mocks.get(&MvccMode::SpatialCRDT).unwrap().committed_count(),
+        1
+    );
 
     println!("Cross-mode transactions completed successfully");
 }
@@ -297,7 +348,12 @@ fn test_coordinator_gc_across_modes() {
 
     // Verify all modes received GC call
     for (mode, mock) in mocks.iter() {
-        assert_eq!(mock.gc_call_count(), 1, "Mode {:?} should have received 1 GC call", mode);
+        assert_eq!(
+            mock.gc_call_count(),
+            1,
+            "Mode {:?} should have received 1 GC call",
+            mode
+        );
     }
 
     println!("GC coordinated across all 5 modes");
@@ -315,7 +371,9 @@ fn test_coordinator_monotonicity_enforcement() {
         center: Vec3::new(0.0, 0.0, 0.0),
     };
     let epoch1 = coordinator.begin_tx(&char1).unwrap();
-    coordinator.commit_tx(epoch1, MvccMode::AnchorDelta).unwrap();
+    coordinator
+        .commit_tx(epoch1, MvccMode::AnchorDelta)
+        .unwrap();
 
     // Start and commit transaction 2 with higher epoch
     let char2 = QueryCharacteristics::Spatial {
@@ -325,9 +383,14 @@ fn test_coordinator_monotonicity_enforcement() {
     let epoch2 = coordinator.begin_tx(&char2).unwrap();
     assert!(epoch2.0 > epoch1.0, "Epoch should increase monotonically");
 
-    coordinator.commit_tx(epoch2, MvccMode::AnchorDelta).unwrap();
+    coordinator
+        .commit_tx(epoch2, MvccMode::AnchorDelta)
+        .unwrap();
 
-    println!("Monotonicity enforced: epoch1={}, epoch2={}", epoch1.0, epoch2.0);
+    println!(
+        "Monotonicity enforced: epoch1={}, epoch2={}",
+        epoch1.0, epoch2.0
+    );
 }
 
 #[test]
@@ -356,11 +419,15 @@ fn test_coordinator_active_transaction_tracking() {
     assert_eq!(coordinator.active_transaction_count(), 2);
 
     // Commit transaction 1
-    coordinator.commit_tx(epoch1, MvccMode::AnchorDelta).unwrap();
+    coordinator
+        .commit_tx(epoch1, MvccMode::AnchorDelta)
+        .unwrap();
     assert_eq!(coordinator.active_transaction_count(), 1);
 
     // Commit transaction 2
-    coordinator.commit_tx(epoch2, MvccMode::LogTemporal).unwrap();
+    coordinator
+        .commit_tx(epoch2, MvccMode::LogTemporal)
+        .unwrap();
     assert_eq!(coordinator.active_transaction_count(), 0);
 
     println!("Transaction tracking: 0 -> 1 -> 2 -> 1 -> 0");
@@ -386,10 +453,28 @@ fn test_coordinator_statistics_tracking() {
     coordinator.gc_epoch(Epoch::new(10)).unwrap();
 
     let stats = coordinator.stats();
-    assert_eq!(stats.transactions_coordinated.load(std::sync::atomic::Ordering::Relaxed), 5, "Should track 5 transactions");
-    assert_eq!(stats.gc_operations.load(std::sync::atomic::Ordering::Relaxed), 1, "Should track 1 GC operation");
+    assert_eq!(
+        stats
+            .transactions_coordinated
+            .load(std::sync::atomic::Ordering::Relaxed),
+        5,
+        "Should track 5 transactions"
+    );
+    assert_eq!(
+        stats
+            .gc_operations
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "Should track 1 GC operation"
+    );
 
-    println!("Stats: {} transactions, {} GC operations",
-             stats.transactions_coordinated.load(std::sync::atomic::Ordering::Relaxed),
-             stats.gc_operations.load(std::sync::atomic::Ordering::Relaxed));
+    println!(
+        "Stats: {} transactions, {} GC operations",
+        stats
+            .transactions_coordinated
+            .load(std::sync::atomic::Ordering::Relaxed),
+        stats
+            .gc_operations
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
 }

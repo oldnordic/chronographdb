@@ -8,13 +8,15 @@
 //!
 //! TDD RED Phase: These tests will fail until RecoveryAnalyzer is implemented.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, TransactionState, AnalysisResult};
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::recovery::{
+    AnalysisResult, RecoveryAnalyzer, TransactionState,
+};
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_recovery_analysis_{}", test_name));
@@ -26,8 +28,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 4096)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 4096).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -36,7 +39,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -87,9 +92,15 @@ fn test_empty_wal_analysis() {
     let (_epoch_manager, storage, _test_dir) = setup_test_environment("empty_wal");
     let analyzer = RecoveryAnalyzer::new(Arc::clone(&storage));
 
-    let result = analyzer.analyze().expect("Empty WAL analysis should succeed");
+    let result = analyzer
+        .analyze()
+        .expect("Empty WAL analysis should succeed");
 
-    assert_eq!(result.transaction_table.len(), 0, "Empty WAL should have no transactions");
+    assert_eq!(
+        result.transaction_table.len(),
+        0,
+        "Empty WAL should have no transactions"
+    );
     assert_eq!(result.committed_count, 0, "No committed transactions");
     assert_eq!(result.aborted_count, 0, "No aborted transactions");
     assert_eq!(result.active_count, 0, "No active transactions");
@@ -104,7 +115,9 @@ fn test_single_committed_transaction_analysis() {
     // Create and commit a transaction
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -120,16 +133,31 @@ fn test_single_committed_transaction_analysis() {
     let result = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find one committed transaction
-    assert_eq!(result.transaction_table.len(), 1, "Should have 1 transaction");
-    assert_eq!(result.committed_count, 1, "Should have 1 committed transaction");
-    assert_eq!(result.aborted_count, 0, "Should have 0 aborted transactions");
+    assert_eq!(
+        result.transaction_table.len(),
+        1,
+        "Should have 1 transaction"
+    );
+    assert_eq!(
+        result.committed_count, 1,
+        "Should have 1 committed transaction"
+    );
+    assert_eq!(
+        result.aborted_count, 0,
+        "Should have 0 aborted transactions"
+    );
     assert_eq!(result.active_count, 0, "Should have 0 active transactions");
 
     // Verify transaction state
-    let tx_state = result.transaction_table.get(&tx_id)
+    let tx_state = result
+        .transaction_table
+        .get(&tx_id)
         .expect("Transaction should be in table");
-    assert!(matches!(tx_state, TransactionState::Committed),
-        "Transaction should be Committed, got {:?}", tx_state);
+    assert!(
+        matches!(tx_state, TransactionState::Committed),
+        "Transaction should be Committed, got {:?}",
+        tx_state
+    );
 }
 
 #[test]
@@ -141,7 +169,9 @@ fn test_single_aborted_transaction_analysis() {
     // Create and abort a transaction
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -157,16 +187,28 @@ fn test_single_aborted_transaction_analysis() {
     let result = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find one aborted transaction
-    assert_eq!(result.transaction_table.len(), 1, "Should have 1 transaction");
-    assert_eq!(result.committed_count, 0, "Should have 0 committed transactions");
+    assert_eq!(
+        result.transaction_table.len(),
+        1,
+        "Should have 1 transaction"
+    );
+    assert_eq!(
+        result.committed_count, 0,
+        "Should have 0 committed transactions"
+    );
     assert_eq!(result.aborted_count, 1, "Should have 1 aborted transaction");
     assert_eq!(result.active_count, 0, "Should have 0 active transactions");
 
     // Verify transaction state
-    let tx_state = result.transaction_table.get(&tx_id)
+    let tx_state = result
+        .transaction_table
+        .get(&tx_id)
         .expect("Transaction should be in table");
-    assert!(matches!(tx_state, TransactionState::Aborted),
-        "Transaction should be Aborted, got {:?}", tx_state);
+    assert!(
+        matches!(tx_state, TransactionState::Aborted),
+        "Transaction should be Aborted, got {:?}",
+        tx_state
+    );
 }
 
 #[test]
@@ -178,7 +220,9 @@ fn test_partial_transaction_analysis() {
     // Create a transaction but don't commit/abort (simulate crash)
     let tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -198,16 +242,34 @@ fn test_partial_transaction_analysis() {
     let result = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find one active/partial transaction
-    assert_eq!(result.transaction_table.len(), 1, "Should have 1 transaction");
-    assert_eq!(result.committed_count, 0, "Should have 0 committed transactions");
-    assert_eq!(result.aborted_count, 0, "Should have 0 aborted transactions");
-    assert_eq!(result.active_count, 1, "Should have 1 active/partial transaction");
+    assert_eq!(
+        result.transaction_table.len(),
+        1,
+        "Should have 1 transaction"
+    );
+    assert_eq!(
+        result.committed_count, 0,
+        "Should have 0 committed transactions"
+    );
+    assert_eq!(
+        result.aborted_count, 0,
+        "Should have 0 aborted transactions"
+    );
+    assert_eq!(
+        result.active_count, 1,
+        "Should have 1 active/partial transaction"
+    );
 
     // Verify transaction state is Active (needs to be rolled back)
-    let tx_state = result.transaction_table.get(&tx_id)
+    let tx_state = result
+        .transaction_table
+        .get(&tx_id)
         .expect("Transaction should be in table");
-    assert!(matches!(tx_state, TransactionState::Active),
-        "Partial transaction should be Active, got {:?}", tx_state);
+    assert!(
+        matches!(tx_state, TransactionState::Active),
+        "Partial transaction should be Active, got {:?}",
+        tx_state
+    );
 }
 
 #[test]
@@ -223,7 +285,9 @@ fn test_multiple_transactions_mixed_states() {
 
     // Transaction 1: Committed
     let tx1_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(1, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -233,7 +297,9 @@ fn test_multiple_transactions_mixed_states() {
 
     // Transaction 2: Aborted
     let tx2_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(2, 15.0, 25.0, 35.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -243,7 +309,9 @@ fn test_multiple_transactions_mixed_states() {
 
     // Transaction 3: Partial (simulate crash)
     let tx3_id = {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(3, 20.0, 30.0, 40.0);
         tx.create_node(node).expect("Create should succeed");
         let tx_id = tx.get_transaction_id();
@@ -261,26 +329,39 @@ fn test_multiple_transactions_mixed_states() {
     let result = analyzer.analyze().expect("Analysis should succeed");
 
     // Should find all three transactions
-    assert_eq!(result.transaction_table.len(), 3, "Should have 3 transactions");
+    assert_eq!(
+        result.transaction_table.len(),
+        3,
+        "Should have 3 transactions"
+    );
     assert_eq!(result.committed_count, 1, "Should have 1 committed");
     assert_eq!(result.aborted_count, 1, "Should have 1 aborted");
     assert_eq!(result.active_count, 1, "Should have 1 active");
 
     // Verify each transaction's state
-    assert!(matches!(
-        result.transaction_table.get(&tx1_id).unwrap(),
-        TransactionState::Committed
-    ), "Tx1 should be Committed");
+    assert!(
+        matches!(
+            result.transaction_table.get(&tx1_id).unwrap(),
+            TransactionState::Committed
+        ),
+        "Tx1 should be Committed"
+    );
 
-    assert!(matches!(
-        result.transaction_table.get(&tx2_id).unwrap(),
-        TransactionState::Aborted
-    ), "Tx2 should be Aborted");
+    assert!(
+        matches!(
+            result.transaction_table.get(&tx2_id).unwrap(),
+            TransactionState::Aborted
+        ),
+        "Tx2 should be Aborted"
+    );
 
-    assert!(matches!(
-        result.transaction_table.get(&tx3_id).unwrap(),
-        TransactionState::Active
-    ), "Tx3 should be Active (partial)");
+    assert!(
+        matches!(
+            result.transaction_table.get(&tx3_id).unwrap(),
+            TransactionState::Active
+        ),
+        "Tx3 should be Active (partial)"
+    );
 }
 
 #[test]
@@ -293,7 +374,9 @@ fn test_lsn_tracking_during_analysis() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     for i in 0..5 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(i, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -306,10 +389,16 @@ fn test_lsn_tracking_during_analysis() {
     let result = analyzer.analyze().expect("Analysis should succeed");
 
     // Last LSN should be > 0 (multiple entries written)
-    assert!(result.last_lsn > 0, "Last LSN should be set after processing entries");
+    assert!(
+        result.last_lsn > 0,
+        "Last LSN should be set after processing entries"
+    );
 
     // Should have found all 5 committed transactions
-    assert_eq!(result.committed_count, 5, "Should have 5 committed transactions");
+    assert_eq!(
+        result.committed_count, 5,
+        "Should have 5 committed transactions"
+    );
 }
 
 #[test]
@@ -345,10 +434,12 @@ fn test_concurrent_transactions_interleaved() {
     let tx2_id = tx2.get_transaction_id();
 
     // Tx1 operation
-    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
+    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Tx1 create");
 
     // Tx2 operation
-    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0)).expect("Tx2 create");
+    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
+        .expect("Tx2 create");
 
     // Commit Tx2 first
     tx2.commit().expect("Tx2 commit");

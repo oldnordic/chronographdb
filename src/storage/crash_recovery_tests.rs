@@ -9,13 +9,15 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::storage::data_structures::{NodeRec, EdgeRec, WAL_ENTRY_NODE_CREATE};
-    use crate::storage::wal::{Wal, WalBuilder, create_node_entry, create_edge_entry, delete_node_entry};
-    use tempfile::TempDir;
+    use crate::storage::data_structures::{EdgeRec, NodeRec, WAL_ENTRY_NODE_CREATE};
+    use crate::storage::wal::{
+        create_edge_entry, create_node_entry, delete_node_entry, Wal, WalBuilder,
+    };
     use std::fs::{File, OpenOptions};
-    use std::io::{Write, Seek, SeekFrom};
+    use std::io::{Seek, SeekFrom, Write};
     use std::sync::Arc;
     use std::thread;
+    use tempfile::TempDir;
 
     fn create_test_node(id: u64) -> NodeRec {
         NodeRec {
@@ -164,10 +166,7 @@ mod tests {
 
         // Phase 2: Corrupt an entry in the middle
         {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .open(&wal_path)
-                .unwrap();
+            let mut file = OpenOptions::new().write(true).open(&wal_path).unwrap();
 
             // Seek past header and corrupt 10th entry
             let header_size = std::mem::size_of::<crate::storage::wal::WalFileHeader>();

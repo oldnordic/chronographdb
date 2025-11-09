@@ -16,13 +16,17 @@
 //! - Data integrity with concurrent operations
 //! - No cross-contamination between transactions
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState};
 use geographdb_prototype::concurrency::epoch::EpochManager;
+use geographdb_prototype::concurrency::recovery::{
+    RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState,
+};
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
+use geographdb_prototype::storage::data_structures::{
+    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+};
 use geographdb_prototype::storage::manager::StorageManager;
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED, VERSION_COMMITTED};
-use std::sync::Arc;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_concurrent_crash_{}", test_name));
@@ -34,8 +38,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 8192)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 8192).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -44,7 +49,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -100,12 +107,14 @@ fn test_two_transactions_one_commits() {
     // Start Tx1
     let mut tx1 = tx_manager.begin_transaction().expect("Begin Tx1");
     let tx1_id = tx1.get_transaction_id();
-    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
+    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Tx1 create");
 
     // Start Tx2 (concurrent)
     let mut tx2 = tx_manager.begin_transaction().expect("Begin Tx2");
     let tx2_id = tx2.get_transaction_id();
-    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0)).expect("Tx2 create");
+    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
+        .expect("Tx2 create");
 
     // Tx1 commits successfully
     tx1.commit().expect("Tx1 commit");
@@ -120,15 +129,21 @@ fn test_two_transactions_one_commits() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     // Verify transaction states
-    assert!(matches!(
-        analysis.transaction_table.get(&tx1_id),
-        Some(TransactionState::Committed)
-    ), "Tx1 should be Committed");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx1_id),
+            Some(TransactionState::Committed)
+        ),
+        "Tx1 should be Committed"
+    );
 
-    assert!(matches!(
-        analysis.transaction_table.get(&tx2_id),
-        Some(TransactionState::Active)
-    ), "Tx2 should be Active (uncommitted)");
+    assert!(
+        matches!(
+            analysis.transaction_table.get(&tx2_id),
+            Some(TransactionState::Active)
+        ),
+        "Tx2 should be Active (uncommitted)"
+    );
 
     // Run redo and undo
     let redo = RecoveryRedo::new(Arc::clone(&storage));
@@ -140,12 +155,19 @@ fn test_two_transactions_one_commits() {
     assert_eq!(undo_result.transactions_undone, 1, "Should undo Tx2");
 
     // Verify final state
-    let node1 = storage.get_node_record(1).expect("Node 1 should exist (Tx1 committed)");
-    assert_eq!(node1.visibility, VERSION_COMMITTED, "Node 1 should be committed");
+    let node1 = storage
+        .get_node_record(1)
+        .expect("Node 1 should exist (Tx1 committed)");
+    assert_eq!(
+        node1.visibility, VERSION_COMMITTED,
+        "Node 1 should be committed"
+    );
 
     let node2_result = storage.get_node_record(2);
-    assert!(node2_result.is_err() || node2_result.unwrap().visibility == 0,
-        "Node 2 should not be visible (Tx2 rolled back)");
+    assert!(
+        node2_result.is_err() || node2_result.unwrap().visibility == 0,
+        "Node 2 should not be visible (Tx2 rolled back)"
+    );
 }
 
 //
@@ -173,7 +195,9 @@ fn test_ten_concurrent_commit_storm() {
     // Create 10 concurrent transactions with varied outcomes
     // Commit first 3, crash remaining 7
     for i in 1..=10 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
 
@@ -200,16 +224,24 @@ fn test_ten_concurrent_commit_storm() {
 
     // Verify committed nodes (1-3) exist
     for i in 1..=3 {
-        let node = storage.get_node_record(i)
+        let node = storage
+            .get_node_record(i)
             .expect(&format!("Node {} should exist (committed)", i));
-        assert_eq!(node.visibility, VERSION_COMMITTED, "Node {} should be committed", i);
+        assert_eq!(
+            node.visibility, VERSION_COMMITTED,
+            "Node {} should be committed",
+            i
+        );
     }
 
     // Verify uncommitted nodes (4-10) do NOT exist
     for i in 4..=10 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "Node {} should not be visible (rolled back)", i);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "Node {} should not be visible (rolled back)",
+            i
+        );
     }
 }
 
@@ -240,7 +272,9 @@ fn test_interleaved_commits_and_aborts() {
 
     // Pattern: commit, crash, commit, crash, commit, crash
     for i in 1..=6 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
 
@@ -267,16 +301,24 @@ fn test_interleaved_commits_and_aborts() {
 
     // Verify committed nodes (1,3,5) exist
     for i in &[1, 3, 5] {
-        let node = storage.get_node_record(*i)
+        let node = storage
+            .get_node_record(*i)
             .expect(&format!("Node {} should exist (committed)", i));
-        assert_eq!(node.visibility, VERSION_COMMITTED, "Node {} should be committed", i);
+        assert_eq!(
+            node.visibility, VERSION_COMMITTED,
+            "Node {} should be committed",
+            i
+        );
     }
 
     // Verify uncommitted nodes (2,4,6) do NOT exist
     for i in &[2, 4, 6] {
         let node_result = storage.get_node_record(*i);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "Node {} should not be visible (rolled back)", i);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "Node {} should not be visible (rolled back)",
+            i
+        );
     }
 }
 
@@ -313,7 +355,7 @@ fn test_concurrent_multi_op_transactions() {
             tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
                 .expect("Tx2 create");
         }
-        std::mem::forget(tx);  // Crash
+        std::mem::forget(tx); // Crash
     }
 
     // Tx3: 3 operations, commit
@@ -337,19 +379,30 @@ fn test_concurrent_multi_op_transactions() {
 
     // Verify Tx1 nodes exist
     for i in 1..=3 {
-        assert!(storage.get_node_record(i).is_ok(), "Node {} should exist (Tx1)", i);
+        assert!(
+            storage.get_node_record(i).is_ok(),
+            "Node {} should exist (Tx1)",
+            i
+        );
     }
 
     // Verify Tx2 nodes do NOT exist (atomic rollback)
     for i in 11..=13 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "Node {} should not be visible (Tx2 rolled back)", i);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "Node {} should not be visible (Tx2 rolled back)",
+            i
+        );
     }
 
     // Verify Tx3 nodes exist
     for i in 21..=23 {
-        assert!(storage.get_node_record(i).is_ok(), "Node {} should exist (Tx3)", i);
+        assert!(
+            storage.get_node_record(i).is_ok(),
+            "Node {} should exist (Tx3)",
+            i
+        );
     }
 }
 
@@ -374,7 +427,9 @@ fn test_concurrent_stress_varied_outcomes() {
 
     // Create 20 concurrent transactions
     for i in 1..=20 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
 
@@ -394,21 +449,39 @@ fn test_concurrent_stress_varied_outcomes() {
     let (total_txs, committed, undone) = run_full_recovery(&storage);
 
     assert_eq!(total_txs, 20, "Should find 20 transactions");
-    assert_eq!(committed, committed_ids.len(), "Should commit {} transactions", committed_ids.len());
-    assert_eq!(undone, crashed_ids.len(), "Should undo {} transactions", crashed_ids.len());
+    assert_eq!(
+        committed,
+        committed_ids.len(),
+        "Should commit {} transactions",
+        committed_ids.len()
+    );
+    assert_eq!(
+        undone,
+        crashed_ids.len(),
+        "Should undo {} transactions",
+        crashed_ids.len()
+    );
 
     // Verify committed nodes exist
     for id in &committed_ids {
-        let node = storage.get_node_record(*id)
+        let node = storage
+            .get_node_record(*id)
             .expect(&format!("Node {} should exist (committed)", id));
-        assert_eq!(node.visibility, VERSION_COMMITTED, "Node {} should be committed", id);
+        assert_eq!(
+            node.visibility, VERSION_COMMITTED,
+            "Node {} should be committed",
+            id
+        );
     }
 
     // Verify crashed nodes do NOT exist
     for id in &crashed_ids {
         let node_result = storage.get_node_record(*id);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "Node {} should not be visible (rolled back)", id);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "Node {} should not be visible (rolled back)",
+            id
+        );
     }
 }
 
@@ -429,10 +502,12 @@ fn test_all_concurrent_transactions_crash() {
 
     // Create 5 concurrent transactions, all crash
     for i in 1..=5 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
-        std::mem::forget(tx);  // Crash
+        std::mem::forget(tx); // Crash
     }
 
     storage.sync_all().expect("Sync should succeed");
@@ -468,7 +543,9 @@ fn test_all_concurrent_transactions_commit() {
 
     // Create 5 concurrent transactions, all commit
     for i in 1..=5 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -485,8 +562,13 @@ fn test_all_concurrent_transactions_commit() {
 
     // Verify all nodes exist
     for i in 1..=5 {
-        let node = storage.get_node_record(i)
+        let node = storage
+            .get_node_record(i)
             .expect(&format!("Node {} should exist (committed)", i));
-        assert_eq!(node.visibility, VERSION_COMMITTED, "Node {} should be committed", i);
+        assert_eq!(
+            node.visibility, VERSION_COMMITTED,
+            "Node {} should be committed",
+            i
+        );
     }
 }

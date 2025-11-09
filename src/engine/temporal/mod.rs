@@ -89,12 +89,8 @@ pub trait TemporalQueryEngine {
     /// assert!(versions.iter().all(|v| v.begin_ts >= 100 && v.begin_ts < 200));
     /// assert!(versions.windows(2).all(|w| w[0].begin_ts <= w[1].begin_ts));
     /// ```
-    fn query_range(
-        &self,
-        entity_id: u64,
-        start_ts: u64,
-        end_ts: u64,
-    ) -> Result<Vec<EntityVersion>>;
+    fn query_range(&self, entity_id: u64, start_ts: u64, end_ts: u64)
+        -> Result<Vec<EntityVersion>>;
 
     /// Return all entity versions intersecting both a spatial region and a time window.
     ///

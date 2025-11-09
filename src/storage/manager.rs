@@ -1,19 +1,19 @@
+use crate::concurrency::epoch::EpochManager;
+use crate::storage::data_structures::{
+    EdgeRec, NodeRec, WalEntry, EDGE_FLAG_TOMBSTONE, NODE_FLAG_TOMBSTONE, WAL_ENTRY_ABORT_TX,
+    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
+    WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
+};
+use anyhow::{anyhow, bail, Result};
+use bytemuck::{bytes_of, from_bytes, Pod, Zeroable};
+use memmap2::MmapMut;
+use parking_lot::Mutex; // replace std::sync::Mutex
 use std::fs::{File, OpenOptions};
 use std::io::{Error, ErrorKind, Read, Result as IoResult, Write};
 use std::mem::size_of;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use memmap2::MmapMut;
-use bytemuck::{Pod, Zeroable, bytes_of, from_bytes};
-use parking_lot::Mutex; // replace std::sync::Mutex
-use anyhow::{anyhow, bail, Result};
-use crate::storage::data_structures::{
-    EdgeRec, NodeRec, WalEntry, EDGE_FLAG_TOMBSTONE, NODE_FLAG_TOMBSTONE, WAL_ENTRY_EDGE_CREATE,
-    WAL_ENTRY_EDGE_DELETE, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
-    WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_ABORT_TX,
-};
-use crate::concurrency::epoch::EpochManager;
-use std::path::Path;
 
 // Debug-only recursive lock detector
 #[cfg(debug_assertions)]
@@ -95,8 +95,8 @@ const MANIFEST_VERSION: u32 = 1;
 
 // Compile-time invariants for safe WAL mmap decoding
 const _: () = {
-    use core::mem::{align_of, size_of};
     use crate::storage::data_structures::WalEntry;
+    use core::mem::{align_of, size_of};
 
     // If header and entries share the same segment, we require alignment
     assert!(
@@ -147,11 +147,16 @@ impl MappedFile {
 fn read_nodes_header(map: &MmapMut) -> IoResult<NodesHeader> {
     let need = size_of::<NodesHeader>();
     if map.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "nodes.dat too small for header"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "nodes.dat too small for header",
+        ));
     }
     // Safe: NodesHeader is Pod, map has at least header size.
     let hdr: NodesHeader = *from_bytes(&map[..need]);
-    if hdr.magic != 0x47444E44 /* G D N D */ {
+    if hdr.magic != 0x47444E44
+    /* G D N D */
+    {
         return Err(Error::new(ErrorKind::InvalidData, "nodes.dat bad magic"));
     }
     Ok(hdr)
@@ -160,7 +165,10 @@ fn read_nodes_header(map: &MmapMut) -> IoResult<NodesHeader> {
 fn write_nodes_header(mapped: &mut MappedFile, hdr: &NodesHeader) -> IoResult<()> {
     let need = size_of::<NodesHeader>();
     if mapped.mmap.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "nodes.dat too small for header write"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "nodes.dat too small for header write",
+        ));
     }
     // Byte-wise copy to mmap start; Pod guarantees representation.
     let src = bytes_of(hdr);
@@ -172,10 +180,15 @@ fn write_nodes_header(mapped: &mut MappedFile, hdr: &NodesHeader) -> IoResult<()
 fn read_edges_header(map: &MmapMut) -> IoResult<EdgesHeader> {
     let need = size_of::<EdgesHeader>();
     if map.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "edges.csr too small for header"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "edges.csr too small for header",
+        ));
     }
     let hdr: EdgesHeader = *from_bytes(&map[..need]);
-    if hdr.magic != 0x47444547 /* G D E G */ {
+    if hdr.magic != 0x47444547
+    /* G D E G */
+    {
         return Err(Error::new(ErrorKind::InvalidData, "edges.csr bad magic"));
     }
     Ok(hdr)
@@ -184,7 +197,10 @@ fn read_edges_header(map: &MmapMut) -> IoResult<EdgesHeader> {
 fn write_edges_header(mapped: &mut MappedFile, hdr: &EdgesHeader) -> IoResult<()> {
     let need = size_of::<EdgesHeader>();
     if mapped.mmap.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "edges.csr too small for header write"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "edges.csr too small for header write",
+        ));
     }
     let src = bytes_of(hdr);
     mapped.mmap[..need].copy_from_slice(src);
@@ -194,10 +210,15 @@ fn write_edges_header(mapped: &mut MappedFile, hdr: &EdgesHeader) -> IoResult<()
 fn read_octree_header(map: &MmapMut) -> IoResult<OctreeHeader> {
     let need = size_of::<OctreeHeader>();
     if map.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "octree.idx too small for header"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "octree.idx too small for header",
+        ));
     }
     let hdr: OctreeHeader = *from_bytes(&map[..need]);
-    if hdr.magic != 0x47444F43 /* G D O C */ {
+    if hdr.magic != 0x47444F43
+    /* G D O C */
+    {
         return Err(Error::new(ErrorKind::InvalidData, "octree.idx bad magic"));
     }
     Ok(hdr)
@@ -206,7 +227,10 @@ fn read_octree_header(map: &MmapMut) -> IoResult<OctreeHeader> {
 fn write_octree_header(mapped: &mut MappedFile, hdr: &OctreeHeader) -> IoResult<()> {
     let need = size_of::<OctreeHeader>();
     if mapped.mmap.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "octree.idx too small for header write"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "octree.idx too small for header write",
+        ));
     }
     let src = bytes_of(hdr);
     mapped.mmap[..need].copy_from_slice(src);
@@ -216,10 +240,15 @@ fn write_octree_header(mapped: &mut MappedFile, hdr: &OctreeHeader) -> IoResult<
 fn read_wal_header(map: &MmapMut) -> IoResult<WalHeader> {
     let need = size_of::<WalHeader>();
     if map.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "store.wal too small for header"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "store.wal too small for header",
+        ));
     }
     let hdr: WalHeader = *from_bytes(&map[..need]);
-    if hdr.magic != 0x47445741 /* G D W A */ {
+    if hdr.magic != 0x47445741
+    /* G D W A */
+    {
         return Err(Error::new(ErrorKind::InvalidData, "store.wal bad magic"));
     }
     Ok(hdr)
@@ -228,7 +257,10 @@ fn read_wal_header(map: &MmapMut) -> IoResult<WalHeader> {
 fn write_wal_header(mapped: &mut MappedFile, hdr: &WalHeader) -> IoResult<()> {
     let need = size_of::<WalHeader>();
     if mapped.mmap.len() < need {
-        return Err(Error::new(ErrorKind::UnexpectedEof, "store.wal too small for header write"));
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "store.wal too small for header write",
+        ));
     }
     let src = bytes_of(hdr);
     mapped.mmap[..need].copy_from_slice(src);
@@ -329,7 +361,8 @@ fn open_segment(path: &Path, initial_size: u64, kind: SegmentKind) -> Result<Map
     match kind {
         SegmentKind::Nodes => {
             if mmap.len() >= std::mem::size_of::<NodesHeader>() {
-                let existing_header: NodesHeader = *from_bytes(&mmap[0..std::mem::size_of::<NodesHeader>()]);
+                let existing_header: NodesHeader =
+                    *from_bytes(&mmap[0..std::mem::size_of::<NodesHeader>()]);
                 if existing_header.magic != 0x47444E44 {
                     let new_header = NodesHeader {
                         magic: 0x47444E44, // G D N D
@@ -346,10 +379,11 @@ fn open_segment(path: &Path, initial_size: u64, kind: SegmentKind) -> Result<Map
             } else {
                 return Err(anyhow!("Mmap too small to contain header"));
             }
-        },
+        }
         SegmentKind::Edges => {
             if mmap.len() >= std::mem::size_of::<EdgesHeader>() {
-                let existing_header: EdgesHeader = *from_bytes(&mmap[0..std::mem::size_of::<EdgesHeader>()]);
+                let existing_header: EdgesHeader =
+                    *from_bytes(&mmap[0..std::mem::size_of::<EdgesHeader>()]);
                 if existing_header.magic != 0x47444547 {
                     let new_header = EdgesHeader {
                         magic: 0x47444547, // G D E G
@@ -365,10 +399,11 @@ fn open_segment(path: &Path, initial_size: u64, kind: SegmentKind) -> Result<Map
             } else {
                 return Err(anyhow!("Mmap too small to contain header"));
             }
-        },
+        }
         SegmentKind::Octree => {
             if mmap.len() >= std::mem::size_of::<OctreeHeader>() {
-                let existing_header: OctreeHeader = *from_bytes(&mmap[0..std::mem::size_of::<OctreeHeader>()]);
+                let existing_header: OctreeHeader =
+                    *from_bytes(&mmap[0..std::mem::size_of::<OctreeHeader>()]);
                 if existing_header.magic != 0x47444F43 {
                     let new_header = OctreeHeader {
                         magic: 0x47444F43, // G D O C
@@ -384,10 +419,11 @@ fn open_segment(path: &Path, initial_size: u64, kind: SegmentKind) -> Result<Map
             } else {
                 return Err(anyhow!("Mmap too small to contain header"));
             }
-        },
+        }
         SegmentKind::Wal => {
             if mmap.len() >= std::mem::size_of::<WalHeader>() {
-                let existing_header: WalHeader = *from_bytes(&mmap[0..std::mem::size_of::<WalHeader>()]);
+                let existing_header: WalHeader =
+                    *from_bytes(&mmap[0..std::mem::size_of::<WalHeader>()]);
                 if existing_header.magic != 0x47445741 {
                     let new_header = WalHeader {
                         magic: 0x47445741, // G D W A
@@ -403,7 +439,7 @@ fn open_segment(path: &Path, initial_size: u64, kind: SegmentKind) -> Result<Map
             } else {
                 return Err(anyhow!("Mmap too small to contain header"));
             }
-        },
+        }
     };
 
     let file_len = file.metadata()?.len();
@@ -437,7 +473,7 @@ fn write_segment_file_nodes(path: &std::path::Path, records: &[NodeRec]) -> Resu
         let record_bytes = bytes_of(record);
         file.write_all(record_bytes)?;
     }
-    
+
     file.sync_all()?;
     Ok(())
 }
@@ -464,7 +500,7 @@ fn write_segment_file_edges(path: &std::path::Path, records: &[EdgeRec]) -> Resu
         let record_bytes = bytes_of(record);
         file.write_all(record_bytes)?;
     }
-    
+
     file.sync_all()?;
     Ok(())
 }
@@ -478,7 +514,7 @@ fn read_header(mmap: &MmapMut, kind: SegmentKind) -> Result<Box<dyn std::any::An
             } else {
                 Err(anyhow!("Mmap too small for NodesHeader"))
             }
-        },
+        }
         SegmentKind::Edges => {
             if mmap.len() >= std::mem::size_of::<EdgesHeader>() {
                 let header: EdgesHeader = *from_bytes(&mmap[0..std::mem::size_of::<EdgesHeader>()]);
@@ -486,15 +522,16 @@ fn read_header(mmap: &MmapMut, kind: SegmentKind) -> Result<Box<dyn std::any::An
             } else {
                 Err(anyhow!("Mmap too small for EdgesHeader"))
             }
-        },
+        }
         SegmentKind::Octree => {
             if mmap.len() >= std::mem::size_of::<OctreeHeader>() {
-                let header: OctreeHeader = *from_bytes(&mmap[0..std::mem::size_of::<OctreeHeader>()]);
+                let header: OctreeHeader =
+                    *from_bytes(&mmap[0..std::mem::size_of::<OctreeHeader>()]);
                 Ok(Box::new(header))
             } else {
                 Err(anyhow!("Mmap too small for OctreeHeader"))
             }
-        },
+        }
         SegmentKind::Wal => {
             if mmap.len() >= std::mem::size_of::<WalHeader>() {
                 let header: WalHeader = *from_bytes(&mmap[0..std::mem::size_of::<WalHeader>()]);
@@ -502,7 +539,7 @@ fn read_header(mmap: &MmapMut, kind: SegmentKind) -> Result<Box<dyn std::any::An
             } else {
                 Err(anyhow!("Mmap too small for WalHeader"))
             }
-        },
+        }
     }
 }
 
@@ -559,7 +596,8 @@ impl StorageManager {
             let nodes_lock = storage_manager.nodes.lock();
             let node_size = std::mem::size_of::<NodeRec>() as u64;
             let next_node_id = if nodes_lock.mmap.len() > SEGMENT_HEADER_LEN {
-                let header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+                let header: NodesHeader =
+                    *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
                 if header.logical_len == 0 {
                     0
                 } else {
@@ -581,7 +619,8 @@ impl StorageManager {
             !manifest_lock.is_clean() || {
                 let wal_lock = storage_manager.wal.lock();
                 if wal_lock.mmap.len() > SEGMENT_HEADER_LEN {
-                    let header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+                    let header: WalHeader =
+                        *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
                     header.logical_len > 0
                 } else {
                     false
@@ -679,19 +718,22 @@ impl StorageManager {
 
     fn write_nodes_header(&self) {
         let mut nodes_lock = self.nodes.lock();
-        let header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+        let header: NodesHeader =
+            *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
         write_nodes_header(&mut nodes_lock, &header).expect("Failed to write nodes header");
     }
 
     fn write_edges_header(&self) {
         let mut edges_lock = self.edges.lock();
-        let header: EdgesHeader = *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
+        let header: EdgesHeader =
+            *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
         write_edges_header(&mut edges_lock, &header).expect("Failed to write edges header");
     }
 
     fn write_octree_header(&self) {
         let mut octree_lock = self.octree.lock();
-        let header: OctreeHeader = *from_bytes(&octree_lock.mmap[0..std::mem::size_of::<OctreeHeader>()]);
+        let header: OctreeHeader =
+            *from_bytes(&octree_lock.mmap[0..std::mem::size_of::<OctreeHeader>()]);
         write_octree_header(&mut octree_lock, &header).expect("Failed to write octree header");
     }
 
@@ -703,23 +745,29 @@ impl StorageManager {
 
     /// Internal helper - assumes manifest lock is already held
     /// NEVER call this unless you already have the manifest lock!
-    fn update_manifest_lengths_inner(&self, manifest_lock: &mut parking_lot::MutexGuard<StorageManifest>) -> Result<()> {
+    fn update_manifest_lengths_inner(
+        &self,
+        manifest_lock: &mut parking_lot::MutexGuard<StorageManifest>,
+    ) -> Result<()> {
         let nodes_lock = self.nodes.lock();
         let edges_lock = self.edges.lock();
         let wal_lock = self.wal.lock();
 
         if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
-            let header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+            let header: NodesHeader =
+                *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
             manifest_lock.nodes_len = header.logical_len;
         }
 
         if edges_lock.mmap.len() > std::mem::size_of::<EdgesHeader>() {
-            let header: EdgesHeader = *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
+            let header: EdgesHeader =
+                *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
             manifest_lock.edges_len = header.logical_len;
         }
 
         if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
-            let header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+            let header: WalHeader =
+                *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
             manifest_lock.wal_len = header.logical_len;
         }
 
@@ -780,7 +828,7 @@ impl StorageManager {
             let mut wal_lock = self.wal.lock();
             wal_lock.flush_all()?;
         }
-        
+
         self.update_manifest_lengths()?;
         self.write_manifest_file()
     }
@@ -791,7 +839,10 @@ impl StorageManager {
         let required_len = required_count * node_size;
         eprintln!("[ENSURE_CAP] Calling nodes_data_capacity()");
         let capacity = self.nodes_data_capacity() as u64;
-        eprintln!("[ENSURE_CAP] nodes_data_capacity()={}, required_len={}", capacity, required_len);
+        eprintln!(
+            "[ENSURE_CAP] nodes_data_capacity()={}, required_len={}",
+            capacity, required_len
+        );
 
         if required_len > capacity {
             let new_size = required_len.next_power_of_two().max(node_size);
@@ -805,8 +856,12 @@ impl StorageManager {
             let mut nodes_lock = self.nodes.lock();
             eprintln!("[ENSURE_CAP] nodes.lock() acquired");
             let needs_update = if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
-                let mut header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
-                eprintln!("[ENSURE_CAP] header.logical_len={}, required_len={}", header.logical_len, required_len);
+                let mut header: NodesHeader =
+                    *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+                eprintln!(
+                    "[ENSURE_CAP] header.logical_len={}, required_len={}",
+                    header.logical_len, required_len
+                );
                 if required_len > header.logical_len {
                     header.logical_len = required_len;
                     let header_bytes = bytes_of(&header);
@@ -824,7 +879,10 @@ impl StorageManager {
             };
             needs_update
         }; // Drop nodes_lock here (RAII)
-        eprintln!("[ENSURE_CAP] nodes.lock() dropped, needs_dirty={}", needs_dirty);
+        eprintln!(
+            "[ENSURE_CAP] nodes.lock() dropped, needs_dirty={}",
+            needs_dirty
+        );
 
         // Call mark_dirty() AFTER dropping nodes_lock to avoid lock-ordering violation
         if needs_dirty {
@@ -850,7 +908,10 @@ impl StorageManager {
             let manifest_lock = self.manifest.lock();
             manifest_lock.next_node_id
         };
-        eprintln!("[RESERVE] required_count={}, about to call ensure_node_capacity()", required_count);
+        eprintln!(
+            "[RESERVE] required_count={}, about to call ensure_node_capacity()",
+            required_count
+        );
         self.ensure_node_capacity(required_count)?;
         eprintln!("[RESERVE] ensure_node_capacity() returned");
         Ok(id)
@@ -875,7 +936,8 @@ impl StorageManager {
         let total_nodes = {
             let nodes_lock = self.nodes.lock();
             if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
-                let header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+                let header: NodesHeader =
+                    *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
                 if node_size == 0 {
                     0
                 } else {
@@ -1009,13 +1071,16 @@ impl StorageManager {
         {
             let wal_lock = self.wal.lock();
             if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
-                let header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+                let header: WalHeader =
+                    *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
                 // Inline capacity calculation to avoid recursive lock
                 let wal_capacity = wal_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64;
                 if header.logical_len + entry_size > wal_capacity {
                     // Need to resize, but we'll handle this in a more complex scenario
                     // For now, let's just return an error if resize is needed
-                    if header.logical_len + entry_size > (wal_lock.mmap.len() - SEGMENT_HEADER_LEN) as u64 {
+                    if header.logical_len + entry_size
+                        > (wal_lock.mmap.len() - SEGMENT_HEADER_LEN) as u64
+                    {
                         return Err(anyhow!("WAL is full and needs resize"));
                     }
                 }
@@ -1025,10 +1090,12 @@ impl StorageManager {
         let data_offset = SEGMENT_HEADER_LEN as u64;
         {
             let mut wal_lock = self.wal.lock();
-            let wal_header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+            let wal_header: WalHeader =
+                *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
             let actual_offset = data_offset + wal_header.logical_len;
 
-            let mmap_slice = &mut wal_lock.mmap[actual_offset as usize..(actual_offset + entry_size) as usize];
+            let mmap_slice =
+                &mut wal_lock.mmap[actual_offset as usize..(actual_offset + entry_size) as usize];
             mmap_slice.copy_from_slice(entry_bytes);
 
             // Update header inline - no need to call write_wal_header()
@@ -1047,7 +1114,8 @@ impl StorageManager {
         // This preserves the WAL file capacity for future entries
         let mut wal_lock = self.wal.lock();
         if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
-            let mut header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+            let mut header: WalHeader =
+                *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
             header.logical_len = 0;
             let header_bytes = bytes_of(&header);
             wal_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
@@ -1086,7 +1154,7 @@ impl StorageManager {
         };
         nodes_lock.current_len = actual_file_len;
         drop(nodes_lock);
-        
+
         self.write_nodes_header();
         self.mark_dirty()
     }
@@ -1117,7 +1185,7 @@ impl StorageManager {
         };
         edges_lock.current_len = actual_file_len;
         drop(edges_lock);
-        
+
         self.write_edges_header();
         self.mark_dirty()
     }
@@ -1149,7 +1217,7 @@ impl StorageManager {
         };
         octree_lock.current_len = actual_file_len;
         drop(octree_lock);
-        
+
         self.write_octree_header();
         self.mark_dirty()
     }
@@ -1161,7 +1229,7 @@ impl StorageManager {
             .read(true)
             .write(true)
             .create(true)
-            .truncate(false)  // We're using set_len to grow/shrink as needed
+            .truncate(false) // We're using set_len to grow/shrink as needed
             .open(&wal_path)?;
 
         file.set_len(total_len)?;
@@ -1182,15 +1250,16 @@ impl StorageManager {
         };
         wal_lock.current_len = actual_file_len;
         drop(wal_lock);
-        
+
         // Reset WAL header logical_len to 0 since we're clearing it
         let mut wal_lock = self.wal.lock();
-        let mut header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+        let mut header: WalHeader =
+            *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
         header.logical_len = 0;
         let header_bytes = bytes_of(&header);
         wal_lock.mmap[0..header_bytes.len()].copy_from_slice(header_bytes);
         drop(wal_lock);
-        
+
         self.write_wal_header();
         self.mark_dirty()
     }
@@ -1208,7 +1277,8 @@ impl StorageManager {
         let total_nodes = {
             let nodes_lock = self.nodes.lock();
             if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
-                let header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+                let header: NodesHeader =
+                    *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
                 header.logical_len as usize / node_size
             } else {
                 0
@@ -1284,12 +1354,16 @@ impl StorageManager {
         fs::rename(&temp_edges_path, self.base_path.join("edges.csr"))?;
 
         // Reload the files into memory
-        let nodes_file = open_segment(&self.base_path.join("nodes.dat"), 
-                                      (new_nodes.len() * node_size) as u64, 
-                                      SegmentKind::Nodes)?;
-        let edges_file = open_segment(&self.base_path.join("edges.csr"), 
-                                      (new_edges.len() * edge_size) as u64, 
-                                      SegmentKind::Edges)?;
+        let nodes_file = open_segment(
+            &self.base_path.join("nodes.dat"),
+            (new_nodes.len() * node_size) as u64,
+            SegmentKind::Nodes,
+        )?;
+        let edges_file = open_segment(
+            &self.base_path.join("edges.csr"),
+            (new_edges.len() * edge_size) as u64,
+            SegmentKind::Edges,
+        )?;
 
         // Update the locks with new mapped files
         {
@@ -1322,9 +1396,9 @@ impl StorageManager {
     /// - `SEGMENT_HEADER_LEN` must be multiple of `WalEntry` alignment (verified at compile-time)
     /// - Memory-mapped file is guaranteed page-aligned by OS
     pub fn replay_wal(&self) -> Result<()> {
-        use std::time::{Duration, Instant};
-        use std::sync::atomic::Ordering;
         use anyhow::Context;
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
 
         // ---- Header & file sanity checks -------------------------------------
         let wal_lock = self.wal.lock();
@@ -1380,8 +1454,10 @@ impl StorageManager {
         }
 
         // ---- Diagnostics ------------------------------------------------------
-        eprintln!("[WAL] Starting replay: usable_bytes={}, entry_size={}",
-                  usable_bytes, wal_entry_size);
+        eprintln!(
+            "[WAL] Starting replay: usable_bytes={}, entry_size={}",
+            usable_bytes, wal_entry_size
+        );
 
         let mut current_wal_offset: usize = 0;
         let start_time = Instant::now();
@@ -1392,14 +1468,22 @@ impl StorageManager {
         while current_wal_offset + wal_entry_size <= usable_bytes {
             // ---- Safety guards ------------------------------------------------
             if start_time.elapsed() > TIMEOUT {
-                bail!("WAL replay timeout after {:?} at offset {}/{}",
-                      TIMEOUT, current_wal_offset, usable_bytes);
+                bail!(
+                    "WAL replay timeout after {:?} at offset {}/{}",
+                    TIMEOUT,
+                    current_wal_offset,
+                    usable_bytes
+                );
             }
 
             iteration_count = iteration_count.saturating_add(1);
             if iteration_count > MAX_ITER {
-                bail!("WAL replay exceeded {} iterations at offset {}/{}",
-                      MAX_ITER, current_wal_offset, usable_bytes);
+                bail!(
+                    "WAL replay exceeded {} iterations at offset {}/{}",
+                    MAX_ITER,
+                    current_wal_offset,
+                    usable_bytes
+                );
             }
 
             // ---- Read entry ---------------------------------------------------
@@ -1414,7 +1498,11 @@ impl StorageManager {
                     drop(wal_lock);
                     bail!(
                         "WAL entry overrun: [{}..{}) beyond mmap {} (offset={}, entry_size={})",
-                        start, end, mmap_len, current_wal_offset, wal_entry_size
+                        start,
+                        end,
+                        mmap_len,
+                        current_wal_offset,
+                        wal_entry_size
                     );
                 }
 
@@ -1424,8 +1512,12 @@ impl StorageManager {
 
             eprintln!(
                 "[WAL] Iter {} | Offset {}/{} | entry_type={} node_id={} edge_dst={}",
-                iteration_count, current_wal_offset, usable_bytes,
-                wal_entry.entry_type, wal_entry.node_id, wal_entry.edge_dst
+                iteration_count,
+                current_wal_offset,
+                usable_bytes,
+                wal_entry.entry_type,
+                wal_entry.node_id,
+                wal_entry.edge_dst
             );
 
             // ---- Apply entry --------------------------------------------------
@@ -1477,7 +1569,8 @@ impl StorageManager {
                             _padding: [0; 7],
                         };
 
-                        let edge_index = self.append_edge_record(&edge_rec)
+                        let edge_index = self
+                            .append_edge_record(&edge_rec)
                             .with_context(|| format!("append_edge @{}", current_wal_offset))?;
                         self.register_edge_for_node(wal_entry.node_id, edge_index)
                             .with_context(|| format!("register_edge @{}", current_wal_offset))?;
@@ -1494,11 +1587,21 @@ impl StorageManager {
                 WAL_ENTRY_BEGIN_TX | WAL_ENTRY_COMMIT_TX | WAL_ENTRY_ABORT_TX => {
                     // Transaction markers - skip during data replay
                     // These are handled by RecoveryAnalyzer, not StorageManager replay
-                    eprintln!("[WAL] Skipping transaction marker type={} @{}", wal_entry.entry_type, current_wal_offset);
+                    eprintln!(
+                        "[WAL] Skipping transaction marker type={} @{}",
+                        wal_entry.entry_type, current_wal_offset
+                    );
                 }
                 _ => {
-                    eprintln!("[WAL] Unknown entry_type {} @{}", wal_entry.entry_type, current_wal_offset);
-                    bail!("Unknown WAL entry_type {} at offset {}", wal_entry.entry_type, current_wal_offset);
+                    eprintln!(
+                        "[WAL] Unknown entry_type {} @{}",
+                        wal_entry.entry_type, current_wal_offset
+                    );
+                    bail!(
+                        "Unknown WAL entry_type {} at offset {}",
+                        wal_entry.entry_type,
+                        current_wal_offset
+                    );
                 }
             }
 
@@ -1508,7 +1611,8 @@ impl StorageManager {
 
         eprintln!(
             "[WAL] Replay complete: {} entries in {:?}",
-            iteration_count, start_time.elapsed()
+            iteration_count,
+            start_time.elapsed()
         );
 
         self.update_manifest_lengths()?;
@@ -1521,7 +1625,7 @@ impl StorageManager {
             manifest_lock.next_node_id = record.id + 1;
         }
         drop(manifest_lock);
-        
+
         self.write_node_at(record)
     }
 
@@ -1533,9 +1637,11 @@ impl StorageManager {
         {
             let edges_lock = self.edges.lock();
             if edges_lock.mmap.len() > std::mem::size_of::<EdgesHeader>() {
-                let header: EdgesHeader = *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
+                let header: EdgesHeader =
+                    *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
                 // Inline capacity calculation to avoid recursive lock
-                let edges_capacity = edges_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64;
+                let edges_capacity =
+                    edges_lock.mmap.len().saturating_sub(SEGMENT_HEADER_LEN) as u64;
                 if header.logical_len + edge_size > edges_capacity {
                     return Err(anyhow!("Edge storage full"));
                 }
@@ -1547,7 +1653,8 @@ impl StorageManager {
         {
             let mut edges_lock = self.edges.lock();
             if edges_lock.mmap.len() > std::mem::size_of::<EdgesHeader>() {
-                let mut header: EdgesHeader = *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
+                let mut header: EdgesHeader =
+                    *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
                 edge_index = (header.logical_len / edge_size) as u32;
                 header.logical_len += edge_size;
                 let header_bytes = bytes_of(&header);
@@ -1612,7 +1719,8 @@ impl StorageManager {
     pub fn nodes_logical_len(&self) -> u64 {
         let nodes_lock = self.nodes.lock();
         if nodes_lock.mmap.len() > std::mem::size_of::<NodesHeader>() {
-            let header: NodesHeader = *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
+            let header: NodesHeader =
+                *from_bytes(&nodes_lock.mmap[0..std::mem::size_of::<NodesHeader>()]);
             header.logical_len
         } else {
             0
@@ -1622,7 +1730,8 @@ impl StorageManager {
     pub fn edges_logical_len(&self) -> u64 {
         let edges_lock = self.edges.lock();
         if edges_lock.mmap.len() > std::mem::size_of::<EdgesHeader>() {
-            let header: EdgesHeader = *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
+            let header: EdgesHeader =
+                *from_bytes(&edges_lock.mmap[0..std::mem::size_of::<EdgesHeader>()]);
             header.logical_len
         } else {
             0
@@ -1633,7 +1742,8 @@ impl StorageManager {
     pub fn wal_logical_len(&self) -> u64 {
         let wal_lock = self.wal.lock();
         if wal_lock.mmap.len() > std::mem::size_of::<WalHeader>() {
-            let header: WalHeader = *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
+            let header: WalHeader =
+                *from_bytes(&wal_lock.mmap[0..std::mem::size_of::<WalHeader>()]);
             header.logical_len
         } else {
             0
@@ -1800,7 +1910,10 @@ mod tests {
         let reloaded = manager.get_node_record(node_id).expect("read node");
         assert_eq!(reloaded.edge_off, index);
         assert_eq!(reloaded.edge_len, 1);
-        assert_eq!(manager.edges_logical_len(), std::mem::size_of::<EdgeRec>() as u64);
+        assert_eq!(
+            manager.edges_logical_len(),
+            std::mem::size_of::<EdgeRec>() as u64
+        );
     }
 
     #[test]
@@ -1822,7 +1935,9 @@ mod tests {
             tx_id: 0,
             lsn: 0,
         };
-        manager.append_wal_entry(&node_create).expect("append node wal");
+        manager
+            .append_wal_entry(&node_create)
+            .expect("append node wal");
 
         let edge_create = WalEntry {
             timestamp: 2,
@@ -1837,7 +1952,9 @@ mod tests {
             tx_id: 0,
             lsn: 0,
         };
-        manager.append_wal_entry(&edge_create).expect("append edge wal");
+        manager
+            .append_wal_entry(&edge_create)
+            .expect("append edge wal");
 
         // Simulate crash by removing data files so replay is required
         drop(manager);

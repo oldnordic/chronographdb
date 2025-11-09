@@ -2,7 +2,7 @@
 //
 // Handles master key generation, rotation, and versioning
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use rand::RngCore;
 use std::collections::HashMap;
 
@@ -28,11 +28,14 @@ impl KeyManager {
     pub fn new() -> Result<Self> {
         let master_key = Self::generate_key()?;
         let mut keys = HashMap::new();
-        keys.insert(1, MasterKey {
-            version: 1,
-            key: master_key,
-            created_at: std::time::SystemTime::now(),
-        });
+        keys.insert(
+            1,
+            MasterKey {
+                version: 1,
+                key: master_key,
+                created_at: std::time::SystemTime::now(),
+            },
+        );
 
         Ok(Self {
             keys,
@@ -43,15 +46,22 @@ impl KeyManager {
     /// Create key manager with provided master key
     pub fn with_master_key(master_key: &[u8]) -> Result<Self> {
         if master_key.len() != KEY_SIZE {
-            anyhow::bail!("Master key must be {} bytes, got {}", KEY_SIZE, master_key.len());
+            anyhow::bail!(
+                "Master key must be {} bytes, got {}",
+                KEY_SIZE,
+                master_key.len()
+            );
         }
 
         let mut keys = HashMap::new();
-        keys.insert(1, MasterKey {
-            version: 1,
-            key: master_key.to_vec(),
-            created_at: std::time::SystemTime::now(),
-        });
+        keys.insert(
+            1,
+            MasterKey {
+                version: 1,
+                key: master_key.to_vec(),
+                created_at: std::time::SystemTime::now(),
+            },
+        );
 
         Ok(Self {
             keys,
@@ -68,14 +78,18 @@ impl KeyManager {
 
     /// Get current master key
     pub fn get_current_key(&self) -> Result<&Vec<u8>> {
-        let key = self.keys.get(&self.current_version)
+        let key = self
+            .keys
+            .get(&self.current_version)
             .ok_or_else(|| anyhow::anyhow!("Current key version not found"))?;
         Ok(&key.key)
     }
 
     /// Get key by version
     pub fn get_key_by_version(&self, version: u32) -> Result<&Vec<u8>> {
-        let key = self.keys.get(&version)
+        let key = self
+            .keys
+            .get(&version)
             .ok_or_else(|| anyhow::anyhow!("Key version {} not found", version))?;
         Ok(&key.key)
     }
@@ -93,11 +107,14 @@ impl KeyManager {
         let new_version = self.current_version + 1;
         let new_key = Self::generate_key()?;
 
-        self.keys.insert(new_version, MasterKey {
-            version: new_version,
-            key: new_key,
-            created_at: std::time::SystemTime::now(),
-        });
+        self.keys.insert(
+            new_version,
+            MasterKey {
+                version: new_version,
+                key: new_key,
+                created_at: std::time::SystemTime::now(),
+            },
+        );
 
         self.current_version = new_version;
         Ok(new_version)
@@ -129,7 +146,9 @@ impl KeyManager {
 
     /// Get key metadata
     pub fn get_key_metadata(&self, version: u32) -> Result<KeyMetadata> {
-        let key = self.keys.get(&version)
+        let key = self
+            .keys
+            .get(&version)
             .ok_or_else(|| anyhow::anyhow!("Key version {} not found", version))?;
 
         Ok(KeyMetadata {
@@ -155,11 +174,14 @@ impl KeyManager {
             anyhow::bail!("Key version {} already exists", version);
         }
 
-        self.keys.insert(version, MasterKey {
+        self.keys.insert(
             version,
-            key,
-            created_at: std::time::SystemTime::now(),
-        });
+            MasterKey {
+                version,
+                key,
+                created_at: std::time::SystemTime::now(),
+            },
+        );
 
         Ok(())
     }

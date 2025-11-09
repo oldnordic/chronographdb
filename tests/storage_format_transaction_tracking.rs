@@ -1,5 +1,5 @@
 // Test suite for transaction tracking fields in storage format
-use geographdb_prototype::storage::data_structures::{NodeRec, EdgeRec};
+use geographdb_prototype::storage::data_structures::{EdgeRec, NodeRec};
 use std::mem::size_of;
 
 #[test]
@@ -16,9 +16,9 @@ fn test_node_rec_has_transaction_fields() {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
-        tx_id: 42,           // NEW: Transaction ID
-        visibility: 1,        // NEW: Visibility state (Committed)
-        _padding: [0; 7],     // Padding for alignment
+        tx_id: 42,        // NEW: Transaction ID
+        visibility: 1,    // NEW: Visibility state (Committed)
+        _padding: [0; 7], // Padding for alignment
     };
 
     assert_eq!(node.tx_id, 42);
@@ -42,9 +42,9 @@ fn test_edge_rec_has_transaction_fields() {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
-        tx_id: 42,           // NEW: Transaction ID
-        visibility: 1,        // NEW: Visibility state
-        _padding: [0; 7],     // Padding for alignment
+        tx_id: 42,        // NEW: Transaction ID
+        visibility: 1,    // NEW: Visibility state
+        _padding: [0; 7], // Padding for alignment
     };
 
     assert_eq!(edge.tx_id, 42);
@@ -62,7 +62,7 @@ fn test_edge_rec_size_expanded() {
 #[test]
 fn test_visibility_state_constants_exist() {
     use geographdb_prototype::storage::data_structures::{
-        VERSION_UNCOMMITTED, VERSION_COMMITTED, VERSION_ABORTED
+        VERSION_ABORTED, VERSION_COMMITTED, VERSION_UNCOMMITTED,
     };
 
     // Verify visibility state constants
@@ -85,13 +85,13 @@ fn test_node_rec_default_visibility_is_committed() {
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
-        tx_id: 0,             // Transaction ID 0 = system/bootstrap
-        visibility: 1,         // VERSION_COMMITTED
+        tx_id: 0,      // Transaction ID 0 = system/bootstrap
+        visibility: 1, // VERSION_COMMITTED
         _padding: [0; 7],
     };
 
     assert_eq!(node.visibility, 1); // Committed
-    assert_eq!(node.tx_id, 0);      // System transaction
+    assert_eq!(node.tx_id, 0); // System transaction
 }
 
 #[test]

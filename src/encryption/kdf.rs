@@ -8,7 +8,7 @@
 // - Create database-specific encryption keys
 // - Generate keys for different data types with domain separation
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use hkdf::Hkdf;
 use sha2::Sha256;
 
@@ -63,10 +63,7 @@ impl KeyDerivation {
     /// Derive multiple keys at once with different contexts
     ///
     /// More efficient than calling derive_key multiple times.
-    pub fn derive_multiple_keys(
-        &self,
-        derivations: Vec<(&[u8], usize)>,
-    ) -> Result<Vec<Vec<u8>>> {
+    pub fn derive_multiple_keys(&self, derivations: Vec<(&[u8], usize)>) -> Result<Vec<Vec<u8>>> {
         derivations
             .into_iter()
             .map(|(info, len)| self.derive_key(info, len))
@@ -115,11 +112,7 @@ pub const GEOGRAPHDB_SALT: &[u8] = b"GeoGraphDB-2025-HKDF-Salt-v1";
 /// let node_key = derive_domain_key(&master_key, domains::NODES, 32)?;
 /// let edge_key = derive_domain_key(&master_key, domains::EDGES, 32)?;
 /// ```
-pub fn derive_domain_key(
-    master_key: &[u8],
-    domain: &[u8],
-    output_len: usize,
-) -> Result<Vec<u8>> {
+pub fn derive_domain_key(master_key: &[u8], domain: &[u8], output_len: usize) -> Result<Vec<u8>> {
     let kdf = KeyDerivation::new(master_key.to_vec());
     kdf.derive_key_with_salt(Some(GEOGRAPHDB_SALT), domain, output_len)
 }
@@ -247,7 +240,9 @@ mod tests {
         let kdf = KeyDerivation::new(master_key);
 
         let key_no_salt = kdf.derive_key(b"context", 32).unwrap();
-        let key_with_salt = kdf.derive_key_with_salt(Some(b"salt"), b"context", 32).unwrap();
+        let key_with_salt = kdf
+            .derive_key_with_salt(Some(b"salt"), b"context", 32)
+            .unwrap();
 
         // Different salts should produce different keys
         assert_ne!(key_no_salt, key_with_salt);
@@ -304,19 +299,11 @@ mod tests {
     fn test_derive_hierarchical_key() {
         let master_key = generate_test_master_key();
 
-        let tenant_a = derive_hierarchical_key(
-            &master_key,
-            b"tenant-a",
-            domains::NODES,
-            32,
-        ).unwrap();
+        let tenant_a =
+            derive_hierarchical_key(&master_key, b"tenant-a", domains::NODES, 32).unwrap();
 
-        let tenant_b = derive_hierarchical_key(
-            &master_key,
-            b"tenant-b",
-            domains::NODES,
-            32,
-        ).unwrap();
+        let tenant_b =
+            derive_hierarchical_key(&master_key, b"tenant-b", domains::NODES, 32).unwrap();
 
         // Different tenants should have different keys
         assert_ne!(tenant_a, tenant_b);
@@ -388,12 +375,8 @@ mod tests {
         let direct = derive_domain_key(&master_key, domains::NODES, 32).unwrap();
 
         // Hierarchical derivation through intermediate
-        let hierarchical = derive_hierarchical_key(
-            &master_key,
-            b"intermediate",
-            domains::NODES,
-            32,
-        ).unwrap();
+        let hierarchical =
+            derive_hierarchical_key(&master_key, b"intermediate", domains::NODES, 32).unwrap();
 
         // Should be different even with same final context
         assert_ne!(direct, hierarchical);

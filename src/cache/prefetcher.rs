@@ -4,9 +4,9 @@
 //! It maintains per-octant access counters over sliding epochs and uses them
 //! to prefetch top-K children based on (density, recent_hits).
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::collections::HashMap;
 use parking_lot::RwLock;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Spatial heatmap prefetcher.
 ///
@@ -47,7 +47,7 @@ impl OctantCounter {
         for _ in 0..window_size {
             access_counts.push(AtomicU64::new(0));
         }
-        
+
         Self {
             octant_id,
             access_counts,
@@ -64,7 +64,10 @@ impl OctantCounter {
 
     /// Get the total access count over the sliding window.
     fn total_access_count(&self) -> u64 {
-        self.access_counts.iter().map(|c| c.load(Ordering::Relaxed)).sum()
+        self.access_counts
+            .iter()
+            .map(|c| c.load(Ordering::Relaxed))
+            .sum()
     }
 
     /// Get the recent access count (last few epochs).
@@ -103,7 +106,7 @@ impl Prefetcher {
     /// Record an access to an octant.
     pub fn record_access(&self, octant_id: u64, density: f64) {
         let epoch = self.current_epoch.load(Ordering::Relaxed);
-        
+
         // Get or create the octant counter
         {
             let counters = self.octant_counters.read();
@@ -112,7 +115,7 @@ impl Prefetcher {
                 return;
             }
         }
-        
+
         // Need to create a new counter
         {
             let mut counters = self.octant_counters.write();
@@ -130,18 +133,18 @@ impl Prefetcher {
     /// Get the top-K octants to prefetch based on their scores.
     pub fn get_prefetch_candidates(&self, k: usize, recent_epochs: usize) -> Vec<(u64, f64)> {
         let counters = self.octant_counters.read();
-        
+
         let mut candidates: Vec<(u64, f64)> = counters
             .iter()
             .map(|(id, counter)| (*id, counter.prefetch_score(recent_epochs)))
             .collect();
-        
+
         // Sort by score descending
         candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        
+
         // Take the top K
         candidates.truncate(k);
-        
+
         candidates
     }
 
@@ -150,12 +153,13 @@ impl Prefetcher {
     /// Returns the number of octants prefetched.
     pub fn prefetch_top_k(&self, k: usize, recent_epochs: usize) -> usize {
         let candidates = self.get_prefetch_candidates(k, recent_epochs);
-        
+
         // In a real implementation, we would actually prefetch the data here
         // For now, we'll just record that we would have prefetched these octants
         let prefetched_count = candidates.len();
-        self.total_prefetched.fetch_add(prefetched_count as u64, Ordering::Relaxed);
-        
+        self.total_prefetched
+            .fetch_add(prefetched_count as u64, Ordering::Relaxed);
+
         prefetched_count
     }
 
@@ -179,7 +183,7 @@ impl Prefetcher {
     /// Advance the current epoch.
     pub fn advance_epoch(&self) {
         self.current_epoch.fetch_add(1, Ordering::Relaxed);
-        
+
         // Advance the window for all counters
         let counters = self.octant_counters.read();
         for (_, counter) in counters.iter() {
@@ -224,27 +228,27 @@ mod tests {
     #[test]
     fn test_prefetcher_basic() {
         let prefetcher = Prefetcher::new(10, 64 * 1024 * 1024); // 64 MiB budget
-        
+
         // Test that we can create a prefetcher
         assert_eq!(prefetcher.current_epoch(), 1);
         assert_eq!(prefetcher.budget_bytes_per_sec(), 64 * 1024 * 1024);
-        
+
         // Test recording accesses
         prefetcher.record_access(1, 0.5);
         prefetcher.record_access(2, 0.8);
         prefetcher.record_access(1, 0.5); // Second access to octant 1
-        
+
         // Test getting prefetch candidates
         let candidates = prefetcher.get_prefetch_candidates(5, 3);
         assert!(!candidates.is_empty());
-        
+
         // Test prefetching
         let prefetched = prefetcher.prefetch_top_k(3, 3);
         assert!(prefetched > 0);
-        
+
         // Test prefetch use rate
         assert_eq!(prefetcher.prefetch_use_rate(), 0.0); // No hits yet
-        
+
         // Record a hit
         prefetcher.record_prefetch_hit();
         assert!(prefetcher.prefetch_use_rate() > 0.0);
@@ -253,18 +257,18 @@ mod tests {
     #[test]
     fn test_octant_counter_scoring() {
         let counter = OctantCounter::new(1, 5, 0.7);
-        
+
         // Record some accesses
         counter.record_access(1);
         counter.record_access(2);
         counter.record_access(1); // Second access in same epoch
-        
+
         // Check access count
         assert_eq!(counter.total_access_count(), 3);
-        
+
         // Check recent access count
         assert_eq!(counter.recent_access_count(3), 3);
-        
+
         // Check prefetch score
         let score = counter.prefetch_score(3);
         assert!(score > 0.0);
@@ -274,20 +278,20 @@ mod tests {
     #[test]
     fn test_prefetcher_epoch_advancement() {
         let prefetcher = Prefetcher::new(5, 64 * 1024 * 1024);
-        
+
         // Record some accesses
         prefetcher.record_access(1, 0.5);
         prefetcher.record_access(2, 0.8);
-        
+
         // Advance epoch
         let initial_epoch = prefetcher.current_epoch();
         prefetcher.advance_epoch();
         assert_eq!(prefetcher.current_epoch(), initial_epoch + 1);
-        
+
         // Record more accesses in new epoch
         prefetcher.record_access(1, 0.5);
         prefetcher.record_access(3, 0.9);
-        
+
         // Check that we still have counters
         let candidates = prefetcher.get_prefetch_candidates(5, 3);
         assert!(!candidates.is_empty());

@@ -115,7 +115,7 @@ fn bench_lsts_time_travel_latency(c: &mut Criterion) {
     );
 
     let lsts_mvcc = LstsMvcc::new(
-        1000,  // slice_threshold_epochs
+        1000, // slice_threshold_epochs
         bounds,
         epoch_manager.clone(),
     );
@@ -154,7 +154,7 @@ fn bench_scrdt_merge_overhead(c: &mut Criterion) {
     let mut group = c.benchmark_group("scrdt_merge");
 
     group.measurement_time(Duration::from_secs(10));
-    group.sample_size(50);  // Fewer samples for merge operations
+    group.sample_size(50); // Fewer samples for merge operations
 
     // Setup: Create sCRDT test environment
     use geographdb_prototype::acceleration::scrdt_mvcc::ScrdtMvcc;
@@ -168,17 +168,9 @@ fn bench_scrdt_merge_overhead(c: &mut Criterion) {
         glam::Vec3::new(1000.0, 1000.0, 1000.0),
     );
 
-    let scrdt_replica1 = ScrdtMvcc::new(
-        "replica1".to_string(),
-        bounds,
-        epoch_manager.clone(),
-    );
+    let scrdt_replica1 = ScrdtMvcc::new("replica1".to_string(), bounds, epoch_manager.clone());
 
-    let scrdt_replica2 = ScrdtMvcc::new(
-        "replica2".to_string(),
-        bounds,
-        epoch_manager.clone(),
-    );
+    let scrdt_replica2 = ScrdtMvcc::new("replica2".to_string(), bounds, epoch_manager.clone());
 
     // Benchmark: Merge operation
     group.bench_function("merge_two_replicas", |b| {
@@ -221,21 +213,15 @@ fn bench_cross_mode_snapshot_overhead(c: &mut Criterion) {
         MvccCoordinator, MvccMode, QueryCharacteristics,
     };
     use geographdb_prototype::storage::manager::StorageManager;
-    use std::sync::Arc;
     use std::env;
+    use std::sync::Arc;
 
     // Create test storage
     let test_dir = env::temp_dir().join("bench_cross_mode");
     let _ = std::fs::remove_dir_all(&test_dir);
     std::fs::create_dir_all(&test_dir).unwrap();
 
-    let storage = Arc::new(StorageManager::open(
-        &test_dir,
-        4096,
-        4096,
-        4096,
-        4096,
-    ).unwrap());
+    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 4096).unwrap());
 
     let coordinator = Arc::new(MvccCoordinator::new(storage).unwrap());
 

@@ -1,6 +1,6 @@
+use crate::storage::data_structures::{EdgeRec, NodeRec};
 use anyhow::Result;
 use glam::Vec3;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
 
 /// AMD CPU fallback backend for graph operations
 ///
@@ -69,7 +69,9 @@ impl AmdCpuFallback {
         // NOTE: Use VulkanComputeContext for AMD GPU acceleration instead
         // It provides full AMD RDNA3 optimizations through Vulkan
 
-        anyhow::bail!("ROCm/HIP backend not available - use VulkanComputeContext for AMD GPU acceleration")
+        anyhow::bail!(
+            "ROCm/HIP backend not available - use VulkanComputeContext for AMD GPU acceleration"
+        )
     }
 
     /// Check if ROCm is available
@@ -139,10 +141,17 @@ impl AmdCpuFallback {
     /// Execute graph kernel on GPU
     ///
     /// Uses HIP kernels for parallel graph traversal
-    pub fn execute_graph_kernel(&self, _algo_name: &str, nodes: &[NodeRec], _edges: &[EdgeRec]) -> Result<Vec<u64>> {
+    pub fn execute_graph_kernel(
+        &self,
+        _algo_name: &str,
+        nodes: &[NodeRec],
+        _edges: &[EdgeRec],
+    ) -> Result<Vec<u64>> {
         if !self.rocm_available {
             // CPU fallback
-            return Ok((0..std::cmp::min(10, nodes.len())).map(|i| nodes[i].id).collect());
+            return Ok((0..std::cmp::min(10, nodes.len()))
+                .map(|i| nodes[i].id)
+                .collect());
         }
 
         // HIP graph kernel execution requires hip-rs bindings
@@ -166,7 +175,9 @@ impl AmdCpuFallback {
         // - Use async copy for coalesced memory access
 
         // Return CPU fallback result
-        Ok((0..std::cmp::min(10, nodes.len())).map(|i| nodes[i].id).collect())
+        Ok((0..std::cmp::min(10, nodes.len()))
+            .map(|i| nodes[i].id)
+            .collect())
     }
 
     /// Get optimal batch size for this GPU
@@ -226,7 +237,7 @@ pub struct AmdOptimizationHints {
 impl Default for AmdOptimizationHints {
     fn default() -> Self {
         Self {
-            compute_units: 60,  // Conservative default
+            compute_units: 60, // Conservative default
             wavefront_size: 64,
             lds_size_kb: 64,
             max_waves_per_cu: 16,

@@ -8,7 +8,7 @@
 // - Payload: User ID, username, issued at, expires at
 // - Signature: HMAC-SHA256 signature
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};

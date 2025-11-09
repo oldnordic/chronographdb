@@ -9,12 +9,15 @@
 //!
 //! TDD RED Phase: These tests will fail until group commit is implemented.
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
@@ -27,13 +30,16 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 4096)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 4096).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
 
-fn setup_test_environment_large_wal(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
+fn setup_test_environment_large_wal(
+    test_name: &str,
+) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_group_commit_{}", test_name));
 
     // Clean up
@@ -44,8 +50,10 @@ fn setup_test_environment_large_wal(test_name: &str) -> (Arc<EpochManager>, Arc<
 
     let epoch_manager = Arc::new(EpochManager::new());
     // Use larger WAL size for throughput tests (64KB instead of 4KB)
-    let storage = Arc::new(StorageManager::open(&test_dir, 65536, 65536, 65536, 65536)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 65536, 65536, 65536, 65536)
+            .expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -54,7 +62,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -99,7 +109,9 @@ fn test_concurrent_commits_batched_together() {
         let commit_count_clone = Arc::clone(&commit_count);
 
         let handle = std::thread::spawn(move || {
-            let mut tx = tx_manager_clone.begin_transaction().expect("Begin should succeed");
+            let mut tx = tx_manager_clone
+                .begin_transaction()
+                .expect("Begin should succeed");
             let node = create_test_node(i, 10.0 * i as f32, 20.0, 30.0);
             tx.create_node(node).expect("Create should succeed");
             tx.commit().expect("Commit should succeed");
@@ -114,7 +126,11 @@ fn test_concurrent_commits_batched_together() {
         handle.join().expect("Thread should complete");
     }
 
-    assert_eq!(commit_count.load(Ordering::SeqCst), 10, "All 10 transactions should commit");
+    assert_eq!(
+        commit_count.load(Ordering::SeqCst),
+        10,
+        "All 10 transactions should commit"
+    );
 
     // Verify all nodes are visible
     for i in 0..10 {
@@ -141,7 +157,9 @@ fn test_batch_fsync_count() {
         let tx_manager_clone = Arc::clone(&tx_manager);
 
         let handle = std::thread::spawn(move || {
-            let mut tx = tx_manager_clone.begin_transaction().expect("Begin should succeed");
+            let mut tx = tx_manager_clone
+                .begin_transaction()
+                .expect("Begin should succeed");
             let node = create_test_node(100 + i, 10.0, 20.0, 30.0);
             tx.create_node(node).expect("Create should succeed");
             tx.commit().expect("Commit should succeed");
@@ -158,7 +176,11 @@ fn test_batch_fsync_count() {
     // Exact count depends on timing, but should be batched
     // For now, just verify all commits succeeded
     for i in 0..10 {
-        assert!(storage.get_node_record(100 + i).is_ok(), "Node {} should be visible", 100 + i);
+        assert!(
+            storage.get_node_record(100 + i).is_ok(),
+            "Node {} should be visible",
+            100 + i
+        );
     }
 }
 
@@ -181,7 +203,9 @@ fn test_atomic_visibility_for_batch() {
         let barrier_clone = Arc::clone(&barrier);
 
         let handle = std::thread::spawn(move || {
-            let mut tx = tx_manager_clone.begin_transaction().expect("Begin should succeed");
+            let mut tx = tx_manager_clone
+                .begin_transaction()
+                .expect("Begin should succeed");
             let node = create_test_node(200 + i, 10.0, 20.0, 30.0);
             tx.create_node(node).expect("Create should succeed");
 
@@ -201,7 +225,9 @@ fn test_atomic_visibility_for_batch() {
 
     // All 5 nodes should be visible
     for i in 0..5 {
-        let node = storage.get_node_record(200 + i).expect("Node should be visible");
+        let node = storage
+            .get_node_record(200 + i)
+            .expect("Node should be visible");
         assert_eq!(node.id, 200 + i);
     }
 }
@@ -216,7 +242,9 @@ fn test_commit_timeout_prevents_indefinite_wait() {
     let start = Instant::now();
 
     // Single transaction (no batch to wait for)
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let node = create_test_node(300, 10.0, 20.0, 30.0);
     tx.create_node(node).expect("Create should succeed");
     tx.commit().expect("Commit should succeed");
@@ -225,18 +253,25 @@ fn test_commit_timeout_prevents_indefinite_wait() {
 
     // Should commit quickly, not wait for full batch
     // With timeout, single commit should complete in < 100ms
-    assert!(duration < Duration::from_millis(100),
-        "Single commit should not wait indefinitely for batch, took {:?}", duration);
+    assert!(
+        duration < Duration::from_millis(100),
+        "Single commit should not wait indefinitely for batch, took {:?}",
+        duration
+    );
 
     // Verify node is visible
-    assert!(storage.get_node_record(300).is_ok(), "Node should be visible");
+    assert!(
+        storage.get_node_record(300).is_ok(),
+        "Node should be visible"
+    );
 }
 
 #[test]
 fn test_throughput_improvement_sequential_baseline() {
     // RED: Establish baseline throughput for sequential commits
 
-    let (epoch_manager, storage, _test_dir) = setup_test_environment_large_wal("sequential_baseline");
+    let (epoch_manager, storage, _test_dir) =
+        setup_test_environment_large_wal("sequential_baseline");
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     let start = Instant::now();
@@ -244,7 +279,9 @@ fn test_throughput_improvement_sequential_baseline() {
 
     // Sequential commits (no batching possible)
     for i in 0..commit_count {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         let node = create_test_node(400 + i, 10.0, 20.0, 30.0);
         tx.create_node(node).expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -256,14 +293,19 @@ fn test_throughput_improvement_sequential_baseline() {
     println!("Sequential commit throughput: {:.2} tx/sec", throughput);
 
     // Baseline should be measurable (> 10 tx/sec even without batching)
-    assert!(throughput > 10.0, "Sequential throughput should be > 10 tx/sec, got {:.2}", throughput);
+    assert!(
+        throughput > 10.0,
+        "Sequential throughput should be > 10 tx/sec, got {:.2}",
+        throughput
+    );
 }
 
 #[test]
 fn test_throughput_improvement_concurrent_batched() {
     // RED: Concurrent commits with batching should be 10-100x faster
 
-    let (epoch_manager, storage, _test_dir) = setup_test_environment_large_wal("concurrent_batched");
+    let (epoch_manager, storage, _test_dir) =
+        setup_test_environment_large_wal("concurrent_batched");
     let tx_manager = Arc::new(TransactionManager::new(
         Arc::clone(&epoch_manager),
         Arc::clone(&storage),
@@ -278,7 +320,9 @@ fn test_throughput_improvement_concurrent_batched() {
         let tx_manager_clone = Arc::clone(&tx_manager);
 
         let handle = std::thread::spawn(move || {
-            let mut tx = tx_manager_clone.begin_transaction().expect("Begin should succeed");
+            let mut tx = tx_manager_clone
+                .begin_transaction()
+                .expect("Begin should succeed");
             let node = create_test_node(500 + i, 10.0, 20.0, 30.0);
             tx.create_node(node).expect("Create should succeed");
             tx.commit().expect("Commit should succeed");
@@ -303,7 +347,11 @@ fn test_throughput_improvement_concurrent_batched() {
 
     // Verify all nodes visible
     for i in 0..commit_count {
-        assert!(storage.get_node_record(500 + i).is_ok(), "Node {} should be visible", 500 + i);
+        assert!(
+            storage.get_node_record(500 + i).is_ok(),
+            "Node {} should be visible",
+            500 + i
+        );
     }
 }
 
@@ -344,7 +392,9 @@ fn test_single_transaction_not_delayed() {
 
     let start = Instant::now();
 
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
     let node = create_test_node(600, 10.0, 20.0, 30.0);
     tx.create_node(node).expect("Create should succeed");
     tx.commit().expect("Commit should succeed");
@@ -352,6 +402,9 @@ fn test_single_transaction_not_delayed() {
     let duration = start.elapsed();
 
     // Single transaction should commit immediately (with timeout)
-    assert!(duration < Duration::from_millis(50),
-        "Single transaction should not be delayed, took {:?}", duration);
+    assert!(
+        duration < Duration::from_millis(50),
+        "Single transaction should not be delayed, took {:?}",
+        duration
+    );
 }

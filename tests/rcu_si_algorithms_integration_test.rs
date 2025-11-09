@@ -5,12 +5,12 @@
 
 use geographdb_prototype::acceleration::rcu_si::{RcusiMvcc, ThermalPolicy, ThermalState};
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::spatial::octree::{Octree, BoundingBox};
+use geographdb_prototype::spatial::octree::{BoundingBox, Octree};
 use geographdb_prototype::storage::data_structures::NodePoint;
+use glam::Vec3;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use glam::Vec3;
 
 /// Helper function to create a populated octree for testing
 fn create_test_octree() -> Octree {
@@ -57,7 +57,7 @@ fn test_rcu_si_concurrent_spatial_queries() {
                 let center = Vec3::new(
                     (thread_id * 20) as f32 - 50.0,
                     (query_id * 10) as f32 - 50.0,
-                    0.0
+                    0.0,
                 );
                 let _nodes = snap.query_sphere(center, 30.0);
 
@@ -76,9 +76,16 @@ fn test_rcu_si_concurrent_spatial_queries() {
 
     // Thermal tracking should show accesses (5 threads * 10 queries = 50+)
     let stats = rcu_mvcc.get_thermal_stats().unwrap();
-    assert!(stats.access_count >= 50, "Should track at least 50 accesses: {}", stats.access_count);
+    assert!(
+        stats.access_count >= 50,
+        "Should track at least 50 accesses: {}",
+        stats.access_count
+    );
 
-    println!("Concurrent queries test: {} accesses tracked", stats.access_count);
+    println!(
+        "Concurrent queries test: {} accesses tracked",
+        stats.access_count
+    );
 
     drop(snapshot1);
 }
@@ -139,7 +146,12 @@ fn test_rcu_si_k_hop_neighborhood_simulation() {
         let radius = 20.0 + (i as f32 * 10.0);
         let neighbors = snapshot.query_sphere(*center, radius);
 
-        println!("OAKN simulation {}: found {} neighbors within radius {}", i, neighbors.len(), radius);
+        println!(
+            "OAKN simulation {}: found {} neighbors within radius {}",
+            i,
+            neighbors.len(),
+            radius
+        );
 
         // Verify spatial pruning is effective
         assert!(neighbors.len() > 0, "Should find some neighbors");
@@ -147,7 +159,10 @@ fn test_rcu_si_k_hop_neighborhood_simulation() {
 
     // Thermal tracking should show all queries
     let stats = rcu_mvcc.get_thermal_stats().unwrap();
-    assert!(stats.access_count >= 3, "Should track at least 3 k-hop queries");
+    assert!(
+        stats.access_count >= 3,
+        "Should track at least 3 k-hop queries"
+    );
 }
 
 #[test]
@@ -268,14 +283,23 @@ fn test_rcu_si_thermal_tracking_during_workload() {
     let stats = rcu_mvcc.get_thermal_stats().unwrap();
     assert_eq!(stats.access_count, 25);
     assert!(stats.access_frequency > 0.0);
-    assert!(stats.access_recency > 0.5, "Recent access should have high recency: {}", stats.access_recency);
+    assert!(
+        stats.access_recency > 0.5,
+        "Recent access should have high recency: {}",
+        stats.access_recency
+    );
 
-    println!("Thermal tracking: {} accesses, frequency: {:.2}, recency: {:.2}",
-             stats.access_count, stats.access_frequency, stats.access_recency);
+    println!(
+        "Thermal tracking: {} accesses, frequency: {:.2}, recency: {:.2}",
+        stats.access_count, stats.access_frequency, stats.access_recency
+    );
 
     // Verify thermal state is reasonable
     let thermal_state = rcu_mvcc.get_thermal_state();
-    assert!(matches!(thermal_state, ThermalState::Hot | ThermalState::Warm));
+    assert!(matches!(
+        thermal_state,
+        ThermalState::Hot | ThermalState::Warm
+    ));
 }
 
 #[test]
@@ -299,14 +323,22 @@ fn test_rcu_si_hot_data_detection() {
     }
 
     let stats = rcu_mvcc.get_thermal_stats().unwrap();
-    println!("Hot data test: frequency = {:.2}, state = {:?}",
-             stats.access_frequency, stats.thermal_state);
+    println!(
+        "Hot data test: frequency = {:.2}, state = {:?}",
+        stats.access_frequency, stats.thermal_state
+    );
 
     // Should NOT recommend migration to cold storage
-    assert!(!rcu_mvcc.should_migrate_to_cold(), "Hot data should not migrate to cold");
+    assert!(
+        !rcu_mvcc.should_migrate_to_cold(),
+        "Hot data should not migrate to cold"
+    );
 
     // State should be Hot or Warm
-    assert!(matches!(stats.thermal_state, ThermalState::Hot | ThermalState::Warm));
+    assert!(matches!(
+        stats.thermal_state,
+        ThermalState::Hot | ThermalState::Warm
+    ));
 }
 
 #[test]
@@ -333,14 +365,19 @@ fn test_rcu_si_cold_data_detection() {
     }
 
     let stats = rcu_mvcc.get_thermal_stats().unwrap();
-    println!("Cold data test: frequency = {:.2}, recency = {:.4}, state = {:?}",
-             stats.access_frequency, stats.access_recency, stats.thermal_state);
+    println!(
+        "Cold data test: frequency = {:.2}, recency = {:.4}, state = {:?}",
+        stats.access_frequency, stats.access_recency, stats.thermal_state
+    );
 
     // Should have very low frequency and recency
     assert!(stats.access_frequency < 1.0);
     assert!(stats.access_recency < 0.01);
 
     // Should recommend migration to cold storage (LSTS)
-    assert!(rcu_mvcc.should_migrate_to_cold(), "Cold data should migrate to LSTS");
+    assert!(
+        rcu_mvcc.should_migrate_to_cold(),
+        "Cold data should migrate to LSTS"
+    );
     assert_eq!(stats.thermal_state, ThermalState::Cold);
 }

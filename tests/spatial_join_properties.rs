@@ -9,12 +9,12 @@
 //! **Current Implementation:** Naive O(N × M) double iteration
 //! **Future Optimization:** Dual-octree traversal (Month 2)
 
-use geographdb_prototype::{Store, build_store};
 use geographdb_prototype::engine::spatial::SpatialJoinEngine;
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
 use geographdb_prototype::spatial::octree::BoundingBox;
+use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
+use geographdb_prototype::{build_store, Store};
 use glam::Vec3;
-use std::collections::{HashSet, HashMap};
+use std::collections::{HashMap, HashSet};
 
 /// Helper: Create test store with nodes at known positions and timestamps
 fn create_test_store_with_spatial_data() -> anyhow::Result<Store> {
@@ -42,7 +42,9 @@ fn create_test_store_with_spatial_data() -> anyhow::Result<Store> {
         let node = NodeRec {
             id,
             morton_code: 0,
-            x, y, z,
+            x,
+            y,
+            z,
             edge_off: 0,
             edge_len: 0,
             flags: 0,
@@ -75,20 +77,12 @@ fn test_distance_join_symmetry() -> anyhow::Result<()> {
     let max_distance = 15.0; // Should find some neighbors within this range
 
     // Join A with B
-    let results_a_join_b = store.spatial_join_distance(
-        set_a.clone(),
-        set_b.clone(),
-        max_distance,
-        timestamp,
-    )?;
+    let results_a_join_b =
+        store.spatial_join_distance(set_a.clone(), set_b.clone(), max_distance, timestamp)?;
 
     // Join B with A (reversed)
-    let results_b_join_a = store.spatial_join_distance(
-        set_b.clone(),
-        set_a.clone(),
-        max_distance,
-        timestamp,
-    )?;
+    let results_b_join_a =
+        store.spatial_join_distance(set_b.clone(), set_a.clone(), max_distance, timestamp)?;
 
     // Symmetry: Results should be equivalent (ignoring order and left/right swap)
     // Convert to sets of (id_pair, distance) for comparison
@@ -114,7 +108,10 @@ fn test_distance_join_symmetry() -> anyhow::Result<()> {
         "Symmetry: A join B should equal B join A (with swapped roles)"
     );
 
-    println!("✓ Symmetry property: Found {} pairs in both directions", pairs_a.len());
+    println!(
+        "✓ Symmetry property: Found {} pairs in both directions",
+        pairs_a.len()
+    );
 
     Ok(())
 }
@@ -144,8 +141,11 @@ fn test_intersect_join_symmetry() -> anyhow::Result<()> {
     // Both should find entities inside bbox paired with candidates
     // Results are symmetric in the sense that all bbox entities are found regardless of candidate set
 
-    println!("✓ Intersect join symmetry: Found {} pairs with set A, {} pairs with set B",
-             results_a.len(), results_b.len());
+    println!(
+        "✓ Intersect join symmetry: Found {} pairs with set A, {} pairs with set B",
+        results_a.len(),
+        results_b.len()
+    );
 
     Ok(())
 }
@@ -186,8 +186,16 @@ fn test_distance_join_idempotence() -> anyhow::Result<()> {
     )?;
 
     // All three executions should produce identical results
-    assert_eq!(results_1.len(), results_2.len(), "Idempotence: Results length should be identical");
-    assert_eq!(results_1.len(), results_3.len(), "Idempotence: Results length should be identical");
+    assert_eq!(
+        results_1.len(),
+        results_2.len(),
+        "Idempotence: Results length should be identical"
+    );
+    assert_eq!(
+        results_1.len(),
+        results_3.len(),
+        "Idempotence: Results length should be identical"
+    );
 
     // Compare element-by-element (sorted by IDs for determinism)
     let mut sorted_1 = results_1.clone();
@@ -199,15 +207,27 @@ fn test_distance_join_idempotence() -> anyhow::Result<()> {
     sorted_3.sort_by_key(|r| (r.left.id, r.right.id));
 
     for i in 0..sorted_1.len() {
-        assert_eq!(sorted_1[i].left.id, sorted_2[i].left.id, "Idempotence: left.id must match");
-        assert_eq!(sorted_1[i].right.id, sorted_2[i].right.id, "Idempotence: right.id must match");
+        assert_eq!(
+            sorted_1[i].left.id, sorted_2[i].left.id,
+            "Idempotence: left.id must match"
+        );
+        assert_eq!(
+            sorted_1[i].right.id, sorted_2[i].right.id,
+            "Idempotence: right.id must match"
+        );
 
         // Compare distances with floating-point tolerance
         let dist_diff = (sorted_1[i].distance.unwrap() - sorted_2[i].distance.unwrap()).abs();
-        assert!(dist_diff < 1e-6, "Idempotence: Distances must match within tolerance");
+        assert!(
+            dist_diff < 1e-6,
+            "Idempotence: Distances must match within tolerance"
+        );
     }
 
-    println!("✓ Idempotence property: {} pairs identical across 3 executions", results_1.len());
+    println!(
+        "✓ Idempotence property: {} pairs identical across 3 executions",
+        results_1.len()
+    );
 
     Ok(())
 }
@@ -229,10 +249,21 @@ fn test_intersect_join_idempotence() -> anyhow::Result<()> {
     let results_2 = store.spatial_join_intersect(&bbox, candidates.clone(), timestamp)?;
     let results_3 = store.spatial_join_intersect(&bbox, candidates.clone(), timestamp)?;
 
-    assert_eq!(results_1.len(), results_2.len(), "Idempotence: Intersect join must be deterministic");
-    assert_eq!(results_1.len(), results_3.len(), "Idempotence: Intersect join must be deterministic");
+    assert_eq!(
+        results_1.len(),
+        results_2.len(),
+        "Idempotence: Intersect join must be deterministic"
+    );
+    assert_eq!(
+        results_1.len(),
+        results_3.len(),
+        "Idempotence: Intersect join must be deterministic"
+    );
 
-    println!("✓ Intersect idempotence: {} pairs consistent across executions", results_1.len());
+    println!(
+        "✓ Intersect idempotence: {} pairs consistent across executions",
+        results_1.len()
+    );
 
     Ok(())
 }
@@ -243,7 +274,10 @@ fn test_intersect_join_idempotence() -> anyhow::Result<()> {
 
 #[test]
 fn test_temporal_consistency_with_gaps() -> anyhow::Result<()> {
-    std::env::set_var("GEODB_BASE_PATH", "./data/test_spatial_temporal_consistency");
+    std::env::set_var(
+        "GEODB_BASE_PATH",
+        "./data/test_spatial_temporal_consistency",
+    );
     std::env::set_var("GEODB_RESET", "1");
 
     let mut store = build_store()?;
@@ -254,13 +288,13 @@ fn test_temporal_consistency_with_gaps() -> anyhow::Result<()> {
     // Nodes 14-16: valid at timestamp 3000
 
     let test_data = vec![
-        (8u64, 0.0, 1000u64),   // Valid at t=1000
+        (8u64, 0.0, 1000u64), // Valid at t=1000
         (9u64, 10.0, 1000u64),
         (10u64, 20.0, 1000u64),
-        (11u64, 0.0, 2000u64),  // Valid at t=2000
+        (11u64, 0.0, 2000u64), // Valid at t=2000
         (12u64, 10.0, 2000u64),
         (13u64, 20.0, 2000u64),
-        (14u64, 0.0, 3000u64),  // Valid at t=3000
+        (14u64, 0.0, 3000u64), // Valid at t=3000
         (15u64, 10.0, 3000u64),
         (16u64, 20.0, 3000u64),
     ];
@@ -286,12 +320,8 @@ fn test_temporal_consistency_with_gaps() -> anyhow::Result<()> {
     }
 
     // Query at timestamp 1000 - should only find nodes 8-10
-    let results_t1000 = store.spatial_join_distance(
-        vec![8, 9, 10],
-        vec![8, 9, 10, 11, 12, 13],
-        15.0,
-        1000,
-    )?;
+    let results_t1000 =
+        store.spatial_join_distance(vec![8, 9, 10], vec![8, 9, 10, 11, 12, 13], 15.0, 1000)?;
 
     // Verify temporal consistency: all results have begin_ts <= 1000
     for result in &results_t1000 {
@@ -306,12 +336,8 @@ fn test_temporal_consistency_with_gaps() -> anyhow::Result<()> {
     }
 
     // Query at timestamp 2000 - should only find nodes 11-13
-    let results_t2000 = store.spatial_join_distance(
-        vec![11, 12, 13],
-        vec![8, 9, 10, 11, 12, 13],
-        15.0,
-        2000,
-    )?;
+    let results_t2000 =
+        store.spatial_join_distance(vec![11, 12, 13], vec![8, 9, 10, 11, 12, 13], 15.0, 2000)?;
 
     // Verify no mixing of temporal versions
     for result in &results_t2000 {
@@ -325,8 +351,11 @@ fn test_temporal_consistency_with_gaps() -> anyhow::Result<()> {
         );
     }
 
-    println!("✓ Temporal consistency: {} results at t=1000, {} results at t=2000",
-             results_t1000.len(), results_t2000.len());
+    println!(
+        "✓ Temporal consistency: {} results at t=1000, {} results at t=2000",
+        results_t1000.len(),
+        results_t2000.len()
+    );
 
     Ok(())
 }
@@ -344,12 +373,8 @@ fn test_self_join_prevention() -> anyhow::Result<()> {
     let max_distance = 50.0; // Large enough to find many pairs
     let timestamp = 1000;
 
-    let results = store.spatial_join_distance(
-        node_ids.clone(),
-        node_ids.clone(),
-        max_distance,
-        timestamp,
-    )?;
+    let results =
+        store.spatial_join_distance(node_ids.clone(), node_ids.clone(), max_distance, timestamp)?;
 
     // Verify: No (a,a) pairs exist
     for result in &results {
@@ -360,7 +385,10 @@ fn test_self_join_prevention() -> anyhow::Result<()> {
         );
     }
 
-    println!("✓ Self-join prevention: Verified {} pairs, none are self-joins", results.len());
+    println!(
+        "✓ Self-join prevention: Verified {} pairs, none are self-joins",
+        results.len()
+    );
 
     Ok(())
 }
@@ -389,7 +417,10 @@ fn test_self_join_prevention_intersect() -> anyhow::Result<()> {
         );
     }
 
-    println!("✓ Intersect self-join prevention: {} pairs verified", results.len());
+    println!(
+        "✓ Intersect self-join prevention: {} pairs verified",
+        results.len()
+    );
 
     Ok(())
 }
@@ -420,7 +451,9 @@ fn test_distance_accuracy() -> anyhow::Result<()> {
         let node = NodeRec {
             id,
             morton_code: 0,
-            x, y, z,
+            x,
+            y,
+            z,
             edge_off: 0,
             edge_len: 0,
             flags: 0,
@@ -435,14 +468,13 @@ fn test_distance_accuracy() -> anyhow::Result<()> {
     }
 
     // Query: Find all pairs within 12.0 units from node 8
-    let results = store.spatial_join_distance(
-        vec![8],
-        vec![9, 10],
-        12.0,
-        1000,
-    )?;
+    let results = store.spatial_join_distance(vec![8], vec![9, 10], 12.0, 1000)?;
 
-    assert_eq!(results.len(), 2, "Should find both node 9 and node 10 within 12.0 units");
+    assert_eq!(
+        results.len(),
+        2,
+        "Should find both node 9 and node 10 within 12.0 units"
+    );
 
     // Verify distances are accurate
     for result in &results {
@@ -450,13 +482,21 @@ fn test_distance_accuracy() -> anyhow::Result<()> {
             let dist = result.distance.unwrap();
             let expected = 5.0;
             let error = (dist - expected).abs();
-            assert!(error < 1e-5, "Distance to node 9 should be 5.0, got {}", dist);
+            assert!(
+                error < 1e-5,
+                "Distance to node 9 should be 5.0, got {}",
+                dist
+            );
             println!("✓ Distance to node 9: {:.6} (expected 5.0)", dist);
         } else if result.right.id == 10 {
             let dist = result.distance.unwrap();
             let expected = 10.0;
             let error = (dist - expected).abs();
-            assert!(error < 1e-5, "Distance to node 10 should be 10.0, got {}", dist);
+            assert!(
+                error < 1e-5,
+                "Distance to node 10 should be 10.0, got {}",
+                dist
+            );
             println!("✓ Distance to node 10: {:.6} (expected 10.0)", dist);
         }
     }

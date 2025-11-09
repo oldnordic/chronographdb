@@ -13,10 +13,10 @@
 //! using dual-octree spatial pruning (target: O(N log M) complexity).
 
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
-use geographdb_prototype::{build_store, Store};
 use geographdb_prototype::engine::spatial::SpatialJoinEngine;
 use geographdb_prototype::spatial::octree::BoundingBox;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
+use geographdb_prototype::{build_store, Store};
 use glam::Vec3;
 
 /// Helper: Create a test store with N nodes in a grid layout
@@ -84,14 +84,14 @@ fn bench_distance_join(c: &mut Criterion) {
 
     for (num_sources, num_candidates, label) in configs {
         let total_nodes = num_sources + num_candidates;
-        let store = create_test_store_with_nodes(total_nodes)
-            .expect("Failed to create test store");
+        let store = create_test_store_with_nodes(total_nodes).expect("Failed to create test store");
 
         // Source IDs: [100, 100+num_sources)
         let source_ids: Vec<u64> = (100..(100 + num_sources as u64)).collect();
 
         // Candidate IDs: [100+num_sources, 100+total_nodes)
-        let candidate_ids: Vec<u64> = ((100 + num_sources as u64)..(100 + total_nodes as u64)).collect();
+        let candidate_ids: Vec<u64> =
+            ((100 + num_sources as u64)..(100 + total_nodes as u64)).collect();
 
         let max_distance = 50.0; // Large enough to find neighbors
         let timestamp = 1000;
@@ -101,12 +101,14 @@ fn bench_distance_join(c: &mut Criterion) {
             &(source_ids, candidate_ids, max_distance, timestamp),
             |b, (sources, candidates, dist, ts)| {
                 b.iter(|| {
-                    let results = store.spatial_join_distance(
-                        black_box(sources.clone()),
-                        black_box(candidates.clone()),
-                        black_box(*dist),
-                        black_box(*ts),
-                    ).expect("Distance join failed");
+                    let results = store
+                        .spatial_join_distance(
+                            black_box(sources.clone()),
+                            black_box(candidates.clone()),
+                            black_box(*dist),
+                            black_box(*ts),
+                        )
+                        .expect("Distance join failed");
 
                     black_box(results)
                 })
@@ -129,8 +131,7 @@ fn bench_intersect_join(c: &mut Criterion) {
     ];
 
     for (num_nodes, bbox_size, label) in configs {
-        let store = create_test_store_with_nodes(num_nodes)
-            .expect("Failed to create test store");
+        let store = create_test_store_with_nodes(num_nodes).expect("Failed to create test store");
 
         // Query bbox centered at origin
         let bbox = BoundingBox {
@@ -147,11 +148,13 @@ fn bench_intersect_join(c: &mut Criterion) {
             &(bbox, candidate_ids, timestamp),
             |b, (query_bbox, candidates, ts)| {
                 b.iter(|| {
-                    let results = store.spatial_join_intersect(
-                        black_box(query_bbox),
-                        black_box(candidates.clone()),
-                        black_box(*ts),
-                    ).expect("Intersect join failed");
+                    let results = store
+                        .spatial_join_intersect(
+                            black_box(query_bbox),
+                            black_box(candidates.clone()),
+                            black_box(*ts),
+                        )
+                        .expect("Intersect join failed");
 
                     black_box(results)
                 })
@@ -168,14 +171,13 @@ fn bench_self_join(c: &mut Criterion) {
 
     // Test configurations: (num_nodes, expected_pairs)
     let configs = vec![
-        (20, "400_pairs"),   // 20 × 20 = 400 pairs (excluding self)
-        (50, "2.5K_pairs"),  // 50 × 50 = 2.5K pairs
-        (100, "10K_pairs"),  // 100 × 100 = 10K pairs
+        (20, "400_pairs"),  // 20 × 20 = 400 pairs (excluding self)
+        (50, "2.5K_pairs"), // 50 × 50 = 2.5K pairs
+        (100, "10K_pairs"), // 100 × 100 = 10K pairs
     ];
 
     for (num_nodes, label) in configs {
-        let store = create_test_store_with_nodes(num_nodes)
-            .expect("Failed to create test store");
+        let store = create_test_store_with_nodes(num_nodes).expect("Failed to create test store");
 
         let node_ids: Vec<u64> = (100..(100 + num_nodes as u64)).collect();
         let max_distance = 100.0; // Large enough for many neighbors
@@ -186,12 +188,14 @@ fn bench_self_join(c: &mut Criterion) {
             &(node_ids.clone(), node_ids, max_distance, timestamp),
             |b, (sources, candidates, dist, ts)| {
                 b.iter(|| {
-                    let results = store.spatial_join_distance(
-                        black_box(sources.clone()),
-                        black_box(candidates.clone()),
-                        black_box(*dist),
-                        black_box(*ts),
-                    ).expect("Self-join failed");
+                    let results = store
+                        .spatial_join_distance(
+                            black_box(sources.clone()),
+                            black_box(candidates.clone()),
+                            black_box(*dist),
+                            black_box(*ts),
+                        )
+                        .expect("Self-join failed");
 
                     black_box(results)
                 })
@@ -241,9 +245,9 @@ fn bench_temporal_filtering(c: &mut Criterion) {
 
     // Benchmark with different temporal predicates
     let timestamps = vec![
-        (1000, "early_ts"),   // Only first few nodes
-        (5000, "mid_ts"),     // About half the nodes
-        (10000, "late_ts"),   // All nodes
+        (1000, "early_ts"), // Only first few nodes
+        (5000, "mid_ts"),   // About half the nodes
+        (10000, "late_ts"), // All nodes
     ];
 
     for (timestamp, label) in timestamps {
@@ -256,12 +260,14 @@ fn bench_temporal_filtering(c: &mut Criterion) {
             &(source_ids, candidate_ids, max_distance, timestamp),
             |b, (sources, candidates, dist, ts)| {
                 b.iter(|| {
-                    let results = store.spatial_join_distance(
-                        black_box(sources.clone()),
-                        black_box(candidates.clone()),
-                        black_box(*dist),
-                        black_box(*ts),
-                    ).expect("Temporal join failed");
+                    let results = store
+                        .spatial_join_distance(
+                            black_box(sources.clone()),
+                            black_box(candidates.clone()),
+                            black_box(*dist),
+                            black_box(*ts),
+                        )
+                        .expect("Temporal join failed");
 
                     black_box(results)
                 })

@@ -2,12 +2,12 @@
 //
 // Monitors certificate expiration and triggers rotation when needed
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tokio::time::{Duration, interval};
+use tokio::time::{interval, Duration};
 
-use super::certificate::{CertificateManager, CertificateInfo};
+use super::certificate::{CertificateInfo, CertificateManager};
 
 /// Rotation policy configuration
 #[derive(Debug, Clone)]
@@ -23,9 +23,9 @@ pub struct RotationPolicy {
 impl Default for RotationPolicy {
     fn default() -> Self {
         Self {
-            rotation_threshold_days: 30,   // Rotate 30 days before expiration
-            check_interval_seconds: 3600,  // Check every hour
-            auto_rotate: false,            // Manual rotation by default
+            rotation_threshold_days: 30,  // Rotate 30 days before expiration
+            check_interval_seconds: 3600, // Check every hour
+            auto_rotate: false,           // Manual rotation by default
         }
     }
 }
@@ -34,22 +34,16 @@ impl Default for RotationPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RotationEvent {
     /// Certificate is about to expire
-    ExpirationWarning {
-        days_remaining: u64,
-    },
+    ExpirationWarning { days_remaining: u64 },
     /// Certificate needs rotation
-    RotationNeeded {
-        days_remaining: u64,
-    },
+    RotationNeeded { days_remaining: u64 },
     /// Certificate has been rotated
     Rotated {
         old_expiry: time::OffsetDateTime,
         new_expiry: time::OffsetDateTime,
     },
     /// Certificate has expired
-    Expired {
-        expired_at: time::OffsetDateTime,
-    },
+    Expired { expired_at: time::OffsetDateTime },
 }
 
 /// Rotation monitor
@@ -140,7 +134,8 @@ impl RotationMonitor {
         events: &Arc<RwLock<Vec<RotationEvent>>>,
     ) -> Result<()> {
         let mgr = cert_manager.read().await;
-        let info = mgr.get_current_certificate_info()
+        let info = mgr
+            .get_current_certificate_info()
             .context("Failed to get certificate info")?;
 
         let days_remaining = info.days_until_expiry();
@@ -232,11 +227,9 @@ impl CertificateRotator {
         validity_days: u32,
     ) -> Result<()> {
         // Generate new certificate
-        let (_new_cert, _new_key) = cert_manager.generate_self_signed_certificate(
-            common_name,
-            alt_names,
-            validity_days,
-        ).context("Failed to generate new certificate")?;
+        let (_new_cert, _new_key) = cert_manager
+            .generate_self_signed_certificate(common_name, alt_names, validity_days)
+            .context("Failed to generate new certificate")?;
 
         // Note: In a full implementation, this would:
         // 1. Store old certificate for grace period
@@ -254,7 +247,8 @@ impl CertificateRotator {
         key_path: &str,
     ) -> Result<()> {
         // Load new certificate
-        let (_new_cert, _new_key) = cert_manager.load_certificate(cert_path, key_path)
+        let (_new_cert, _new_key) = cert_manager
+            .load_certificate(cert_path, key_path)
             .context("Failed to load new certificate")?;
 
         Ok(())
@@ -307,11 +301,8 @@ mod tests {
         // Generate certificate
         {
             let mut mgr = cert_manager.write().await;
-            mgr.generate_self_signed_certificate(
-                "Test",
-                vec!["localhost".to_string()],
-                365,
-            ).unwrap();
+            mgr.generate_self_signed_certificate("Test", vec!["localhost".to_string()], 365)
+                .unwrap();
         }
 
         monitor.start_monitoring(cert_manager).await.unwrap();
@@ -324,11 +315,13 @@ mod tests {
     #[test]
     fn test_should_rotate() {
         let mut cert_mgr = CertificateManager::new().unwrap();
-        cert_mgr.generate_self_signed_certificate(
-            "Test",
-            vec!["localhost".to_string()],
-            30, // 30 days validity
-        ).unwrap();
+        cert_mgr
+            .generate_self_signed_certificate(
+                "Test",
+                vec!["localhost".to_string()],
+                30, // 30 days validity
+            )
+            .unwrap();
 
         let info = cert_mgr.get_current_certificate_info().unwrap();
 
@@ -343,11 +336,9 @@ mod tests {
     async fn test_rotate_self_signed() {
         let mut cert_mgr = CertificateManager::new().unwrap();
 
-        cert_mgr.generate_self_signed_certificate(
-            "Test 1",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        cert_mgr
+            .generate_self_signed_certificate("Test 1", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         let old_info = cert_mgr.get_current_certificate_info().unwrap();
 
@@ -357,7 +348,9 @@ mod tests {
             "Test 2",
             vec!["localhost".to_string()],
             365,
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
 
         let new_info = cert_mgr.get_current_certificate_info().unwrap();
 

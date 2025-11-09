@@ -8,15 +8,15 @@
 //
 // Use this module for storing encrypted data with automatic key versioning.
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use super::cipher::AesGcmCipher;
-use super::envelope::{EncryptedEnvelope, encrypt_with_envelope, decrypt_with_envelope};
-use super::key_manager::KeyManager;
+use super::envelope::{decrypt_with_envelope, encrypt_with_envelope, EncryptedEnvelope};
 use super::kdf::{self, KeyDerivation};
+use super::key_manager::KeyManager;
 
 /// Domain-specific encrypted storage
 ///
@@ -160,11 +160,14 @@ impl EncryptedStorageManager {
         // Cache domain storage
         {
             let mut domains = self.domains.write().await;
-            domains.insert(domain_name.to_string(), DomainStorage {
-                domain: storage.domain.clone(),
-                key_manager: storage.key_manager.clone(),
-                derived_keys: storage.derived_keys.clone(),
-            });
+            domains.insert(
+                domain_name.to_string(),
+                DomainStorage {
+                    domain: storage.domain.clone(),
+                    key_manager: storage.key_manager.clone(),
+                    derived_keys: storage.derived_keys.clone(),
+                },
+            );
         }
 
         Ok(storage)
@@ -247,7 +250,8 @@ impl EncryptedBlockStorage {
         let padded = self.domain.decrypt(ciphertext, key_version).await?;
 
         // Remove padding (find last non-zero byte)
-        let unpadded_len = padded.iter()
+        let unpadded_len = padded
+            .iter()
             .rposition(|&b| b != 0)
             .map(|pos| pos + 1)
             .unwrap_or(0);
@@ -420,7 +424,10 @@ mod tests {
         let data = b"Block data";
         let (ciphertext, version) = block_storage.encrypt_block(data).await.unwrap();
 
-        let decrypted = block_storage.decrypt_block(&ciphertext, version).await.unwrap();
+        let decrypted = block_storage
+            .decrypt_block(&ciphertext, version)
+            .await
+            .unwrap();
         assert_eq!(decrypted, data);
     }
 

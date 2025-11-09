@@ -3,13 +3,13 @@
 //! This module provides an ergonomic, type-safe interface to GeoGraphDB's
 //! spatiotemporal query engine.
 
+mod ingestion;
 mod query_builder;
 mod types;
-mod ingestion;
 
+pub use ingestion::{import_edges_csv, import_nodes_csv};
 pub use query_builder::QueryBuilder;
 pub use types::{Edge, Node, QueryResults};
-pub use ingestion::{import_nodes_csv, import_edges_csv};
 
 use crate::{build_store, Store};
 use anyhow::Result;
@@ -77,7 +77,9 @@ impl GeoGraph {
 
         let mut node = NodeRec {
             id: node_id,
-            x, y, z,
+            x,
+            y,
+            z,
             morton_code: 0,
             edge_off: 0,
             edge_len: 0,

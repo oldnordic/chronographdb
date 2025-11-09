@@ -21,23 +21,26 @@ fn main() -> anyhow::Result<()> {
 
     // Create edges (flight routes)
     println!("\nCreating flight routes...");
-    db.insert_edge(paris, berlin, 878.0)?;  // 878 km
+    db.insert_edge(paris, berlin, 878.0)?; // 878 km
     db.insert_edge(berlin, london, 932.0)?; // 932 km
-    db.insert_edge(paris, london, 344.0)?;  // 344 km
+    db.insert_edge(paris, london, 344.0)?; // 344 km
     println!("  ✓ Paris → Berlin (878 km)");
     println!("  ✓ Berlin → London (932 km)");
     println!("  ✓ Paris → London (344 km)");
 
     // Query nodes in spatial radius around Paris
     println!("\n🔍 Spatial Query: Cities within 1000 km of Paris");
-    let results = db.query()
+    let results = db
+        .query()
         .spatial_radius([48.8566, 2.3522, 0.0], 1000.0)
         .execute()?;
 
     println!("  Found {} cities:", results.nodes.len());
     for node in &results.nodes {
-        println!("    • Node {} at ({:.2}, {:.2}, {:.2})",
-                 node.id, node.x, node.y, node.z);
+        println!(
+            "    • Node {} at ({:.2}, {:.2}, {:.2})",
+            node.id, node.x, node.y, node.z
+        );
     }
 
     // Database stats

@@ -82,7 +82,10 @@ fn test_futex_stress_no_deadlock() {
     let expected_count = (THREAD_COUNT * ITERATIONS) as u64;
 
     println!("[REGRESSION TEST] Futex stress completed in {:?}", elapsed);
-    println!("[REGRESSION TEST] Counter: {} (expected: {})", final_count, expected_count);
+    println!(
+        "[REGRESSION TEST] Counter: {} (expected: {})",
+        final_count, expected_count
+    );
 
     assert_eq!(
         final_count, expected_count,
@@ -146,7 +149,10 @@ fn test_parking_lot_mutex_no_deadlock() {
     let final_count = *counter.lock();
     let expected_count = (THREAD_COUNT * ITERATIONS) as u64;
 
-    println!("[REGRESSION TEST] parking_lot stress completed in {:?}", elapsed);
+    println!(
+        "[REGRESSION TEST] parking_lot stress completed in {:?}",
+        elapsed
+    );
     println!("[REGRESSION TEST] Counter: {}", final_count);
 
     assert_eq!(final_count, expected_count);
@@ -186,7 +192,10 @@ fn test_lock_fairness() {
     // Verify all threads made progress
     for thread_id in 0..THREAD_COUNT {
         let count = data.iter().filter(|&&id| id == thread_id).count();
-        println!("[REGRESSION TEST] Thread {}: {} acquisitions", thread_id, count);
+        println!(
+            "[REGRESSION TEST] Thread {}: {} acquisitions",
+            thread_id, count
+        );
 
         assert!(
             count > 0,
@@ -222,7 +231,10 @@ fn test_extended_futex_stress() {
                 let lock_elapsed = lock_start.elapsed();
 
                 if lock_elapsed > LOCK_TIMEOUT {
-                    panic!("[DEADLOCK] Thread {} iteration {} hung", thread_id, iterations);
+                    panic!(
+                        "[DEADLOCK] Thread {} iteration {} hung",
+                        thread_id, iterations
+                    );
                 }
 
                 *guard += 1;
@@ -234,7 +246,10 @@ fn test_extended_futex_stress() {
                 }
             }
 
-            println!("[EXTENDED TEST] Thread {} completed {} iterations", thread_id, iterations);
+            println!(
+                "[EXTENDED TEST] Thread {} completed {} iterations",
+                thread_id, iterations
+            );
         });
 
         handles.push(handle);
@@ -253,7 +268,10 @@ fn test_extended_futex_stress() {
 
     println!("[EXTENDED TEST] Completed in {:?}", elapsed);
     println!("[EXTENDED TEST] Total operations: {}", final_count);
-    println!("[EXTENDED TEST] Throughput: {:.2} ops/sec", final_count as f64 / elapsed.as_secs_f64());
+    println!(
+        "[EXTENDED TEST] Throughput: {:.2} ops/sec",
+        final_count as f64 / elapsed.as_secs_f64()
+    );
 }
 
 /// Test that verifies StorageManager manifest lock doesn't deadlock
@@ -273,8 +291,7 @@ fn test_storage_manager_manifest_lock() {
 
     // This was the exact operation that caused futex deadlock without CPU optimization
     let storage_manager = StorageManager::open(
-        &test_dir,
-        4096, // nodes
+        &test_dir, 4096, // nodes
         4096, // edges
         4096, // octree
         4096, // wal
@@ -284,7 +301,10 @@ fn test_storage_manager_manifest_lock() {
 
     match storage_manager {
         Ok(_) => {
-            println!("[REGRESSION TEST] StorageManager opened successfully in {:?}", elapsed);
+            println!(
+                "[REGRESSION TEST] StorageManager opened successfully in {:?}",
+                elapsed
+            );
             assert!(
                 elapsed < Duration::from_secs(5),
                 "StorageManager::open took {:?} (should be < 5s)",

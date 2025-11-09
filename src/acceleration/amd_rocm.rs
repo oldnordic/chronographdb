@@ -8,11 +8,11 @@
 //!
 //! **Status**: REAL IMPLEMENTATION - No shortcuts, no fake code
 
-use anyhow::{Result, bail, Context};
+use crate::storage::data_structures::{EdgeRec, NodeRec};
+use anyhow::{bail, Context, Result};
+use glam::Vec3;
 use std::ffi::{c_void, CString};
 use std::ptr;
-use glam::Vec3;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
 
 // ============================================================================
 // HIP FFI Bindings - Direct bindings to AMD ROCm HIP runtime
@@ -100,7 +100,12 @@ extern "C" {
     // Memory management
     pub fn hipMalloc(ptr: *mut hipDeviceptr_t, size: usize) -> hipError_t;
     pub fn hipFree(ptr: hipDeviceptr_t) -> hipError_t;
-    pub fn hipMemcpy(dst: *mut c_void, src: *const c_void, size: usize, kind: hipMemcpyKind) -> hipError_t;
+    pub fn hipMemcpy(
+        dst: *mut c_void,
+        src: *const c_void,
+        size: usize,
+        kind: hipMemcpyKind,
+    ) -> hipError_t;
     pub fn hipMemcpyHtoD(dst: hipDeviceptr_t, src: *const c_void, size: usize) -> hipError_t;
     pub fn hipMemcpyDtoH(dst: *mut c_void, src: hipDeviceptr_t, size: usize) -> hipError_t;
     pub fn hipMemset(dst: hipDeviceptr_t, value: i32, size: usize) -> hipError_t;
@@ -108,7 +113,11 @@ extern "C" {
     // Module and kernel management
     pub fn hipModuleLoad(module: *mut hipModule_t, fname: *const i8) -> hipError_t;
     pub fn hipModuleUnload(module: hipModule_t) -> hipError_t;
-    pub fn hipModuleGetFunction(function: *mut hipFunction_t, module: hipModule_t, name: *const i8) -> hipError_t;
+    pub fn hipModuleGetFunction(
+        function: *mut hipFunction_t,
+        module: hipModule_t,
+        name: *const i8,
+    ) -> hipError_t;
     pub fn hipModuleLaunchKernel(
         f: hipFunction_t,
         grid_dim_x: u32,
@@ -208,11 +217,18 @@ impl AmdRocmBackend {
             }
 
             // Print device info
-            let device_name = std::ffi::CStr::from_ptr(self.device_props.name.as_ptr() as *const i8)
-                .to_string_lossy();
+            let device_name =
+                std::ffi::CStr::from_ptr(self.device_props.name.as_ptr() as *const i8)
+                    .to_string_lossy();
             println!("Selected AMD GPU: {}", device_name);
-            println!("  Compute Units: {}", self.device_props.multi_processor_count);
-            println!("  Global Memory: {} MB", self.device_props.total_global_mem / (1024 * 1024));
+            println!(
+                "  Compute Units: {}",
+                self.device_props.multi_processor_count
+            );
+            println!(
+                "  Global Memory: {} MB",
+                self.device_props.total_global_mem / (1024 * 1024)
+            );
             println!("  Wavefront Size: {}", self.device_props.warp_size);
 
             // Create stream for async operations
@@ -261,17 +277,22 @@ impl AmdRocmBackend {
             }
 
             // Convert path to CString
-            let path_cstr = CString::new(module_path)
-                .context("Failed to convert module path to CString")?;
+            let path_cstr =
+                CString::new(module_path).context("Failed to convert module path to CString")?;
 
             // Load module
             let mut module: hipModule_t = ptr::null_mut();
             let status = hipModuleLoad(&mut module, path_cstr.as_ptr());
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
-                bail!("hipModuleLoad failed for '{}': {} (code {})", module_path, error_msg, status);
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
+                bail!(
+                    "hipModuleLoad failed for '{}': {} (code {})",
+                    module_path,
+                    error_msg,
+                    status
+                );
             }
 
             println!("Loaded GPU module: {}", module_path);
@@ -300,17 +321,22 @@ impl AmdRocmBackend {
             }
 
             // Convert kernel name to CString
-            let name_cstr = CString::new(kernel_name)
-                .context("Failed to convert kernel name to CString")?;
+            let name_cstr =
+                CString::new(kernel_name).context("Failed to convert kernel name to CString")?;
 
             // Get function from module
             let mut function: hipFunction_t = ptr::null_mut();
             let status = hipModuleGetFunction(&mut function, module, name_cstr.as_ptr());
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
-                bail!("hipModuleGetFunction failed for '{}': {} (code {})", kernel_name, error_msg, status);
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
+                bail!(
+                    "hipModuleGetFunction failed for '{}': {} (code {})",
+                    kernel_name,
+                    error_msg,
+                    status
+                );
             }
 
             println!("Retrieved GPU kernel function: {}", kernel_name);
@@ -341,9 +367,14 @@ impl AmdRocmBackend {
             let status = hipMalloc(&mut ptr, size);
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
-                bail!("hipMalloc failed for {} bytes: {} (code {})", size, error_msg, status);
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
+                bail!(
+                    "hipMalloc failed for {} bytes: {} (code {})",
+                    size,
+                    error_msg,
+                    status
+                );
             }
 
             Ok(ptr)
@@ -368,8 +399,8 @@ impl AmdRocmBackend {
             let status = hipFree(ptr);
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
                 bail!("hipFree failed: {} (code {})", error_msg, status);
             }
 
@@ -399,8 +430,8 @@ impl AmdRocmBackend {
             );
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
                 bail!("hipMemcpyHtoD failed: {} (code {})", error_msg, status);
             }
 
@@ -430,8 +461,8 @@ impl AmdRocmBackend {
             );
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
                 bail!("hipMemcpyDtoH failed: {} (code {})", error_msg, status);
             }
 
@@ -463,18 +494,26 @@ impl AmdRocmBackend {
             // Launch kernel
             let status = hipModuleLaunchKernel(
                 function,
-                grid_dim.0, grid_dim.1, grid_dim.2,
-                block_dim.0, block_dim.1, block_dim.2,
-                0,  // shared memory bytes
+                grid_dim.0,
+                grid_dim.1,
+                grid_dim.2,
+                block_dim.0,
+                block_dim.1,
+                block_dim.2,
+                0, // shared memory bytes
                 self.stream,
                 kernel_params.as_ptr() as *mut *mut c_void,
-                ptr::null_mut(),  // extra parameters
+                ptr::null_mut(), // extra parameters
             );
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
-                bail!("hipModuleLaunchKernel failed: {} (code {})", error_msg, status);
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
+                bail!(
+                    "hipModuleLaunchKernel failed: {} (code {})",
+                    error_msg,
+                    status
+                );
             }
 
             Ok(())
@@ -499,9 +538,13 @@ impl AmdRocmBackend {
             let status = hipStreamSynchronize(self.stream);
 
             if status != HIP_SUCCESS {
-                let error_msg = std::ffi::CStr::from_ptr(hipGetErrorString(status))
-                    .to_string_lossy();
-                bail!("hipStreamSynchronize failed: {} (code {})", error_msg, status);
+                let error_msg =
+                    std::ffi::CStr::from_ptr(hipGetErrorString(status)).to_string_lossy();
+                bail!(
+                    "hipStreamSynchronize failed: {} (code {})",
+                    error_msg,
+                    status
+                );
             }
 
             Ok(())
@@ -531,7 +574,7 @@ impl AmdRocmBackend {
                 bail!("No GPU modules loaded - call load_module() first");
             }
 
-            let module = self.modules[0].0;  // geometric_ops.co
+            let module = self.modules[0].0; // geometric_ops.co
             let kernel = self.get_kernel(module, func_name)?;
 
             let data_size = data.len() * std::mem::size_of::<f32>();
@@ -540,9 +583,8 @@ impl AmdRocmBackend {
             let device_ptr = self.alloc_device(data_size)?;
 
             // Copy input data to GPU
-            let data_bytes = unsafe {
-                std::slice::from_raw_parts(data.as_ptr() as *const u8, data_size)
-            };
+            let data_bytes =
+                unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data_size) };
             self.copy_to_device(data_bytes, device_ptr)?;
 
             // Launch kernel
@@ -555,7 +597,12 @@ impl AmdRocmBackend {
                 &mut n_param as *mut i32 as *mut c_void,
             ];
 
-            self.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &kernel_params)?;
+            self.launch_kernel(
+                kernel,
+                (grid_size, 1, 1),
+                (block_size, 1, 1),
+                &kernel_params,
+            )?;
             self.synchronize()?;
 
             // Copy results back
@@ -576,9 +623,14 @@ impl AmdRocmBackend {
     ///
     /// High-level wrapper for BFS-based graph algorithms
     /// Builds CSR graph structure and executes on GPU
-    pub fn execute_graph_kernel(&mut self, algo_name: &str, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>> {
-        use std::ffi::c_void;
+    pub fn execute_graph_kernel(
+        &mut self,
+        algo_name: &str,
+        nodes: &[NodeRec],
+        edges: &[EdgeRec],
+    ) -> Result<Vec<u64>> {
         use std::collections::HashMap;
+        use std::ffi::c_void;
 
         if !self.initialized {
             bail!("ROCm backend not initialized");
@@ -596,7 +648,7 @@ impl AmdRocmBackend {
                 bail!("Graph kernels not loaded - call load_module('graph_ops.co')");
             }
 
-            let module = self.modules[1].0;  // graph_ops.co
+            let module = self.modules[1].0; // graph_ops.co
 
             // Select kernel based on algorithm name
             let kernel_name = match algo_name {
@@ -649,7 +701,7 @@ impl AmdRocmBackend {
 
             // Initialize frontier (start from node 0 for BFS)
             let mut frontier_in = vec![0i32; num_nodes];
-            frontier_in[0] = 1;  // Start BFS from first node
+            frontier_in[0] = 1; // Start BFS from first node
 
             let frontier_in_bytes = unsafe {
                 std::slice::from_raw_parts(frontier_in.as_ptr() as *const u8, frontier_size)
@@ -679,7 +731,12 @@ impl AmdRocmBackend {
                 &mut hop_param as *mut i32 as *mut c_void,
             ];
 
-            self.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &kernel_params)?;
+            self.launch_kernel(
+                kernel,
+                (grid_size, 1, 1),
+                (block_size, 1, 1),
+                &kernel_params,
+            )?;
             self.synchronize()?;
 
             // Free GPU memory
@@ -817,7 +874,10 @@ mod tests {
                 assert!(backend.get_compute_units().is_some());
             }
             Err(e) => {
-                println!("ROCm initialization failed (expected without AMD GPU): {}", e);
+                println!(
+                    "ROCm initialization failed (expected without AMD GPU): {}",
+                    e
+                );
                 // Not a test failure - just no hardware available
             }
         }

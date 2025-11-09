@@ -3,11 +3,11 @@
 // Provides authenticated encryption using AES-256-GCM (Galois/Counter Mode)
 // with 256-bit keys and 96-bit (12-byte) nonces.
 
-use anyhow::{Result, Context};
 use aes_gcm::{
     aead::{Aead, KeyInit, OsRng},
     Aes256Gcm, Nonce,
 };
+use anyhow::{Context, Result};
 use rand::RngCore;
 
 /// Nonce size for AES-GCM (96 bits / 12 bytes)
@@ -51,7 +51,8 @@ impl AesGcmCipher {
         let nonce = Nonce::from_slice(&nonce_bytes);
 
         // Encrypt with AEAD
-        let ciphertext = self.cipher
+        let ciphertext = self
+            .cipher
             .encrypt(nonce, plaintext)
             .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
 
@@ -85,7 +86,8 @@ impl AesGcmCipher {
         let nonce = Nonce::from_slice(nonce_bytes);
 
         // Decrypt and verify authentication tag
-        let plaintext = self.cipher
+        let plaintext = self
+            .cipher
             .decrypt(nonce, encrypted_data)
             .map_err(|e| anyhow::anyhow!("Decryption failed (authentication error): {}", e))?;
 
@@ -105,11 +107,15 @@ impl AesGcmCipher {
         let nonce = Nonce::from_slice(&nonce_bytes);
 
         // Encrypt with AAD
-        let ciphertext = self.cipher
-            .encrypt(nonce, aes_gcm::aead::Payload {
-                msg: plaintext,
-                aad,
-            })
+        let ciphertext = self
+            .cipher
+            .encrypt(
+                nonce,
+                aes_gcm::aead::Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
             .map_err(|e| anyhow::anyhow!("Encryption with AAD failed: {}", e))?;
 
         // Prepend nonce
@@ -138,12 +144,18 @@ impl AesGcmCipher {
         let nonce = Nonce::from_slice(nonce_bytes);
 
         // Decrypt and verify AAD
-        let plaintext = self.cipher
-            .decrypt(nonce, aes_gcm::aead::Payload {
-                msg: encrypted_data,
-                aad,
-            })
-            .map_err(|e| anyhow::anyhow!("Decryption with AAD failed (authentication error): {}", e))?;
+        let plaintext = self
+            .cipher
+            .decrypt(
+                nonce,
+                aes_gcm::aead::Payload {
+                    msg: encrypted_data,
+                    aad,
+                },
+            )
+            .map_err(|e| {
+                anyhow::anyhow!("Decryption with AAD failed (authentication error): {}", e)
+            })?;
 
         Ok(plaintext)
     }

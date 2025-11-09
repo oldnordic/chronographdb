@@ -11,11 +11,11 @@
 // - Master key never directly encrypts user data
 // - Each data block can have its own DEK
 
-use anyhow::{Result, Context};
 use super::cipher::AesGcmCipher;
 use super::key_manager::KEY_SIZE;
+use anyhow::{Context, Result};
 use rand::RngCore;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// Encrypted envelope containing encrypted data and encrypted DEK
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,9 +36,9 @@ pub struct EncryptedEnvelope {
 impl EncryptedEnvelope {
     /// Get total size of envelope (encrypted DEK + encrypted data + metadata)
     pub fn size(&self) -> usize {
-        self.encrypted_dek.len() +
-        self.encrypted_data.len() +
-        self.metadata.as_ref().map_or(0, |m| m.len())
+        self.encrypted_dek.len()
+            + self.encrypted_data.len()
+            + self.metadata.as_ref().map_or(0, |m| m.len())
     }
 
     /// Check if envelope is empty (no data)
@@ -65,15 +65,16 @@ pub fn encrypt_with_envelope(
     let dek = generate_dek()?;
 
     // Step 2: Encrypt data with DEK
-    let data_cipher = AesGcmCipher::new(dek.clone())
-        .context("Failed to create cipher with DEK")?;
-    let encrypted_data = data_cipher.encrypt(plaintext)
+    let data_cipher = AesGcmCipher::new(dek.clone()).context("Failed to create cipher with DEK")?;
+    let encrypted_data = data_cipher
+        .encrypt(plaintext)
         .context("Failed to encrypt data with DEK")?;
 
     // Step 3: Encrypt DEK with master key
     let master_cipher = AesGcmCipher::new(master_key.to_vec())
         .context("Failed to create cipher with master key")?;
-    let encrypted_dek = master_cipher.encrypt(&dek)
+    let encrypted_dek = master_cipher
+        .encrypt(&dek)
         .context("Failed to encrypt DEK with master key")?;
 
     Ok(EncryptedEnvelope {
@@ -110,14 +111,12 @@ pub fn encrypt_with_envelope_and_metadata(
 ///
 /// # Returns
 /// Decrypted plaintext
-pub fn decrypt_with_envelope(
-    envelope: &EncryptedEnvelope,
-    master_key: &[u8],
-) -> Result<Vec<u8>> {
+pub fn decrypt_with_envelope(envelope: &EncryptedEnvelope, master_key: &[u8]) -> Result<Vec<u8>> {
     // Step 1: Decrypt DEK with master key
     let master_cipher = AesGcmCipher::new(master_key.to_vec())
         .context("Failed to create cipher with master key")?;
-    let dek = master_cipher.decrypt(&envelope.encrypted_dek)
+    let dek = master_cipher
+        .decrypt(&envelope.encrypted_dek)
         .context("Failed to decrypt DEK (wrong key version or corrupted data)")?;
 
     if dek.len() != KEY_SIZE {
@@ -125,9 +124,9 @@ pub fn decrypt_with_envelope(
     }
 
     // Step 2: Decrypt data with DEK
-    let data_cipher = AesGcmCipher::new(dek)
-        .context("Failed to create cipher with DEK")?;
-    let plaintext = data_cipher.decrypt(&envelope.encrypted_data)
+    let data_cipher = AesGcmCipher::new(dek).context("Failed to create cipher with DEK")?;
+    let plaintext = data_cipher
+        .decrypt(&envelope.encrypted_data)
         .context("Failed to decrypt data with DEK")?;
 
     Ok(plaintext)
@@ -152,13 +151,15 @@ pub fn reencrypt_envelope(
     // Decrypt DEK with old master key
     let old_cipher = AesGcmCipher::new(old_master_key.to_vec())
         .context("Failed to create cipher with old master key")?;
-    let dek = old_cipher.decrypt(&envelope.encrypted_dek)
+    let dek = old_cipher
+        .decrypt(&envelope.encrypted_dek)
         .context("Failed to decrypt DEK with old master key")?;
 
     // Encrypt DEK with new master key
     let new_cipher = AesGcmCipher::new(new_master_key.to_vec())
         .context("Failed to create cipher with new master key")?;
-    let encrypted_dek = new_cipher.encrypt(&dek)
+    let encrypted_dek = new_cipher
+        .encrypt(&dek)
         .context("Failed to encrypt DEK with new master key")?;
 
     // Create new envelope with same data but new encrypted DEK
@@ -199,9 +200,9 @@ pub fn batch_decrypt(
     envelopes
         .into_iter()
         .map(|envelope| {
-            let master_key = master_keys
-                .get(&envelope.key_version)
-                .ok_or_else(|| anyhow::anyhow!("Master key version {} not found", envelope.key_version))?;
+            let master_key = master_keys.get(&envelope.key_version).ok_or_else(|| {
+                anyhow::anyhow!("Master key version {} not found", envelope.key_version)
+            })?;
             decrypt_with_envelope(envelope, master_key)
         })
         .collect()
@@ -240,7 +241,10 @@ mod tests {
         let envelope = encrypt_with_envelope(plaintext, &master_key, 1).unwrap();
         let size = envelope.size();
 
-        assert_eq!(size, envelope.encrypted_dek.len() + envelope.encrypted_data.len());
+        assert_eq!(
+            size,
+            envelope.encrypted_dek.len() + envelope.encrypted_data.len()
+        );
         assert!(!envelope.is_empty());
     }
 
@@ -250,12 +254,9 @@ mod tests {
         let master_key = generate_test_master_key();
         let metadata = b"compression=gzip;type=json".to_vec();
 
-        let envelope = encrypt_with_envelope_and_metadata(
-            plaintext,
-            &master_key,
-            1,
-            metadata.clone(),
-        ).unwrap();
+        let envelope =
+            encrypt_with_envelope_and_metadata(plaintext, &master_key, 1, metadata.clone())
+                .unwrap();
 
         assert_eq!(envelope.metadata, Some(metadata));
 
@@ -286,7 +287,8 @@ mod tests {
         let envelope = encrypt_with_envelope(plaintext, &old_master_key, 1).unwrap();
 
         // Re-encrypt envelope for key rotation
-        let reencrypted = reencrypt_envelope(&envelope, &old_master_key, &new_master_key, 2).unwrap();
+        let reencrypted =
+            reencrypt_envelope(&envelope, &old_master_key, &new_master_key, 2).unwrap();
 
         assert_eq!(reencrypted.key_version, 2);
         assert_ne!(reencrypted.encrypted_dek, envelope.encrypted_dek); // DEK changed
@@ -340,10 +342,7 @@ mod tests {
 
     #[test]
     fn test_batch_decrypt() {
-        let plaintexts = vec![
-            b"Message A".as_slice(),
-            b"Message B".as_slice(),
-        ];
+        let plaintexts = vec![b"Message A".as_slice(), b"Message B".as_slice()];
         let master_key = generate_test_master_key();
 
         let envelopes = batch_encrypt(plaintexts.clone(), &master_key, 1).unwrap();

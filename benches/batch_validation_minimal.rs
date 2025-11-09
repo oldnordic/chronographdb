@@ -3,8 +3,8 @@
 //! Lightweight validation that batch optimization reduces slice lookups from K to 1.
 //! This avoids Criterion's memory overhead while demonstrating the optimization works.
 
-use geographdb_prototype::{Store, build_store};
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
+use geographdb_prototype::{build_store, Store};
 use glam::Vec3;
 use std::time::Instant;
 
@@ -13,7 +13,7 @@ fn setup_small_spatiotemporal_store() -> anyhow::Result<Store> {
     std::env::set_var("GEODB_RESET", "1");
     std::env::set_var("GEODB_NODE_SIZE", "2097152"); // 2MB
     std::env::set_var("GEODB_EDGE_SIZE", "1048576"); // 1MB
-    std::env::set_var("GEODB_WAL_SIZE", "4194304");  // 4MB
+    std::env::set_var("GEODB_WAL_SIZE", "4194304"); // 4MB
 
     let mut store = build_store()?;
 

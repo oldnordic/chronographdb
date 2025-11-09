@@ -12,16 +12,25 @@
 //! - I4: Undo completeness - losers leave no effects
 //! - I5: Snapshot visibility - post-recovery view equals crash-consistent epoch
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo, RecoveryUndo};
 use geographdb_prototype::concurrency::epoch::EpochManager;
+use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo, RecoveryUndo};
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
+use geographdb_prototype::storage::data_structures::{
+    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+};
 use geographdb_prototype::storage::manager::StorageManager;
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED, VERSION_COMMITTED};
-use geographdb_prototype::test_utils::{SnapshotOracle, NodeSnapshot, Checksum};
-use std::sync::Arc;
+use geographdb_prototype::test_utils::{Checksum, NodeSnapshot, SnapshotOracle};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf, SnapshotOracle) {
+fn setup_test_environment(
+    test_name: &str,
+) -> (
+    Arc<EpochManager>,
+    Arc<StorageManager>,
+    PathBuf,
+    SnapshotOracle,
+) {
     let test_dir = PathBuf::from(format!("./data/test_integrity_a_{}", test_name));
 
     // Clean up
@@ -31,8 +40,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 8192)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 8192).expect("Failed to open storage"),
+    );
 
     let oracle = SnapshotOracle::new();
 
@@ -43,7 +53,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -69,7 +81,12 @@ fn run_full_recovery(storage: &Arc<StorageManager>) {
 }
 
 /// Capture current node state as snapshot
-fn capture_snapshot(storage: &Arc<StorageManager>, label: &str, node_ids: &[u64], oracle: &SnapshotOracle) {
+fn capture_snapshot(
+    storage: &Arc<StorageManager>,
+    label: &str,
+    node_ids: &[u64],
+    oracle: &SnapshotOracle,
+) {
     let mut snapshots = Vec::new();
 
     for id in node_ids {
@@ -97,16 +114,23 @@ fn verify_invariants(
 ) {
     // I1: WAL visibility - committed nodes visible, uncommitted not
     for id in committed_nodes {
-        let node = storage.get_node_record(*id)
+        let node = storage
+            .get_node_record(*id)
             .expect(&format!("[I1] Committed node {} should exist", id));
-        assert_eq!(node.visibility, VERSION_COMMITTED,
-            "[I1] Committed node {} should have VERSION_COMMITTED visibility", id);
+        assert_eq!(
+            node.visibility, VERSION_COMMITTED,
+            "[I1] Committed node {} should have VERSION_COMMITTED visibility",
+            id
+        );
     }
 
     for id in uncommitted_nodes {
         let node_result = storage.get_node_record(*id);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "[I4] Uncommitted node {} should not be visible", id);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "[I4] Uncommitted node {} should not be visible",
+            id
+        );
     }
 
     println!("[✓] I1: WAL visibility verified");
@@ -156,8 +180,11 @@ fn a1_committed_survives_crash() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Phase 1: Create and commit transaction
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
-    tx.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Create should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
+    tx.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Create should succeed");
     tx.commit().expect("Commit should succeed");
 
     storage.sync_all().expect("Sync should succeed");
@@ -172,15 +199,23 @@ fn a1_committed_survives_crash() {
     run_full_recovery(&storage);
 
     // Verify: Committed data survives
-    let node = storage.get_node_record(1).expect("[A1] Node 1 should exist after recovery");
-    assert_eq!(node.visibility, VERSION_COMMITTED, "[A1] Node should be committed");
+    let node = storage
+        .get_node_record(1)
+        .expect("[A1] Node 1 should exist after recovery");
+    assert_eq!(
+        node.visibility, VERSION_COMMITTED,
+        "[A1] Node should be committed"
+    );
     assert_eq!(node.x, 10.0, "[A1] Node data should be intact");
 
     // Verify invariants
     verify_invariants(&storage, &[1], &[]);
 
     // Verify redo idempotence (I3)
-    assert!(verify_redo_idempotence(&storage, &[1]), "[A1] Recovery should be idempotent");
+    assert!(
+        verify_redo_idempotence(&storage, &[1]),
+        "[A1] Recovery should be idempotent"
+    );
 
     println!("[✓] A1: Committed data survives crash");
 }
@@ -197,8 +232,11 @@ fn a2_uncommitted_absent_after_recovery() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Phase 1: Create transaction but DON'T commit (simulate crash before commit fsync)
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
-    tx.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Create should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
+    tx.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Create should succeed");
 
     // Simulate crash BEFORE commit fsync
     // (forget transaction without committing)
@@ -211,8 +249,10 @@ fn a2_uncommitted_absent_after_recovery() {
 
     // Verify: Uncommitted data is absent
     let node_result = storage.get_node_record(1);
-    assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-        "[A2] Uncommitted node should not be visible after recovery");
+    assert!(
+        node_result.is_err() || node_result.unwrap().visibility == 0,
+        "[A2] Uncommitted node should not be visible after recovery"
+    );
 
     // Verify invariants (I1: WAL visibility, I4: Undo completeness, I5: Snapshot visibility)
     verify_invariants(&storage, &[], &[1]);
@@ -232,7 +272,9 @@ fn a3_multi_record_atomic_visibility() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Phase 1: Create transaction with multiple records
-    let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+    let mut tx = tx_manager
+        .begin_transaction()
+        .expect("Begin should succeed");
 
     let node_count = 10;
     for i in 1..=node_count {
@@ -271,13 +313,18 @@ fn a3_multi_record_atomic_visibility() {
         }
     }
 
-    assert!(visible_count == 0 || visible_count == node_count,
+    assert!(
+        visible_count == 0 || visible_count == node_count,
         "[A3] Atomic visibility violated: {} of {} nodes visible (expected all or none)",
-        visible_count, node_count);
+        visible_count,
+        node_count
+    );
 
     // Since transaction was committed, all should be visible
-    assert_eq!(visible_count, node_count,
-        "[A3] All committed nodes should be visible");
+    assert_eq!(
+        visible_count, node_count,
+        "[A3] All committed nodes should be visible"
+    );
 
     // Verify checksums stable (I3: Redo idempotence)
     let mut checksums_after = Vec::new();
@@ -287,15 +334,19 @@ fn a3_multi_record_atomic_visibility() {
         checksums_after.push(Checksum::data_checksum(data.as_bytes()));
     }
 
-    assert_eq!(checksums_before, checksums_after,
-        "[A3] Checksums should be stable after recovery (redo idempotence)");
+    assert_eq!(
+        checksums_before, checksums_after,
+        "[A3] Checksums should be stable after recovery (redo idempotence)"
+    );
 
     // Verify invariants
     verify_invariants(&storage, &node_ids, &[]);
 
     // Verify idempotence
-    assert!(verify_redo_idempotence(&storage, &node_ids),
-        "[A3] Multi-record recovery should be idempotent");
+    assert!(
+        verify_redo_idempotence(&storage, &node_ids),
+        "[A3] Multi-record recovery should be idempotent"
+    );
 
     println!("[✓] A3: Multi-record atomic visibility verified");
     println!("[✓] A3: Checksum stability verified");
@@ -317,21 +368,24 @@ fn a_bonus_mixed_committed_uncommitted() {
     // Tx1: Commit (should survive)
     {
         let mut tx = tx_manager.begin_transaction().expect("Begin Tx1");
-        tx.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
+        tx.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+            .expect("Tx1 create");
         tx.commit().expect("Tx1 commit");
     }
 
     // Tx2: Don't commit (should be absent)
     {
         let mut tx = tx_manager.begin_transaction().expect("Begin Tx2");
-        tx.create_node(create_test_node(2, 15.0, 25.0, 35.0)).expect("Tx2 create");
-        std::mem::forget(tx);  // Crash without commit
+        tx.create_node(create_test_node(2, 15.0, 25.0, 35.0))
+            .expect("Tx2 create");
+        std::mem::forget(tx); // Crash without commit
     }
 
     // Tx3: Commit (should survive)
     {
         let mut tx = tx_manager.begin_transaction().expect("Begin Tx3");
-        tx.create_node(create_test_node(3, 20.0, 30.0, 40.0)).expect("Tx3 create");
+        tx.create_node(create_test_node(3, 20.0, 30.0, 40.0))
+            .expect("Tx3 create");
         tx.commit().expect("Tx3 commit");
     }
 

@@ -3,26 +3,28 @@
 //! Tests the MVCC coordinator integrating with storage, epoch management,
 //! and verifies placement policy, mode migration, and cross-mode snapshots.
 
-use geographdb_prototype::mvcc::{MvccCoordinator, MvccMode, AccessPattern, NodeModeMetadata};
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::mvcc::{AccessPattern, MvccCoordinator, MvccMode, NodeModeMetadata};
 use geographdb_prototype::storage::data_structures::NodeRec;
-use std::sync::Arc;
+use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
         begin_ts: 0,
         end_ts: 0,
-        tx_id: 0,              // Added for Task 38
-        visibility: 1,         // VERSION_COMMITTED
-        _padding: [0; 7],      // Added for alignment
+        tx_id: 0,         // Added for Task 38
+        visibility: 1,    // VERSION_COMMITTED
+        _padding: [0; 7], // Added for alignment
     }
 }
 
@@ -60,9 +62,16 @@ fn test_placement_policy_with_real_storage() {
     }
 
     let stats = coordinator.statistics();
-    assert!(stats.writes_performed >= 10, "Expected at least 10 writes, got {}", stats.writes_performed);
+    assert!(
+        stats.writes_performed >= 10,
+        "Expected at least 10 writes, got {}",
+        stats.writes_performed
+    );
 
-    println!("✅ Placement policy working with {} writes", stats.writes_performed);
+    println!(
+        "✅ Placement policy working with {} writes",
+        stats.writes_performed
+    );
 }
 
 #[test]
@@ -84,7 +93,10 @@ fn test_cross_mode_snapshot_reads() {
     let snapshot = coordinator.begin_snapshot();
     let snapshot_epoch = snapshot.epoch();
 
-    println!("✅ Cross-mode snapshot created at epoch {}", snapshot_epoch.as_u64());
+    println!(
+        "✅ Cross-mode snapshot created at epoch {}",
+        snapshot_epoch.as_u64()
+    );
     assert!(snapshot_epoch.as_u64() > 0);
 }
 
@@ -105,9 +117,15 @@ fn test_access_pattern_classification_integration() {
     }
 
     let stats = coordinator.statistics();
-    assert!(stats.writes_performed >= 20, "Expected hot access pattern to generate writes");
+    assert!(
+        stats.writes_performed >= 20,
+        "Expected hot access pattern to generate writes"
+    );
 
-    println!("✅ Access pattern classification with {} writes", stats.writes_performed);
+    println!(
+        "✅ Access pattern classification with {} writes",
+        stats.writes_performed
+    );
 }
 
 #[test]
@@ -132,8 +150,10 @@ fn test_mode_migration_tracking() {
     coordinator.write_node(2, node_cold, false).unwrap();
 
     let stats = coordinator.statistics();
-    println!("✅ Mode migration tracking: {} writes, {} migrations",
-             stats.writes_performed, stats.migrations_performed);
+    println!(
+        "✅ Mode migration tracking: {} writes, {} migrations",
+        stats.writes_performed, stats.migrations_performed
+    );
 }
 
 #[test]
@@ -181,8 +201,8 @@ fn test_distributed_mode_selection() {
 
 #[test]
 fn test_concurrent_coordinator_access() {
-    use std::thread;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
 
     let path = PathBuf::from("/tmp/test_concurrent_coordinator");
     let _ = std::fs::remove_dir_all(&path);
@@ -235,16 +255,10 @@ fn test_rcu_si_real_node_reads() {
     let storage = Arc::new(StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap());
 
     // Create coordinator with real MVCC modes (including RCU-SI)
-    let bounds = BoundingBox::new(
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(1000.0, 1000.0, 1000.0),
-    );
+    let bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
 
-    let coordinator = create_coordinator_with_real_modes(
-        epoch_manager.clone(),
-        storage.clone(),
-        bounds,
-    );
+    let coordinator =
+        create_coordinator_with_real_modes(epoch_manager.clone(), storage.clone(), bounds);
 
     // Write a node initially (will start in Tuple mode)
     let node = create_test_node(999, 100.0, 200.0, 300.0);
@@ -269,7 +283,10 @@ fn test_rcu_si_real_node_reads() {
         Ok(Some(read_node)) => {
             println!("✅ Successfully read node from RCU-SI snapshot:");
             println!("  - Node ID: {}", read_node.id);
-            println!("  - Position: ({}, {}, {})", read_node.x, read_node.y, read_node.z);
+            println!(
+                "  - Position: ({}, {}, {})",
+                read_node.x, read_node.y, read_node.z
+            );
 
             // Verify the data matches what we wrote
             assert_eq!(read_node.id, 999);
@@ -301,16 +318,10 @@ fn test_tuple_mvcc_real_operations() {
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap());
 
-    let bounds = BoundingBox::new(
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(1000.0, 1000.0, 1000.0),
-    );
+    let bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
 
-    let coordinator = create_coordinator_with_real_modes(
-        epoch_manager.clone(),
-        storage.clone(),
-        bounds,
-    );
+    let coordinator =
+        create_coordinator_with_real_modes(epoch_manager.clone(), storage.clone(), bounds);
 
     // Write a node (will use Tuple-MVCC by default initially)
     let node = create_test_node(777, 50.0, 60.0, 70.0);
@@ -323,7 +334,10 @@ fn test_tuple_mvcc_real_operations() {
         Ok(Some(read_node)) => {
             println!("✅ Tuple-MVCC: Successfully read node");
             println!("  - Node ID: {}", read_node.id);
-            println!("  - Position: ({}, {}, {})", read_node.x, read_node.y, read_node.z);
+            println!(
+                "  - Position: ({}, {}, {})",
+                read_node.x, read_node.y, read_node.z
+            );
 
             assert_eq!(read_node.id, 777);
             assert_eq!(read_node.x, 50.0);
@@ -354,16 +368,10 @@ fn test_anchor_delta_mvcc_real_operations() {
     let epoch_manager = Arc::new(EpochManager::new());
     let storage = Arc::new(StorageManager::open(&path, 4096, 4096, 4096, 4096).unwrap());
 
-    let bounds = BoundingBox::new(
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(1000.0, 1000.0, 1000.0),
-    );
+    let bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
 
-    let coordinator = create_coordinator_with_real_modes(
-        epoch_manager.clone(),
-        storage.clone(),
-        bounds,
-    );
+    let coordinator =
+        create_coordinator_with_real_modes(epoch_manager.clone(), storage.clone(), bounds);
 
     // Write a node, simulate hot access pattern to trigger A+D mode
     let node = create_test_node(888, 80.0, 90.0, 100.0);
@@ -387,7 +395,10 @@ fn test_anchor_delta_mvcc_real_operations() {
         Ok(Some(read_node)) => {
             println!("✅ A+D MVCC: Successfully read node");
             println!("  - Node ID: {}", read_node.id);
-            println!("  - Position: ({}, {}, {})", read_node.x, read_node.y, read_node.z);
+            println!(
+                "  - Position: ({}, {}, {})",
+                read_node.x, read_node.y, read_node.z
+            );
 
             assert_eq!(read_node.id, 888);
             assert_eq!(read_node.x, 80.0);

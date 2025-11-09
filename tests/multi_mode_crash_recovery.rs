@@ -63,8 +63,10 @@ fn test_basic_wal_crash_recovery() {
         for test_id in 100..(100 + TEST_NODE_COUNT) {
             // Try to find node by iterating available nodes
             let mut found = false;
-            for idx in 0..50 { // Bootstrap + test nodes < 50
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.node_at(idx))) {
+            for idx in 0..50 {
+                // Bootstrap + test nodes < 50
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.node_at(idx)))
+                {
                     Ok(node) if node.id == test_id as u64 => {
                         found = true;
                         // Verify data integrity
@@ -81,7 +83,10 @@ fn test_basic_wal_crash_recovery() {
             assert!(found, "Test node {} not recovered", test_id);
         }
 
-        assert_eq!(found_count, TEST_NODE_COUNT, "Should recover all test nodes");
+        assert_eq!(
+            found_count, TEST_NODE_COUNT,
+            "Should recover all test nodes"
+        );
     }
 }
 
@@ -116,7 +121,9 @@ fn test_lsts_temporal_slice_recovery() {
             if version == 0 {
                 store.add_test_node(node).expect("Failed to add node");
             } else {
-                store.write_node_raw(&node).expect("Failed to write version");
+                store
+                    .write_node_raw(&node)
+                    .expect("Failed to write version");
             }
         }
 

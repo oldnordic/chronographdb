@@ -13,7 +13,7 @@ pub enum LockLevel {
     Wal = 1,
     Manifest = 2,
     Mvcc = 3,
-    Stores = 4,      // NodeStore, EdgeStore, Octree
+    Stores = 4, // NodeStore, EdgeStore, Octree
     Spatial = 5,
 }
 

@@ -5,9 +5,11 @@
 //! 2. **Completeness**: Every committed version in [start, end) appears exactly once
 //! 3. **Consistency**: Adjacent intervals can be merged to reconstruct timeline
 
-use geographdb_prototype::{Store, build_store};
 use geographdb_prototype::engine::{EntityVersion, TemporalQueryEngine};
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED};
+use geographdb_prototype::storage::data_structures::{
+    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+};
+use geographdb_prototype::{build_store, Store};
 use glam::Vec3;
 
 /// Helper: Create a store with multiple temporal versions of the same entity
@@ -40,7 +42,7 @@ fn setup_temporal_store() -> anyhow::Result<Store> {
             edge_len: 0,
             flags: 0,
             begin_ts,
-            end_ts: 0, // Current version
+            end_ts: 0,       // Current version
             tx_id: begin_ts, // Use timestamp as tx_id
             visibility,
             _padding: [0; 7],
@@ -74,7 +76,10 @@ fn property_ordering_results_sorted_by_timestamp() -> anyhow::Result<()> {
         );
     }
 
-    println!("✓ Property 1 (Ordering): {} versions correctly sorted", results.len());
+    println!(
+        "✓ Property 1 (Ordering): {} versions correctly sorted",
+        results.len()
+    );
     Ok(())
 }
 
@@ -90,7 +95,10 @@ fn property_ordering_partial_range() -> anyhow::Result<()> {
         assert!(results[i - 1].begin_ts <= results[i].begin_ts);
     }
 
-    println!("✓ Property 1 (Ordering - Partial): {} versions sorted", results.len());
+    println!(
+        "✓ Property 1 (Ordering - Partial): {} versions sorted",
+        results.len()
+    );
     Ok(())
 }
 
@@ -161,7 +169,7 @@ fn property_completeness_excludes_uncommitted() -> anyhow::Result<()> {
     std::env::set_var("GEODB_RESET", "1");
 
     let mut store = build_store()?;
-    let entity_id = 9;  // Sequential ID after the 8 nodes from build_store()
+    let entity_id = 9; // Sequential ID after the 8 nodes from build_store()
 
     // Add committed and uncommitted versions
     let versions = vec![
@@ -214,7 +222,7 @@ fn property_consistency_adjacent_ranges_merge() -> anyhow::Result<()> {
     let store = setup_temporal_store()?;
 
     // Query two adjacent ranges: [0, 30) and [30, 100)
-    let range1 = store.query_range(8, 0, 30)?;   // ts=10, 20
+    let range1 = store.query_range(8, 0, 30)?; // ts=10, 20
     let range2 = store.query_range(8, 30, 100)?; // ts=30, 40, 50
 
     // Merge results
@@ -247,9 +255,9 @@ fn property_consistency_three_way_merge() -> anyhow::Result<()> {
     let store = setup_temporal_store()?;
 
     // Query three adjacent ranges
-    let r1 = store.query_range(8, 0, 20)?;    // ts=10
-    let r2 = store.query_range(8, 20, 40)?;   // ts=20, 30
-    let r3 = store.query_range(8, 40, 100)?;  // ts=40, 50
+    let r1 = store.query_range(8, 0, 20)?; // ts=10
+    let r2 = store.query_range(8, 20, 40)?; // ts=20, 30
+    let r3 = store.query_range(8, 40, 100)?; // ts=40, 50
 
     // Merge
     let mut merged = r1.clone();

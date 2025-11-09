@@ -22,7 +22,8 @@ const VERSION_ABORTED: u8 = 2;
 
 fn setup_rcu_si() -> (Arc<EpochManager>, RcusiMvcc) {
     let epoch_manager = Arc::new(EpochManager::new());
-    let world_bounds = BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
+    let world_bounds =
+        BoundingBox::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 1000.0, 1000.0));
     let octree = Octree::new(world_bounds);
     let rcu_si = RcusiMvcc::new(octree, Arc::clone(&epoch_manager));
     (epoch_manager, rcu_si)
@@ -35,8 +36,12 @@ fn test_create_uncommitted_generation() {
     let (epoch_manager, mut rcu_si) = setup_rcu_si();
 
     // Insert some nodes into current generation
-    rcu_si.insert_node(1, [10.0, 20.0, 30.0]).expect("Insert should succeed");
-    rcu_si.insert_node(2, [15.0, 25.0, 35.0]).expect("Insert should succeed");
+    rcu_si
+        .insert_node(1, [10.0, 20.0, 30.0])
+        .expect("Insert should succeed");
+    rcu_si
+        .insert_node(2, [15.0, 25.0, 35.0])
+        .expect("Insert should succeed");
 
     // Create uncommitted generation with tx_id 42
     let result = rcu_si.create_version_uncommitted(42);
@@ -58,11 +63,17 @@ fn test_uncommitted_generation_invisible_to_snapshots() {
     let (epoch_manager, mut rcu_si) = setup_rcu_si();
 
     // Create committed generation with 2 nodes
-    rcu_si.insert_node(1, [10.0, 20.0, 30.0]).expect("Insert should succeed");
-    rcu_si.insert_node(2, [15.0, 25.0, 35.0]).expect("Insert should succeed");
+    rcu_si
+        .insert_node(1, [10.0, 20.0, 30.0])
+        .expect("Insert should succeed");
+    rcu_si
+        .insert_node(2, [15.0, 25.0, 35.0])
+        .expect("Insert should succeed");
 
     // Create uncommitted generation (clone current + add node)
-    rcu_si.create_version_uncommitted(100).expect("Create should succeed");
+    rcu_si
+        .create_version_uncommitted(100)
+        .expect("Create should succeed");
     // Manually add node to uncommitted generation (for testing - real code would use transaction context)
     // This is testing internal state, not public API
 
@@ -80,15 +91,23 @@ fn test_publish_makes_generation_visible() {
     let (epoch_manager, mut rcu_si) = setup_rcu_si();
 
     // Create initial committed generation
-    rcu_si.insert_node(1, [10.0, 20.0, 30.0]).expect("Insert should succeed");
+    rcu_si
+        .insert_node(1, [10.0, 20.0, 30.0])
+        .expect("Insert should succeed");
 
     // Create uncommitted generation
-    rcu_si.create_version_uncommitted(42).expect("Create should succeed");
+    rcu_si
+        .create_version_uncommitted(42)
+        .expect("Create should succeed");
 
     // Verify invisible before publish
     let snapshot_before = epoch_manager.next_timestamp();
     let nodes_before = rcu_si.range_query([10.0, 20.0, 30.0], 100.0, snapshot_before);
-    assert_eq!(nodes_before.len(), 1, "Should see only committed generation before publish");
+    assert_eq!(
+        nodes_before.len(),
+        1,
+        "Should see only committed generation before publish"
+    );
 
     // Publish transaction 42 (atomic RCU swap)
     let result = rcu_si.publish(42);
@@ -100,7 +119,10 @@ fn test_publish_makes_generation_visible() {
 
     // After publish, new generation becomes current
     // This test assumes the uncommitted generation had modifications
-    assert!(nodes_after.len() >= 1, "Published generation should be visible");
+    assert!(
+        nodes_after.len() >= 1,
+        "Published generation should be visible"
+    );
 }
 
 #[test]
@@ -110,10 +132,14 @@ fn test_rollback_marks_generation_aborted() {
     let (epoch_manager, mut rcu_si) = setup_rcu_si();
 
     // Create initial generation
-    rcu_si.insert_node(1, [10.0, 20.0, 30.0]).expect("Insert should succeed");
+    rcu_si
+        .insert_node(1, [10.0, 20.0, 30.0])
+        .expect("Insert should succeed");
 
     // Create uncommitted generation
-    rcu_si.create_version_uncommitted(42).expect("Create should succeed");
+    rcu_si
+        .create_version_uncommitted(42)
+        .expect("Create should succeed");
 
     // Rollback transaction 42
     let result = rcu_si.rollback(42);
@@ -134,11 +160,15 @@ fn test_gc_aborted_generations() {
     let (epoch_manager, mut rcu_si) = setup_rcu_si();
 
     // Create initial generation
-    rcu_si.insert_node(1, [10.0, 20.0, 30.0]).expect("Insert should succeed");
+    rcu_si
+        .insert_node(1, [10.0, 20.0, 30.0])
+        .expect("Insert should succeed");
 
     // Create and rollback multiple generations
     for i in 1..=5 {
-        rcu_si.create_version_uncommitted(100 + i).expect("Create should succeed");
+        rcu_si
+            .create_version_uncommitted(100 + i)
+            .expect("Create should succeed");
         rcu_si.rollback(100 + i).expect("Rollback should succeed");
     }
 
@@ -146,13 +176,20 @@ fn test_gc_aborted_generations() {
     let gc_stats = rcu_si.gc_aborted_versions().expect("GC should succeed");
 
     // Verify GC collected aborted generations
-    assert_eq!(gc_stats.versions_collected, 5, "Should collect 5 aborted generations");
+    assert_eq!(
+        gc_stats.versions_collected, 5,
+        "Should collect 5 aborted generations"
+    );
     assert!(gc_stats.bytes_reclaimed > 0, "Should reclaim bytes");
 
     // Verify snapshots still see committed generation
     let snapshot = epoch_manager.next_timestamp();
     let nodes = rcu_si.range_query([10.0, 20.0, 30.0], 100.0, snapshot);
-    assert_eq!(nodes.len(), 1, "Should still see committed generation after GC");
+    assert_eq!(
+        nodes.len(),
+        1,
+        "Should still see committed generation after GC"
+    );
 }
 
 #[test]
@@ -162,12 +199,20 @@ fn test_publish_atomicity_rcu_swap() {
     let (epoch_manager, mut rcu_si) = setup_rcu_si();
 
     // Create initial generation with 3 nodes
-    rcu_si.insert_node(1, [10.0, 20.0, 30.0]).expect("Insert should succeed");
-    rcu_si.insert_node(2, [15.0, 25.0, 35.0]).expect("Insert should succeed");
-    rcu_si.insert_node(3, [20.0, 30.0, 40.0]).expect("Insert should succeed");
+    rcu_si
+        .insert_node(1, [10.0, 20.0, 30.0])
+        .expect("Insert should succeed");
+    rcu_si
+        .insert_node(2, [15.0, 25.0, 35.0])
+        .expect("Insert should succeed");
+    rcu_si
+        .insert_node(3, [20.0, 30.0, 40.0])
+        .expect("Insert should succeed");
 
     // Create uncommitted generation (in real usage, transaction would modify octree)
-    rcu_si.create_version_uncommitted(42).expect("Create should succeed");
+    rcu_si
+        .create_version_uncommitted(42)
+        .expect("Create should succeed");
 
     // Publish should be atomic - all readers see old or new generation, never partial
     rcu_si.publish(42).expect("Publish should succeed");
@@ -177,7 +222,10 @@ fn test_publish_atomicity_rcu_swap() {
     let nodes = rcu_si.range_query([0.0, 0.0, 0.0], 1000.0, snapshot);
 
     // Should see consistent state (either all old or all new nodes, no partial state)
-    assert!(nodes.len() >= 3, "Should see consistent generation after atomic publish");
+    assert!(
+        nodes.len() >= 3,
+        "Should see consistent generation after atomic publish"
+    );
 }
 
 #[test]
@@ -187,23 +235,39 @@ fn test_generation_based_isolation() {
     let (_epoch_manager, mut rcu_si) = setup_rcu_si();
 
     // Create initial generation
-    rcu_si.insert_node(1, [10.0, 20.0, 30.0]).expect("Insert should succeed");
-    rcu_si.insert_node(2, [15.0, 25.0, 35.0]).expect("Insert should succeed");
+    rcu_si
+        .insert_node(1, [10.0, 20.0, 30.0])
+        .expect("Insert should succeed");
+    rcu_si
+        .insert_node(2, [15.0, 25.0, 35.0])
+        .expect("Insert should succeed");
 
     // Take snapshot using RCU-SI's native snapshot API (captures current generation)
     let old_snapshot = rcu_si.get_spatial_snapshot();
 
     // Create and publish new generation, then add more nodes
-    rcu_si.create_version_uncommitted(100).expect("Create should succeed");
+    rcu_si
+        .create_version_uncommitted(100)
+        .expect("Create should succeed");
     rcu_si.publish(100).expect("Publish should succeed");
-    rcu_si.insert_node(3, [20.0, 30.0, 40.0]).expect("Insert to new generation should succeed");
+    rcu_si
+        .insert_node(3, [20.0, 30.0, 40.0])
+        .expect("Insert to new generation should succeed");
 
     // Original snapshot should still see only the 2 original nodes (generation isolation)
     let nodes_old_snapshot = old_snapshot.query_sphere(glam::Vec3::new(0.0, 0.0, 0.0), 1000.0);
-    assert_eq!(nodes_old_snapshot.len(), 2, "Old snapshot should see original generation");
+    assert_eq!(
+        nodes_old_snapshot.len(),
+        2,
+        "Old snapshot should see original generation"
+    );
 
     // New snapshot should see updated generation with 3 nodes
     let new_snapshot = rcu_si.get_spatial_snapshot();
     let nodes_new_snapshot = new_snapshot.query_sphere(glam::Vec3::new(0.0, 0.0, 0.0), 1000.0);
-    assert_eq!(nodes_new_snapshot.len(), 3, "New snapshot should see updated generation");
+    assert_eq!(
+        nodes_new_snapshot.len(),
+        3,
+        "New snapshot should see updated generation"
+    );
 }

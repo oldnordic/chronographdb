@@ -1,6 +1,5 @@
 use crate::storage::data_structures::{
-    EdgeRec, NodeRec, WalEntry, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
-    NODE_FLAG_TOMBSTONE,
+    EdgeRec, NodeRec, WalEntry, NODE_FLAG_TOMBSTONE, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
 };
 use crate::storage::manager::StorageManager;
 use anyhow::Result;
@@ -80,7 +79,11 @@ impl EdgeStore {
         Ok(())
     }
 
-    pub fn read_adjacency(&self, storage_manager: &StorageManager, node: &NodeRec) -> Result<Vec<EdgeRec>> {
+    pub fn read_adjacency(
+        &self,
+        storage_manager: &StorageManager,
+        node: &NodeRec,
+    ) -> Result<Vec<EdgeRec>> {
         let start_idx = node.edge_off as usize;
         let num_edges = node.edge_len as usize;
 

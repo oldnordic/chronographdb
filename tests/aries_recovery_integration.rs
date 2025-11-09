@@ -14,13 +14,17 @@
 //! 6. Mixed scenarios (combination of above)
 //! 7. Checkpoint integration (incremental recovery)
 
-use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState};
 use geographdb_prototype::concurrency::epoch::EpochManager;
+use geographdb_prototype::concurrency::recovery::{
+    RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState,
+};
+use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
+use geographdb_prototype::storage::data_structures::{
+    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
+};
 use geographdb_prototype::storage::manager::StorageManager;
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED, VERSION_COMMITTED};
-use std::sync::Arc;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageManager>, PathBuf) {
     let test_dir = PathBuf::from(format!("./data/test_integration_{}", test_name));
@@ -32,8 +36,9 @@ fn setup_test_environment(test_name: &str) -> (Arc<EpochManager>, Arc<StorageMan
     std::fs::create_dir_all(&test_dir).expect("Failed to create test directory");
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&test_dir, 4096, 4096, 4096, 8192)
-        .expect("Failed to open storage"));
+    let storage = Arc::new(
+        StorageManager::open(&test_dir, 4096, 4096, 4096, 8192).expect("Failed to open storage"),
+    );
 
     (epoch_manager, storage, test_dir)
 }
@@ -42,7 +47,9 @@ fn create_test_node(id: u64, x: f32, y: f32, z: f32) -> NodeRec {
     NodeRec {
         id,
         morton_code: 0,
-        x, y, z,
+        x,
+        y,
+        z,
         edge_off: 0,
         edge_len: 0,
         flags: 0,
@@ -88,7 +95,9 @@ fn test_integration_clean_committed_transactions() {
 
     // Create and commit 5 transactions
     for i in 1..=5 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -100,13 +109,22 @@ fn test_integration_clean_committed_transactions() {
     let (total_txs, redone, undone) = run_full_recovery(&storage);
 
     assert_eq!(total_txs, 5, "Should find 5 transactions");
-    assert!(redone > 0 || total_txs > 0, "Should process committed transactions");
+    assert!(
+        redone > 0 || total_txs > 0,
+        "Should process committed transactions"
+    );
     assert_eq!(undone, 0, "No transactions should be undone");
 
     // Verify all nodes exist and are committed
     for i in 1..=5 {
-        let node = storage.get_node_record(i).expect(&format!("Node {} should exist", i));
-        assert_eq!(node.visibility, VERSION_COMMITTED, "Node {} should be committed", i);
+        let node = storage
+            .get_node_record(i)
+            .expect(&format!("Node {} should exist", i));
+        assert_eq!(
+            node.visibility, VERSION_COMMITTED,
+            "Node {} should be committed",
+            i
+        );
         assert_eq!(node.x, 10.0 * i as f32, "Node {} data should be correct", i);
     }
 }
@@ -125,7 +143,9 @@ fn test_integration_uncommitted_transactions() {
 
     // Create 3 uncommitted transactions
     for i in 1..=3 {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(i, 10.0 * i as f32, 20.0, 30.0))
             .expect("Create should succeed");
         // Simulate crash - forget without committing
@@ -144,10 +164,14 @@ fn test_integration_uncommitted_transactions() {
     // Verify all nodes are NOT visible
     for i in 1..=3 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || {
-            let node = node_result.unwrap();
-            node.visibility == 0
-        }, "Node {} should not be visible (rolled back)", i);
+        assert!(
+            node_result.is_err() || {
+                let node = node_result.unwrap();
+                node.visibility == 0
+            },
+            "Node {} should not be visible (rolled back)",
+            i
+        );
     }
 }
 
@@ -165,12 +189,14 @@ fn test_integration_idempotent_recovery() {
 
     // Mix of committed and uncommitted transactions
     let mut tx1 = tx_manager.begin_transaction().expect("Begin Tx1");
-    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
+    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Tx1 create");
     tx1.commit().expect("Tx1 commit");
 
     let mut tx2 = tx_manager.begin_transaction().expect("Begin Tx2");
-    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0)).expect("Tx2 create");
-    std::mem::forget(tx2);  // Uncommitted
+    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
+        .expect("Tx2 create");
+    std::mem::forget(tx2); // Uncommitted
 
     storage.sync_all().expect("Sync should succeed");
 
@@ -185,15 +211,29 @@ fn test_integration_idempotent_recovery() {
     assert_eq!(undone1, 1, "First recovery should undo 1 transaction");
 
     // Second recovery should find transactions already processed
-    assert!(total2 >= 1, "Second recovery should find at least aborted transaction");
-    assert_eq!(redone2, 0, "Second recovery should replay 0 operations (idempotent)");
-    assert_eq!(undone2, 0, "Second recovery should undo 0 transactions (already done)");
+    assert!(
+        total2 >= 1,
+        "Second recovery should find at least aborted transaction"
+    );
+    assert_eq!(
+        redone2, 0,
+        "Second recovery should replay 0 operations (idempotent)"
+    );
+    assert_eq!(
+        undone2, 0,
+        "Second recovery should undo 0 transactions (already done)"
+    );
 
     // Verify final state
-    assert!(storage.get_node_record(1).is_ok(), "Node 1 should exist (committed)");
+    assert!(
+        storage.get_node_record(1).is_ok(),
+        "Node 1 should exist (committed)"
+    );
     let node2_result = storage.get_node_record(2);
-    assert!(node2_result.is_err() || node2_result.unwrap().visibility == 0,
-        "Node 2 should not be visible (rolled back)");
+    assert!(
+        node2_result.is_err() || node2_result.unwrap().visibility == 0,
+        "Node 2 should not be visible (rolled back)"
+    );
 }
 
 #[test]
@@ -210,7 +250,8 @@ fn test_integration_partial_wal_entries() {
 
     // Transaction 1: Complete (committed)
     let mut tx1 = tx_manager.begin_transaction().expect("Begin Tx1");
-    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
+    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Tx1 create");
     tx1.commit().expect("Tx1 commit");
 
     // Transaction 2: Partial (multiple operations, no commit)
@@ -231,13 +272,19 @@ fn test_integration_partial_wal_entries() {
     assert_eq!(undone, 1, "Should undo 1 partial transaction");
 
     // Verify Tx1 node exists
-    assert!(storage.get_node_record(1).is_ok(), "Node 1 should exist (Tx1 committed)");
+    assert!(
+        storage.get_node_record(1).is_ok(),
+        "Node 1 should exist (Tx1 committed)"
+    );
 
     // Verify Tx2 nodes are ALL rolled back (atomic undo)
     for i in 2..=5 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "Node {} should not be visible (Tx2 rolled back)", i);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "Node {} should not be visible (Tx2 rolled back)",
+            i
+        );
     }
 }
 
@@ -259,15 +306,20 @@ fn test_integration_interleaved_concurrent_transactions() {
     let mut tx3 = tx_manager.begin_transaction().expect("Begin Tx3");
 
     // Interleaved operations
-    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
-    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0)).expect("Tx2 create");
-    tx1.create_node(create_test_node(11, 110.0, 20.0, 30.0)).expect("Tx1 create 2");
-    tx3.create_node(create_test_node(3, 20.0, 30.0, 40.0)).expect("Tx3 create");
-    tx2.create_node(create_test_node(12, 115.0, 25.0, 35.0)).expect("Tx2 create 2");
+    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Tx1 create");
+    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
+        .expect("Tx2 create");
+    tx1.create_node(create_test_node(11, 110.0, 20.0, 30.0))
+        .expect("Tx1 create 2");
+    tx3.create_node(create_test_node(3, 20.0, 30.0, 40.0))
+        .expect("Tx3 create");
+    tx2.create_node(create_test_node(12, 115.0, 25.0, 35.0))
+        .expect("Tx2 create 2");
 
     // Different outcomes: Tx1 commits, Tx2 fails, Tx3 commits
     tx1.commit().expect("Tx1 commit");
-    std::mem::forget(tx2);  // Crash
+    std::mem::forget(tx2); // Crash
     tx3.commit().expect("Tx3 commit");
 
     storage.sync_all().expect("Sync should succeed");
@@ -278,19 +330,32 @@ fn test_integration_interleaved_concurrent_transactions() {
     assert_eq!(undone, 1, "Should undo 1 failed transaction");
 
     // Verify Tx1 nodes exist
-    assert!(storage.get_node_record(1).is_ok(), "Node 1 should exist (Tx1)");
-    assert!(storage.get_node_record(11).is_ok(), "Node 11 should exist (Tx1)");
+    assert!(
+        storage.get_node_record(1).is_ok(),
+        "Node 1 should exist (Tx1)"
+    );
+    assert!(
+        storage.get_node_record(11).is_ok(),
+        "Node 11 should exist (Tx1)"
+    );
 
     // Verify Tx2 nodes do NOT exist
     let node2_result = storage.get_node_record(2);
     let node12_result = storage.get_node_record(12);
-    assert!(node2_result.is_err() || node2_result.unwrap().visibility == 0,
-        "Node 2 should not be visible (Tx2 rolled back)");
-    assert!(node12_result.is_err() || node12_result.unwrap().visibility == 0,
-        "Node 12 should not be visible (Tx2 rolled back)");
+    assert!(
+        node2_result.is_err() || node2_result.unwrap().visibility == 0,
+        "Node 2 should not be visible (Tx2 rolled back)"
+    );
+    assert!(
+        node12_result.is_err() || node12_result.unwrap().visibility == 0,
+        "Node 12 should not be visible (Tx2 rolled back)"
+    );
 
     // Verify Tx3 nodes exist
-    assert!(storage.get_node_record(3).is_ok(), "Node 3 should exist (Tx3)");
+    assert!(
+        storage.get_node_record(3).is_ok(),
+        "Node 3 should exist (Tx3)"
+    );
 }
 
 #[test]
@@ -311,18 +376,22 @@ fn test_integration_mixed_scenario_complex() {
 
     // Tx1: Clean committed transaction (should survive)
     let mut tx1 = tx_manager.begin_transaction().expect("Begin Tx1");
-    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0)).expect("Tx1 create");
+    tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
+        .expect("Tx1 create");
     tx1.commit().expect("Tx1 commit");
 
     // Tx2: Uncommitted single operation (should be rolled back)
     let mut tx2 = tx_manager.begin_transaction().expect("Begin Tx2");
-    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0)).expect("Tx2 create");
+    tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
+        .expect("Tx2 create");
     std::mem::forget(tx2);
 
     // Tx3: Committed with multiple operations (should survive)
     let mut tx3 = tx_manager.begin_transaction().expect("Begin Tx3");
-    tx3.create_node(create_test_node(31, 20.0, 30.0, 40.0)).expect("Tx3 create 1");
-    tx3.create_node(create_test_node(32, 21.0, 31.0, 41.0)).expect("Tx3 create 2");
+    tx3.create_node(create_test_node(31, 20.0, 30.0, 40.0))
+        .expect("Tx3 create 1");
+    tx3.create_node(create_test_node(32, 21.0, 31.0, 41.0))
+        .expect("Tx3 create 2");
     tx3.commit().expect("Tx3 commit");
 
     // Tx4: Partial transaction with multiple operations (should be rolled back)
@@ -335,7 +404,8 @@ fn test_integration_mixed_scenario_complex() {
 
     // Tx5: Another clean committed transaction (should survive)
     let mut tx5 = tx_manager.begin_transaction().expect("Begin Tx5");
-    tx5.create_node(create_test_node(5, 50.0, 60.0, 70.0)).expect("Tx5 create");
+    tx5.create_node(create_test_node(5, 50.0, 60.0, 70.0))
+        .expect("Tx5 create");
     tx5.commit().expect("Tx5 commit");
 
     storage.sync_all().expect("Sync should succeed");
@@ -344,23 +414,43 @@ fn test_integration_mixed_scenario_complex() {
     let (total_txs, _redone, undone) = run_full_recovery(&storage);
 
     assert_eq!(total_txs, 5, "Should find 5 transactions");
-    assert_eq!(undone, 2, "Should undo 2 uncommitted transactions (Tx2, Tx4)");
+    assert_eq!(
+        undone, 2,
+        "Should undo 2 uncommitted transactions (Tx2, Tx4)"
+    );
 
     // Verify committed transactions survive
-    assert!(storage.get_node_record(1).is_ok(), "Node 1 should exist (Tx1)");
-    assert!(storage.get_node_record(31).is_ok(), "Node 31 should exist (Tx3)");
-    assert!(storage.get_node_record(32).is_ok(), "Node 32 should exist (Tx3)");
-    assert!(storage.get_node_record(5).is_ok(), "Node 5 should exist (Tx5)");
+    assert!(
+        storage.get_node_record(1).is_ok(),
+        "Node 1 should exist (Tx1)"
+    );
+    assert!(
+        storage.get_node_record(31).is_ok(),
+        "Node 31 should exist (Tx3)"
+    );
+    assert!(
+        storage.get_node_record(32).is_ok(),
+        "Node 32 should exist (Tx3)"
+    );
+    assert!(
+        storage.get_node_record(5).is_ok(),
+        "Node 5 should exist (Tx5)"
+    );
 
     // Verify uncommitted transactions are rolled back
     let node2_result = storage.get_node_record(2);
-    assert!(node2_result.is_err() || node2_result.unwrap().visibility == 0,
-        "Node 2 should not be visible (Tx2 rolled back)");
+    assert!(
+        node2_result.is_err() || node2_result.unwrap().visibility == 0,
+        "Node 2 should not be visible (Tx2 rolled back)"
+    );
 
     for i in 41..=44 {
         let node_result = storage.get_node_record(i);
-        assert!(node_result.is_err() || node_result.unwrap().visibility == 0,
-            "Node {} should not be visible (Tx4 rolled back)", i);
+        assert!(
+            node_result.is_err() || node_result.unwrap().visibility == 0,
+            "Node {} should not be visible (Tx4 rolled back)",
+            i
+        );
     }
 }
 
@@ -393,12 +483,14 @@ fn test_integration_checkpoint_then_recovery() {
 
     // Phase 2: New transactions after checkpoint
     let mut tx4 = tx_manager.begin_transaction().expect("Begin Tx4");
-    tx4.create_node(create_test_node(4, 40.0, 20.0, 30.0)).expect("Tx4 create");
+    tx4.create_node(create_test_node(4, 40.0, 20.0, 30.0))
+        .expect("Tx4 create");
     tx4.commit().expect("Tx4 commit");
 
     let mut tx5 = tx_manager.begin_transaction().expect("Begin Tx5");
-    tx5.create_node(create_test_node(5, 50.0, 20.0, 30.0)).expect("Tx5 create");
-    std::mem::forget(tx5);  // Uncommitted
+    tx5.create_node(create_test_node(5, 50.0, 20.0, 30.0))
+        .expect("Tx5 create");
+    std::mem::forget(tx5); // Uncommitted
 
     storage.sync_all().expect("Sync should succeed");
 
@@ -406,17 +498,26 @@ fn test_integration_checkpoint_then_recovery() {
     let (total_txs, _redone, undone) = run_full_recovery(&storage);
 
     // Recovery should only process Tx4 and Tx5 (after checkpoint)
-    assert!(total_txs <= 2, "Should find only new transactions after checkpoint");
+    assert!(
+        total_txs <= 2,
+        "Should find only new transactions after checkpoint"
+    );
     assert_eq!(undone, 1, "Should undo Tx5");
 
     // Verify all nodes
     for i in 1..=4 {
-        assert!(storage.get_node_record(i).is_ok(), "Node {} should exist", i);
+        assert!(
+            storage.get_node_record(i).is_ok(),
+            "Node {} should exist",
+            i
+        );
     }
 
     let node5_result = storage.get_node_record(5);
-    assert!(node5_result.is_err() || node5_result.unwrap().visibility == 0,
-        "Node 5 should not be visible (Tx5 rolled back)");
+    assert!(
+        node5_result.is_err() || node5_result.unwrap().visibility == 0,
+        "Node 5 should not be visible (Tx5 rolled back)"
+    );
 }
 
 #[test]
@@ -439,7 +540,9 @@ fn test_integration_recovery_preserves_data_integrity() {
     ];
 
     for (id, x, y, z) in &test_data {
-        let mut tx = tx_manager.begin_transaction().expect("Begin should succeed");
+        let mut tx = tx_manager
+            .begin_transaction()
+            .expect("Begin should succeed");
         tx.create_node(create_test_node(*id, *x, *y, *z))
             .expect("Create should succeed");
         tx.commit().expect("Commit should succeed");
@@ -452,13 +555,17 @@ fn test_integration_recovery_preserves_data_integrity() {
 
     // Verify all data is intact
     for (id, expected_x, expected_y, expected_z) in &test_data {
-        let node = storage.get_node_record(*id)
+        let node = storage
+            .get_node_record(*id)
             .expect(&format!("Node {} should exist", id));
 
         assert_eq!(node.id, *id, "Node ID should match");
         assert_eq!(node.x, *expected_x, "Node X coordinate should match");
         assert_eq!(node.y, *expected_y, "Node Y coordinate should match");
         assert_eq!(node.z, *expected_z, "Node Z coordinate should match");
-        assert_eq!(node.visibility, VERSION_COMMITTED, "Node should be committed");
+        assert_eq!(
+            node.visibility, VERSION_COMMITTED,
+            "Node should be committed"
+        );
     }
 }

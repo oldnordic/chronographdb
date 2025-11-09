@@ -4,13 +4,13 @@
 //! including MVCC (Multi-Version Concurrency Control) support through epoch-based
 //! snapshot isolation.
 
-pub mod epoch;
 pub mod delta;
-pub mod snapshot;
-pub mod transaction_manager;
+pub mod epoch;
 pub mod garbage_collector;
 pub mod lock_ordering;
 pub mod recovery;
+pub mod snapshot;
+pub mod transaction_manager;
 
 #[cfg(test)]
 mod transaction_tests;
@@ -19,10 +19,17 @@ mod transaction_tests;
 mod gc_integration_tests;
 
 // Re-export the main types for convenience
-pub use epoch::{Epoch, EpochManager, Snapshot};
 pub use delta::{DeltaBuffer, PendingOperation};
-pub use snapshot::{ReadSnapshot, TransactionBuilder, Transaction};
-pub use transaction_manager::{TransactionManager, TransactionId, TransactionStatus, ManagedTransaction, WriteSet};
-pub use garbage_collector::{GarbageCollector, GcConfig, GcStatistics, VersionChainEntry, VersionChainManager};
-pub use lock_ordering::{LockLevel, check_lock_order, release_lock};
-pub use recovery::{RecoveryAnalyzer, TransactionState, AnalysisResult, RecoveryRedo, RedoResult, RecoveryUndo, UndoResult};
+pub use epoch::{Epoch, EpochManager, Snapshot};
+pub use garbage_collector::{
+    GarbageCollector, GcConfig, GcStatistics, VersionChainEntry, VersionChainManager,
+};
+pub use lock_ordering::{check_lock_order, release_lock, LockLevel};
+pub use recovery::{
+    AnalysisResult, RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, RedoResult, TransactionState,
+    UndoResult,
+};
+pub use snapshot::{ReadSnapshot, Transaction, TransactionBuilder};
+pub use transaction_manager::{
+    ManagedTransaction, TransactionId, TransactionManager, TransactionStatus, WriteSet,
+};

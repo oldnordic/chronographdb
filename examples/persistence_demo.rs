@@ -6,11 +6,11 @@
 //! - Running temporal + spatial queries
 //! - Benchmarking persistence and query performance
 
+use anyhow::Result;
 use geographdb_prototype::GeoGraph;
 use rand::Rng;
-use std::time::Instant;
 use std::collections::HashMap;
-use anyhow::Result;
+use std::time::Instant;
 
 fn main() -> Result<()> {
     println!("=== GeoGraphDB Persistence Demo ===\n");
@@ -49,7 +49,11 @@ fn main() -> Result<()> {
         }
     }
 
-    println!("\n✓ {} nodes inserted in {:?}", NUM_NODES, start_nodes.elapsed());
+    println!(
+        "\n✓ {} nodes inserted in {:?}",
+        NUM_NODES,
+        start_nodes.elapsed()
+    );
 
     // Insert 10,000 edges with random connections
     println!("\nInserting {} edges...", NUM_EDGES);
@@ -70,7 +74,11 @@ fn main() -> Result<()> {
         }
     }
 
-    println!("\n✓ {} edges inserted in {:?}", NUM_EDGES, start_edges.elapsed());
+    println!(
+        "\n✓ {} edges inserted in {:?}",
+        NUM_EDGES,
+        start_edges.elapsed()
+    );
 
     // Phase 2: Spatial Queries
     println!("\n\nPhase 2: Spatial Queries");
@@ -79,19 +87,28 @@ fn main() -> Result<()> {
     let query_center = [0.0, 0.0, 0.0];
     let query_radius = 200.0;
 
-    println!("\nQuerying nodes within radius {} of ({}, {}, {})...",
-        query_radius, query_center[0], query_center[1], query_center[2]);
+    println!(
+        "\nQuerying nodes within radius {} of ({}, {}, {})...",
+        query_radius, query_center[0], query_center[1], query_center[2]
+    );
     let start_spatial = Instant::now();
 
-    let spatial_results = db.query()
+    let spatial_results = db
+        .query()
         .spatial_radius(query_center, query_radius)
         .execute()?;
     let spatial_time = start_spatial.elapsed();
 
-    println!("✓ Found {} nodes in {:?}", spatial_results.nodes.len(), spatial_time);
+    println!(
+        "✓ Found {} nodes in {:?}",
+        spatial_results.nodes.len(),
+        spatial_time
+    );
     if !spatial_results.nodes.is_empty() {
-        println!("  Average: {:.2} µs per result",
-            spatial_time.as_micros() as f64 / spatial_results.nodes.len() as f64);
+        println!(
+            "  Average: {:.2} µs per result",
+            spatial_time.as_micros() as f64 / spatial_results.nodes.len() as f64
+        );
     }
 
     // Show sample results
@@ -100,22 +117,39 @@ fn main() -> Result<()> {
         let dx = node.x - query_center[0];
         let dy = node.y - query_center[1];
         let dz = node.z - query_center[2];
-        let dist = (dx*dx + dy*dy + dz*dz).sqrt();
-        println!("  {}. Node {} at ({:.1}, {:.1}, {:.1}) - distance: {:.1}",
-            i + 1, node.id, node.x, node.y, node.z, dist);
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        println!(
+            "  {}. Node {} at ({:.1}, {:.1}, {:.1}) - distance: {:.1}",
+            i + 1,
+            node.id,
+            node.x,
+            node.y,
+            node.z,
+            dist
+        );
     }
 
     // Summary
     println!("\n\n=== Performance Summary ===");
     println!("Database initialization: {:?}", start_build.elapsed());
-    println!("Node insertion ({} nodes): {:?} ({:.0} nodes/sec)",
-        NUM_NODES, start_nodes.elapsed(),
-        NUM_NODES as f64 / start_nodes.elapsed().as_secs_f64());
-    println!("Edge insertion ({} edges): {:?} ({:.0} edges/sec)",
-        NUM_EDGES, start_edges.elapsed(),
-        NUM_EDGES as f64 / start_edges.elapsed().as_secs_f64());
+    println!(
+        "Node insertion ({} nodes): {:?} ({:.0} nodes/sec)",
+        NUM_NODES,
+        start_nodes.elapsed(),
+        NUM_NODES as f64 / start_nodes.elapsed().as_secs_f64()
+    );
+    println!(
+        "Edge insertion ({} edges): {:?} ({:.0} edges/sec)",
+        NUM_EDGES,
+        start_edges.elapsed(),
+        NUM_EDGES as f64 / start_edges.elapsed().as_secs_f64()
+    );
     println!("\nQuery Performance:");
-    println!("  Spatial query: {:?} ({} results)", spatial_time, spatial_results.nodes.len());
+    println!(
+        "  Spatial query: {:?} ({} results)",
+        spatial_time,
+        spatial_results.nodes.len()
+    );
 
     println!("\n✓ Demo complete! Data persisted to ./data/persistence_demo/\n");
 

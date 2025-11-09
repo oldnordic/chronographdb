@@ -4,15 +4,15 @@
 //! that are no longer visible to any active transaction. It uses epoch-based
 //! tracking to determine safe reclamation points.
 
-use std::sync::Arc;
+use crate::concurrency::epoch::{Epoch, EpochManager};
+use crate::storage::data_structures::{EDGE_FLAG_TOMBSTONE, NODE_FLAG_TOMBSTONE};
+use crate::storage::manager::StorageManager;
+use anyhow::Result;
+use parking_lot::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use parking_lot::RwLock;
-use anyhow::Result;
-use crate::concurrency::epoch::{Epoch, EpochManager};
-use crate::storage::manager::StorageManager;
-use crate::storage::data_structures::{NODE_FLAG_TOMBSTONE, EDGE_FLAG_TOMBSTONE};
 
 /// Statistics about garbage collection operations.
 #[derive(Debug, Clone, Copy, Default)]
@@ -43,7 +43,7 @@ pub struct GcConfig {
 impl Default for GcConfig {
     fn default() -> Self {
         Self {
-            interval_ms: 5000,  // 5 seconds
+            interval_ms: 5000, // 5 seconds
             min_versions_threshold: 100,
             auto_gc: true,
         }
@@ -142,7 +142,8 @@ impl GarbageCollector {
 
                         // For now, we just count it
                         nodes_reclaimed += 1;
-                        bytes_reclaimed += std::mem::size_of::<crate::storage::data_structures::NodeRec>() as u64;
+                        bytes_reclaimed +=
+                            std::mem::size_of::<crate::storage::data_structures::NodeRec>() as u64;
                     }
                 }
             }
@@ -157,7 +158,8 @@ impl GarbageCollector {
                 if edge.flags & EDGE_FLAG_TOMBSTONE != 0 {
                     if edge.end_ts > 0 && Epoch::new(edge.end_ts) < safe_epoch {
                         edges_reclaimed += 1;
-                        bytes_reclaimed += std::mem::size_of::<crate::storage::data_structures::EdgeRec>() as u64;
+                        bytes_reclaimed +=
+                            std::mem::size_of::<crate::storage::data_structures::EdgeRec>() as u64;
                     }
                 }
             }
@@ -231,7 +233,8 @@ impl GarbageCollector {
         let node_count = self.storage.node_count();
         let mut reclaimable_nodes = 0;
 
-        for node_idx in 0..node_count.min(1000) {  // Sample first 1000
+        for node_idx in 0..node_count.min(1000) {
+            // Sample first 1000
             if let Ok(node) = self.storage.get_node_record_by_index(node_idx as u64) {
                 if node.flags & NODE_FLAG_TOMBSTONE != 0 {
                     if node.end_ts > 0 && Epoch::new(node.end_ts) < safe_epoch {
@@ -265,8 +268,8 @@ pub struct VersionChainEntry {
 impl VersionChainEntry {
     /// Check if this version is visible to a snapshot.
     pub fn is_visible(&self, snapshot_epoch: Epoch) -> bool {
-        snapshot_epoch >= self.begin_ts &&
-        (self.end_ts.as_u64() == 0 || snapshot_epoch < self.end_ts)
+        snapshot_epoch >= self.begin_ts
+            && (self.end_ts.as_u64() == 0 || snapshot_epoch < self.end_ts)
     }
 
     /// Check if this version is the current version.
@@ -306,7 +309,11 @@ impl VersionChainManager {
     }
 
     /// Get the visible version for a snapshot.
-    pub fn get_visible_version(&self, entity_id: u64, snapshot_epoch: Epoch) -> Option<VersionChainEntry> {
+    pub fn get_visible_version(
+        &self,
+        entity_id: u64,
+        snapshot_epoch: Epoch,
+    ) -> Option<VersionChainEntry> {
         let chains = self.chains.read();
         if let Some(chain) = chains.get(&entity_id) {
             // Search backwards (newest to oldest) for the first visible version
@@ -375,10 +382,16 @@ mod tests {
     #[test]
     fn test_gc_creation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_gc_creation"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_gc_creation"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager, storage, GcConfig::default());
 
@@ -389,10 +402,16 @@ mod tests {
     #[test]
     fn test_safe_epoch_calculation() {
         let epoch_manager = Arc::new(EpochManager::new());
-        let storage = Arc::new(StorageManager::open(
-            &PathBuf::from("/tmp/test_safe_epoch"),
-            4096, 4096, 4096, 4096,
-        ).unwrap());
+        let storage = Arc::new(
+            StorageManager::open(
+                &PathBuf::from("/tmp/test_safe_epoch"),
+                4096,
+                4096,
+                4096,
+                4096,
+            )
+            .unwrap(),
+        );
 
         let gc = GarbageCollector::new(epoch_manager.clone(), storage, GcConfig::default());
 
@@ -438,7 +457,7 @@ mod tests {
     fn test_version_chain_current_version() {
         let current = VersionChainEntry {
             begin_ts: Epoch::new(10),
-            end_ts: Epoch::new(0),  // Current version
+            end_ts: Epoch::new(0), // Current version
             storage_offset: 0,
             size_bytes: 64,
         };
@@ -471,19 +490,25 @@ mod tests {
         let manager = VersionChainManager::new();
 
         // Add versions for entity 1
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(10),
-            end_ts: Epoch::new(20),
-            storage_offset: 0,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(10),
+                end_ts: Epoch::new(20),
+                storage_offset: 0,
+                size_bytes: 64,
+            },
+        );
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(20),
-            end_ts: Epoch::new(0),  // Current
-            storage_offset: 64,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(20),
+                end_ts: Epoch::new(0), // Current
+                storage_offset: 64,
+                size_bytes: 64,
+            },
+        );
 
         assert_eq!(manager.version_count(1), 2);
         assert_eq!(manager.entity_count(), 1);
@@ -493,19 +518,25 @@ mod tests {
     fn test_version_chain_get_visible() {
         let manager = VersionChainManager::new();
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(10),
-            end_ts: Epoch::new(20),
-            storage_offset: 0,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(10),
+                end_ts: Epoch::new(20),
+                storage_offset: 0,
+                size_bytes: 64,
+            },
+        );
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(20),
-            end_ts: Epoch::new(0),
-            storage_offset: 64,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(20),
+                end_ts: Epoch::new(0),
+                storage_offset: 64,
+                size_bytes: 64,
+            },
+        );
 
         // At epoch 15, should see first version
         let v15 = manager.get_visible_version(1, Epoch::new(15)).unwrap();
@@ -520,19 +551,25 @@ mod tests {
     fn test_version_chain_gc() {
         let manager = VersionChainManager::new();
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(10),
-            end_ts: Epoch::new(20),
-            storage_offset: 0,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(10),
+                end_ts: Epoch::new(20),
+                storage_offset: 0,
+                size_bytes: 64,
+            },
+        );
 
-        manager.add_version(1, VersionChainEntry {
-            begin_ts: Epoch::new(20),
-            end_ts: Epoch::new(0),
-            storage_offset: 64,
-            size_bytes: 64,
-        });
+        manager.add_version(
+            1,
+            VersionChainEntry {
+                begin_ts: Epoch::new(20),
+                end_ts: Epoch::new(0),
+                storage_offset: 64,
+                size_bytes: 64,
+            },
+        );
 
         assert_eq!(manager.version_count(1), 2);
 

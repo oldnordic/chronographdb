@@ -3,9 +3,9 @@
 //! Provides snapshot oracles, version tracking, and checksums to verify
 //! correctness of recovery operations.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use serde::{Serialize, Deserialize};
 
 /// Snapshot oracle - stores pre-crash state for post-recovery comparison
 #[derive(Clone)]
@@ -37,15 +37,18 @@ impl SnapshotOracle {
     /// Record a snapshot with a label
     pub fn record_snapshot(&self, label: &str, nodes: Vec<NodeSnapshot>) {
         let mut snapshots = self.snapshots.lock().unwrap();
-        snapshots.insert(label.to_string(), NodeSnapshot {
-            id: 0, // Placeholder for collection
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-            visibility: 0,
-            tx_id: 0,
-            timestamp: 0,
-        });
+        snapshots.insert(
+            label.to_string(),
+            NodeSnapshot {
+                id: 0, // Placeholder for collection
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                visibility: 0,
+                tx_id: 0,
+                timestamp: 0,
+            },
+        );
 
         // Store each node individually with label prefix
         for node in nodes {

@@ -3,7 +3,7 @@
 // Manages user sessions with token tracking, expiration, and revocation.
 // Sessions are stored in-memory; for production, use Redis or similar.
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -96,7 +96,7 @@ impl Session {
 pub struct SessionManager {
     sessions: HashMap<u64, Vec<Session>>, // user_id -> sessions
     token_index: HashMap<String, u64>,    // token -> user_id
-    default_ttl: u64,                      // Default session TTL in seconds
+    default_ttl: u64,                     // Default session TTL in seconds
     max_sessions_per_user: usize,
 }
 
@@ -106,7 +106,7 @@ impl SessionManager {
         Self {
             sessions: HashMap::new(),
             token_index: HashMap::new(),
-            default_ttl: 3600,      // 1 hour default
+            default_ttl: 3600,        // 1 hour default
             max_sessions_per_user: 5, // Max 5 concurrent sessions per user
         }
     }
@@ -147,10 +147,7 @@ impl SessionManager {
 
     /// Get session by token
     pub fn get_session(&self, token: &str) -> Result<Session> {
-        let user_id = self
-            .token_index
-            .get(token)
-            .context("Session not found")?;
+        let user_id = self.token_index.get(token).context("Session not found")?;
 
         let user_sessions = self
             .sessions
@@ -174,10 +171,7 @@ impl SessionManager {
 
     /// Update session activity
     pub fn update_session_activity(&mut self, token: &str) -> Result<()> {
-        let user_id = self
-            .token_index
-            .get(token)
-            .context("Session not found")?;
+        let user_id = self.token_index.get(token).context("Session not found")?;
 
         let user_sessions = self
             .sessions
@@ -213,7 +207,12 @@ impl SessionManager {
     }
 
     /// Refresh session (replace old token with new token)
-    pub fn refresh_session(&mut self, user_id: u64, old_token: &str, new_token: &str) -> Result<()> {
+    pub fn refresh_session(
+        &mut self,
+        user_id: u64,
+        old_token: &str,
+        new_token: &str,
+    ) -> Result<()> {
         // Get old session
         let old_session = self.get_session(old_token)?;
 
@@ -241,10 +240,7 @@ impl SessionManager {
 
     /// Get all sessions for user
     pub fn get_user_sessions(&self, user_id: u64) -> Vec<Session> {
-        self.sessions
-            .get(&user_id)
-            .cloned()
-            .unwrap_or_default()
+        self.sessions.get(&user_id).cloned().unwrap_or_default()
     }
 
     /// Get active sessions count for user
@@ -503,10 +499,7 @@ mod tests {
 
         assert_eq!(session.client_ip, Some("192.168.1.1".to_string()));
         assert_eq!(session.user_agent, Some("Mozilla/5.0".to_string()));
-        assert_eq!(
-            session.metadata.get("device"),
-            Some(&"mobile".to_string())
-        );
+        assert_eq!(session.metadata.get("device"), Some(&"mobile".to_string()));
     }
 
     #[test]

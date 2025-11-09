@@ -8,10 +8,10 @@
 // All CPU-intensive operations are offloaded to spawn_blocking
 // to avoid blocking the tokio executor.
 
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
-    Argon2, Algorithm, Version, Params,
+    Algorithm, Argon2, Params, Version,
 };
 
 /// Hash password using Argon2id with secure parameters
@@ -141,8 +141,8 @@ pub fn validate_password_strength(password: &str) -> Result<()> {
 /// let password = password::generate_password(16)?;
 /// ```
 pub fn generate_password(length: usize) -> Result<String> {
-    use rand::Rng;
     use rand::seq::SliceRandom;
+    use rand::Rng;
 
     if length < 8 {
         anyhow::bail!("Password length must be at least 8 characters");
@@ -268,9 +268,7 @@ mod tests {
         let mut handles = Vec::new();
         for password in passwords.iter() {
             let pwd = password.to_string();
-            handles.push(tokio::spawn(async move {
-                hash_password(&pwd).await
-            }));
+            handles.push(tokio::spawn(async move { hash_password(&pwd).await }));
         }
 
         let results: Vec<String> = futures::future::join_all(handles)

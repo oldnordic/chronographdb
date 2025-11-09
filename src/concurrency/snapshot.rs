@@ -4,10 +4,10 @@
 //! point in time, enabling readers to see a consistent snapshot without
 //! blocking writers.
 
-use std::sync::Arc;
 use crate::concurrency::epoch::{Epoch, EpochManager, Snapshot};
+use crate::storage::data_structures::{EdgeRec, NodeRec, EDGE_FLAG_TOMBSTONE, NODE_FLAG_TOMBSTONE};
 use crate::storage::manager::StorageManager;
-use crate::storage::data_structures::{NodeRec, EdgeRec, NODE_FLAG_TOMBSTONE, EDGE_FLAG_TOMBSTONE};
+use std::sync::Arc;
 
 /// A consistent read view of the database at a specific point in time.
 ///
@@ -16,14 +16,18 @@ use crate::storage::data_structures::{NodeRec, EdgeRec, NODE_FLAG_TOMBSTONE, EDG
 pub struct ReadSnapshot {
     /// The underlying epoch-based snapshot.
     inner: Snapshot,
-    
+
     /// Reference to the storage manager for data access.
     storage: Arc<StorageManager>,
 }
 
 impl ReadSnapshot {
     /// Create a new read snapshot.
-    pub fn new(epoch: Epoch, epoch_manager: Arc<EpochManager>, storage: Arc<StorageManager>) -> Self {
+    pub fn new(
+        epoch: Epoch,
+        epoch_manager: Arc<EpochManager>,
+        storage: Arc<StorageManager>,
+    ) -> Self {
         let inner = Snapshot::new(epoch, epoch_manager);
         Self { inner, storage }
     }
@@ -40,7 +44,7 @@ impl ReadSnapshot {
         // 1. Check if there's a newer version that's not visible to this snapshot
         // 2. Check for older versions that are visible to this snapshot
         // 3. Return the appropriate version based on visibility
-        
+
         match self.storage.get_node_record(node_id) {
             Ok(node) => {
                 // Check if node is marked as deleted (tombstoned)
@@ -62,13 +66,14 @@ impl ReadSnapshot {
         // Similar to get_node, in a full MVCC implementation we would check
         // for edge versions visible to this snapshot. For now, we'll read the
         // current version.
-        
+
         // Create an EdgeStore instance to access the read_adjacency method
         let edge_store = crate::storage::edge_store::EdgeStore::new();
         match edge_store.read_adjacency(&self.storage, node) {
             Ok(edges) => {
                 // Filter out tombstoned edges
-                edges.into_iter()
+                edges
+                    .into_iter()
                     .filter(|edge| edge.flags & EDGE_FLAG_TOMBSTONE == 0)
                     .collect()
             }
@@ -106,7 +111,7 @@ impl Clone for ReadSnapshot {
 pub struct TransactionBuilder {
     /// The epoch manager for timestamp generation.
     epoch_manager: Arc<EpochManager>,
-    
+
     /// The storage manager for data access.
     storage: Arc<StorageManager>,
 }
@@ -114,7 +119,10 @@ pub struct TransactionBuilder {
 impl TransactionBuilder {
     /// Create a new transaction builder.
     pub fn new(epoch_manager: Arc<EpochManager>, storage: Arc<StorageManager>) -> Self {
-        Self { epoch_manager, storage }
+        Self {
+            epoch_manager,
+            storage,
+        }
     }
 
     /// Begin a read-only transaction with snapshot isolation.
@@ -133,7 +141,7 @@ impl TransactionBuilder {
         let epoch = self.epoch_manager.next_timestamp();
         let snapshot = ReadSnapshot::new(epoch, self.epoch_manager.clone(), self.storage.clone());
         let delta_buffer = crate::concurrency::delta::DeltaBuffer::new();
-        
+
         Transaction {
             snapshot,
             delta_buffer,
@@ -150,13 +158,13 @@ impl TransactionBuilder {
 pub struct Transaction {
     /// The read snapshot for consistent reads.
     snapshot: ReadSnapshot,
-    
+
     /// The delta buffer for write operations.
     delta_buffer: crate::concurrency::delta::DeltaBuffer,
-    
+
     /// Flag indicating if the transaction has been committed.
     is_committed: bool,
-    
+
     /// Flag indicating if the transaction has been aborted.
     is_aborted: bool,
 }
@@ -166,7 +174,7 @@ impl Transaction {
     pub fn get_node(&self, node_id: u64) -> Option<NodeRec> {
         // First check if this node has been modified in this transaction
         // For simplicity, we're not implementing this part in the prototype
-        
+
         // Fall back to reading from the snapshot
         self.snapshot.get_node(node_id)
     }
@@ -175,7 +183,7 @@ impl Transaction {
     pub fn get_edges(&self, node: &NodeRec) -> Vec<EdgeRec> {
         // First check if edges for this node have been modified in this transaction
         // For simplicity, we're not implementing this part in the prototype
-        
+
         // Fall back to reading from the snapshot
         self.snapshot.get_edges(node)
     }
@@ -188,11 +196,11 @@ impl Transaction {
         if self.is_committed || self.is_aborted {
             panic!("Cannot modify committed or aborted transaction");
         }
-        
+
         // Assign a transaction ID to the node
         let tx_id = self.snapshot.epoch().as_u64();
         node.flags = 0; // Clear any flags
-        
+
         self.delta_buffer.add_node_create(node, tx_id);
     }
 
@@ -204,7 +212,7 @@ impl Transaction {
         if self.is_committed || self.is_aborted {
             panic!("Cannot modify committed or aborted transaction");
         }
-        
+
         let tx_id = self.snapshot.epoch().as_u64();
         self.delta_buffer.add_node_delete(node_id, tx_id);
     }
@@ -217,9 +225,10 @@ impl Transaction {
         if self.is_committed || self.is_aborted {
             panic!("Cannot modify committed or aborted transaction");
         }
-        
+
         let tx_id = self.snapshot.epoch().as_u64();
-        self.delta_buffer.add_edge_create(src_id, dst_id, weight, tx_id);
+        self.delta_buffer
+            .add_edge_create(src_id, dst_id, weight, tx_id);
     }
 
     /// Delete an edge within this transaction.
@@ -230,7 +239,7 @@ impl Transaction {
         if self.is_committed || self.is_aborted {
             panic!("Cannot modify committed or aborted transaction");
         }
-        
+
         let tx_id = self.snapshot.epoch().as_u64();
         self.delta_buffer.add_edge_delete(src_id, dst_id, tx_id);
     }
@@ -245,7 +254,7 @@ impl Transaction {
         if self.is_aborted {
             return Err("Cannot commit aborted transaction");
         }
-        
+
         // Apply all buffered operations to the main storage
         // This would involve applying node and edge operations to the storage manager
         let operations = self.delta_buffer.drain();
@@ -256,13 +265,18 @@ impl Transaction {
                     if self.snapshot.storage.write_node_at(&node_op.node).is_err() {
                         return Err("Failed to apply node creation during commit");
                     }
-                },
+                }
                 crate::concurrency::delta::PendingOperation::NodeDelete(node_op) => {
                     // Apply node deletion to storage manager
-                    if self.snapshot.storage.tombstone_node(node_op.node_id).is_err() {
+                    if self
+                        .snapshot
+                        .storage
+                        .tombstone_node(node_op.node_id)
+                        .is_err()
+                    {
                         return Err("Failed to apply node deletion during commit");
                     }
-                },
+                }
                 crate::concurrency::delta::PendingOperation::EdgeCreate(edge_op) => {
                     // Apply edge creation to storage manager
                     let edge_rec = EdgeRec {
@@ -276,22 +290,32 @@ impl Transaction {
                         _padding: [0; 7],
                     };
                     if let Ok(edge_index) = self.snapshot.storage.append_edge_record(&edge_rec) {
-                        if self.snapshot.storage.register_edge_for_node(edge_op.src_id, edge_index).is_err() {
+                        if self
+                            .snapshot
+                            .storage
+                            .register_edge_for_node(edge_op.src_id, edge_index)
+                            .is_err()
+                        {
                             return Err("Failed to register edge for node during commit");
                         }
                     } else {
                         return Err("Failed to append edge record during commit");
                     }
-                },
+                }
                 crate::concurrency::delta::PendingOperation::EdgeDelete(edge_op) => {
                     // Apply edge deletion to storage manager
-                    if self.snapshot.storage.tombstone_edge(edge_op.src_id, edge_op.dst_id).is_err() {
+                    if self
+                        .snapshot
+                        .storage
+                        .tombstone_edge(edge_op.src_id, edge_op.dst_id)
+                        .is_err()
+                    {
                         return Err("Failed to apply edge deletion during commit");
                     }
-                },
+                }
             }
         }
-        
+
         // Mark the transaction as committed
         self.is_committed = true;
         Ok(())
@@ -307,7 +331,7 @@ impl Transaction {
         if self.is_aborted {
             return Err("Transaction already aborted");
         }
-        
+
         // Clear the delta buffer to discard all operations
         self.delta_buffer.clear();
         self.is_aborted = true;
@@ -330,27 +354,21 @@ mod tests {
     use super::*;
     use crate::concurrency::epoch::EpochManager;
     use crate::storage::manager::StorageManager;
-    use std::sync::Arc;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     #[test]
     fn test_transaction_builder_creation() {
         let epoch_manager = Arc::new(EpochManager::new());
         let base_path = PathBuf::from("/tmp/test_storage");
-        let storage = Arc::new(StorageManager::open(
-            &base_path,
-            4096,
-            4096,
-            4096,
-            4096,
-        ).unwrap());
-        
+        let storage = Arc::new(StorageManager::open(&base_path, 4096, 4096, 4096, 4096).unwrap());
+
         let builder = TransactionBuilder::new(epoch_manager, storage);
-        
+
         // Test that we can create a read-only transaction
         let snapshot = builder.begin_read_only();
         assert_eq!(snapshot.epoch().as_u64(), 1); // First timestamp should be 1
-        
+
         // Test that we can create a read-write transaction
         let transaction = builder.begin_read_write();
         assert_eq!(transaction.snapshot.epoch().as_u64(), 2); // Second timestamp should be 2
@@ -360,17 +378,11 @@ mod tests {
     fn test_transaction_operations() {
         let epoch_manager = Arc::new(EpochManager::new());
         let base_path = PathBuf::from("/tmp/test_storage");
-        let storage = Arc::new(StorageManager::open(
-            &base_path,
-            4096,
-            4096,
-            4096,
-            4096,
-        ).unwrap());
-        
+        let storage = Arc::new(StorageManager::open(&base_path, 4096, 4096, 4096, 4096).unwrap());
+
         let builder = TransactionBuilder::new(epoch_manager, storage);
         let mut transaction = builder.begin_read_write();
-        
+
         // Test that we can perform operations on a transaction
         let node = NodeRec {
             id: 1,
@@ -387,16 +399,16 @@ mod tests {
             visibility: 1,
             _padding: [0; 7],
         };
-        
+
         transaction.create_node(node);
         assert_eq!(transaction.delta_buffer.len(), 1);
-        
+
         transaction.delete_node(2);
         assert_eq!(transaction.delta_buffer.len(), 2);
-        
+
         transaction.create_edge(1, 2, 1.0);
         assert_eq!(transaction.delta_buffer.len(), 3);
-        
+
         transaction.delete_edge(2, 3);
         assert_eq!(transaction.delta_buffer.len(), 4);
     }
@@ -405,25 +417,19 @@ mod tests {
     fn test_transaction_commit_abort() {
         let epoch_manager = Arc::new(EpochManager::new());
         let base_path = PathBuf::from("/tmp/test_storage");
-        
-        let storage = Arc::new(StorageManager::open(
-            &base_path,
-            4096,
-            4096,
-            4096,
-            4096,
-        ).unwrap());
-        
+
+        let storage = Arc::new(StorageManager::open(&base_path, 4096, 4096, 4096, 4096).unwrap());
+
         let builder = TransactionBuilder::new(epoch_manager, storage);
         let transaction = builder.begin_read_write();
-        
+
         // Test commit -- Transaction::commit takes ownership of self, so we can't use it in an assertion
-        assert!(transaction.commit().is_ok());  // This consumes the transaction
-        
+        assert!(transaction.commit().is_ok()); // This consumes the transaction
+
         // Create another transaction for abort test
         let transaction2 = builder.begin_read_write();
-        
+
         // Test abort -- Transaction::abort takes ownership of self, so we can't use it in an assertion
-        assert!(transaction2.abort().is_ok());  // This consumes the transaction2
+        assert!(transaction2.abort().is_ok()); // This consumes the transaction2
     }
 }

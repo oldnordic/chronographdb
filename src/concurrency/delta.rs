@@ -4,9 +4,9 @@
 //! in MVCC transactions. Writes are buffered in memory until committed, at which
 //! point they can be applied to the main storage.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::storage::data_structures::NodeRec;
 use crossbeam::queue::SegQueue;
-use crate::storage::data_structures::{NodeRec};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A pending node creation operation.
 #[derive(Debug, Clone)]
@@ -71,7 +71,7 @@ pub enum PendingOperation {
 pub struct DeltaBuffer {
     /// Queue of pending operations.
     operations: SegQueue<PendingOperation>,
-    
+
     /// Counter for generating unique operation IDs.
     op_counter: AtomicU64,
 }
@@ -92,19 +92,13 @@ impl DeltaBuffer {
 
     /// Add a node creation operation to the buffer.
     pub fn add_node_create(&self, node: NodeRec, tx_id: u64) {
-        let op = PendingNodeCreate {
-            node,
-            tx_id,
-        };
+        let op = PendingNodeCreate { node, tx_id };
         self.operations.push(PendingOperation::NodeCreate(op));
     }
 
     /// Add a node deletion operation to the buffer.
     pub fn add_node_delete(&self, node_id: u64, tx_id: u64) {
-        let op = PendingNodeDelete {
-            node_id,
-            tx_id,
-        };
+        let op = PendingNodeDelete { node_id, tx_id };
         self.operations.push(PendingOperation::NodeDelete(op));
     }
 
@@ -171,7 +165,7 @@ impl Default for DeltaBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::data_structures::{NodeRec};
+    use crate::storage::data_structures::NodeRec;
 
     #[test]
     fn test_delta_buffer_new() {
@@ -204,15 +198,15 @@ mod tests {
         buffer.add_node_create(node, tx_id);
         assert!(!buffer.is_empty());
         assert_eq!(buffer.len(), 1);
-        
+
         // Add a node deletion
         buffer.add_node_delete(43, tx_id);
         assert_eq!(buffer.len(), 2);
-        
+
         // Add an edge creation
         buffer.add_edge_create(1, 2, 1.5, tx_id);
         assert_eq!(buffer.len(), 3);
-        
+
         // Add an edge deletion
         buffer.add_edge_delete(2, 3, tx_id);
         assert_eq!(buffer.len(), 4);
@@ -242,23 +236,23 @@ mod tests {
         buffer.add_node_create(node, tx_id);
         buffer.add_node_delete(43, tx_id);
         buffer.add_edge_create(1, 2, 1.5, tx_id);
-        
+
         // Drain operations
         let ops = buffer.drain();
         assert_eq!(ops.len(), 3);
         assert!(buffer.is_empty());
-        
+
         // Check operation types
         match ops[0] {
-            PendingOperation::NodeCreate(_) => {},
+            PendingOperation::NodeCreate(_) => {}
             _ => panic!("Expected NodeCreate operation"),
         }
         match ops[1] {
-            PendingOperation::NodeDelete(_) => {},
+            PendingOperation::NodeDelete(_) => {}
             _ => panic!("Expected NodeDelete operation"),
         }
         match ops[2] {
-            PendingOperation::EdgeCreate(_) => {},
+            PendingOperation::EdgeCreate(_) => {}
             _ => panic!("Expected EdgeCreate operation"),
         }
     }
@@ -287,12 +281,12 @@ mod tests {
         buffer.add_node_create(node, tx_id);
         buffer.add_node_delete(43, tx_id);
         assert_eq!(buffer.len(), 2);
-        
+
         // Clear operations
         buffer.clear();
         assert!(buffer.is_empty());
         assert_eq!(buffer.len(), 0);
-        
+
         // Draining should return empty vector
         let ops = buffer.drain();
         assert!(ops.is_empty());

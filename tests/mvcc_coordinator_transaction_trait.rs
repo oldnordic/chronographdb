@@ -13,30 +13,33 @@
 //! - rollback(): Mark versions as aborted
 //! - gc_aborted_versions(): Garbage collect aborted versions
 
+use geographdb_prototype::acceleration::ad_mvcc::AdMvcc;
+use geographdb_prototype::acceleration::lsts_mvcc::LstsMvcc;
+use geographdb_prototype::acceleration::rcu_si::RcusiMvcc;
+use geographdb_prototype::acceleration::scrdt_mvcc::ScrdtMvcc;
+use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::mvcc::coordinator::{
-    TransactionalMvcc, TupleMvccCoordinator, AdMvccCoordinator, RcuSiCoordinator,
-    LstsMvccCoordinator, ScrdtMvccCoordinator, GcStats, MvccMode,
+    AdMvccCoordinator, GcStats, LstsMvccCoordinator, MvccMode, RcuSiCoordinator,
+    ScrdtMvccCoordinator, TransactionalMvcc, TupleMvccCoordinator,
+};
+use geographdb_prototype::spatial::octree::{BoundingBox, Octree};
+use geographdb_prototype::storage::data_structures::{
+    NodeRec, VERSION_ABORTED, VERSION_COMMITTED, VERSION_UNCOMMITTED,
 };
 use geographdb_prototype::storage::manager::StorageManager;
-use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED, VERSION_COMMITTED, VERSION_ABORTED};
-use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::acceleration::ad_mvcc::AdMvcc;
-use geographdb_prototype::acceleration::rcu_si::RcusiMvcc;
-use geographdb_prototype::acceleration::lsts_mvcc::LstsMvcc;
-use geographdb_prototype::acceleration::scrdt_mvcc::ScrdtMvcc;
-use geographdb_prototype::spatial::octree::{Octree, BoundingBox};
-use std::sync::Arc;
-use std::path::PathBuf;
-use parking_lot::RwLock;
 use glam::Vec3;
+use parking_lot::RwLock;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 fn setup_test_storage(test_name: &str) -> Arc<StorageManager> {
     let base_path = PathBuf::from(format!("./data/test_mvcc_trait_{}", test_name));
     std::env::set_var("GEODB_BASE_PATH", base_path.to_str().unwrap());
     std::env::set_var("GEODB_RESET", "1");
 
-    Arc::new(StorageManager::open(&base_path, 4096, 4096, 4096, 4096)
-        .expect("Failed to open storage"))
+    Arc::new(
+        StorageManager::open(&base_path, 4096, 4096, 4096, 4096).expect("Failed to open storage"),
+    )
 }
 
 fn create_test_node(id: u64, x: f32, y: f32, z: f32, tx_id: u64, visibility: u8) -> NodeRec {
@@ -73,10 +76,14 @@ fn test_tuple_mvcc_implements_trait() {
 
     // Test transaction methods through trait
     let node = create_test_node(1, 10.0, 20.0, 30.0, 42, VERSION_UNCOMMITTED);
-    coordinator.create_version_uncommitted(node).expect("Create should succeed");
+    coordinator
+        .create_version_uncommitted(node)
+        .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator.gc_aborted_versions().expect("GC should succeed");
+    let stats = coordinator
+        .gc_aborted_versions()
+        .expect("GC should succeed");
     assert!(stats.versions_collected >= 0);
 }
 
@@ -96,10 +103,14 @@ fn test_ad_mvcc_implements_trait() {
 
     // Test transaction methods through trait
     let node = create_test_node(1, 10.0, 20.0, 30.0, 42, VERSION_UNCOMMITTED);
-    coordinator.create_version_uncommitted(node).expect("Create should succeed");
+    coordinator
+        .create_version_uncommitted(node)
+        .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator.gc_aborted_versions().expect("GC should succeed");
+    let stats = coordinator
+        .gc_aborted_versions()
+        .expect("GC should succeed");
     assert!(stats.versions_collected >= 0);
 }
 
@@ -119,10 +130,14 @@ fn test_rcu_si_implements_trait() {
 
     // Test transaction methods through trait
     let node = create_test_node(1, 10.0, 20.0, 30.0, 42, VERSION_UNCOMMITTED);
-    coordinator.create_version_uncommitted(node).expect("Create should succeed");
+    coordinator
+        .create_version_uncommitted(node)
+        .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator.gc_aborted_versions().expect("GC should succeed");
+    let stats = coordinator
+        .gc_aborted_versions()
+        .expect("GC should succeed");
     assert!(stats.versions_collected >= 0);
 }
 
@@ -143,10 +158,14 @@ fn test_lsts_mvcc_implements_trait() {
 
     // Test transaction methods through trait
     let node = create_test_node(1, 10.0, 20.0, 30.0, 42, VERSION_UNCOMMITTED);
-    coordinator.create_version_uncommitted(node).expect("Create should succeed");
+    coordinator
+        .create_version_uncommitted(node)
+        .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator.gc_aborted_versions().expect("GC should succeed");
+    let stats = coordinator
+        .gc_aborted_versions()
+        .expect("GC should succeed");
     assert!(stats.versions_collected >= 0);
 }
 
@@ -167,10 +186,14 @@ fn test_scrdt_mvcc_implements_trait() {
 
     // Test transaction methods through trait
     let node = create_test_node(1, 10.0, 20.0, 30.0, 42, VERSION_UNCOMMITTED);
-    coordinator.create_version_uncommitted(node).expect("Create should succeed");
+    coordinator
+        .create_version_uncommitted(node)
+        .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator.gc_aborted_versions().expect("GC should succeed");
+    let stats = coordinator
+        .gc_aborted_versions()
+        .expect("GC should succeed");
     assert!(stats.versions_collected >= 0);
 }
 
@@ -185,11 +208,15 @@ fn test_polymorphic_transaction_usage() {
     let transactional: &dyn TransactionalMvcc = &tuple_coordinator;
 
     let node = create_test_node(1, 10.0, 20.0, 30.0, 42, VERSION_UNCOMMITTED);
-    transactional.create_version_uncommitted(node).expect("Create should succeed");
+    transactional
+        .create_version_uncommitted(node)
+        .expect("Create should succeed");
     transactional.publish(42).expect("Publish should succeed");
 
     // Verify GC stats type
-    let stats = transactional.gc_aborted_versions().expect("GC should succeed");
+    let stats = transactional
+        .gc_aborted_versions()
+        .expect("GC should succeed");
     assert!(stats.versions_collected >= 0);
     assert!(stats.bytes_reclaimed >= 0);
 }
@@ -233,10 +260,25 @@ fn test_transaction_trait_consistency() {
 
     // Verify all support the same transaction operations
     for (i, coordinator) in coordinators.iter().enumerate() {
-        let node = create_test_node((i + 1) as u64, 10.0, 20.0, 30.0, 100 + i as u64, VERSION_UNCOMMITTED);
-        coordinator.create_version_uncommitted(node).expect("Create should succeed");
-        coordinator.publish(100 + i as u64).expect("Publish should succeed");
-        coordinator.rollback(200 + i as u64).expect("Rollback should succeed");
-        let _stats = coordinator.gc_aborted_versions().expect("GC should succeed");
+        let node = create_test_node(
+            (i + 1) as u64,
+            10.0,
+            20.0,
+            30.0,
+            100 + i as u64,
+            VERSION_UNCOMMITTED,
+        );
+        coordinator
+            .create_version_uncommitted(node)
+            .expect("Create should succeed");
+        coordinator
+            .publish(100 + i as u64)
+            .expect("Publish should succeed");
+        coordinator
+            .rollback(200 + i as u64)
+            .expect("Rollback should succeed");
+        let _stats = coordinator
+            .gc_aborted_versions()
+            .expect("GC should succeed");
     }
 }

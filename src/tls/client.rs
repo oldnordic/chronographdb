@@ -2,14 +2,14 @@
 //
 // Handles TLS client setup, connector creation, and connection establishment
 
-use anyhow::{Result, Context};
-use rustls::ClientConfig;
+use anyhow::{Context, Result};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use tokio_rustls::TlsConnector;
-use std::sync::Arc;
+use rustls::ClientConfig;
 use std::fs;
+use std::sync::Arc;
+use tokio_rustls::TlsConnector;
 
-use super::config::{TlsConfigBuilder, SecurityPolicy};
+use super::config::{SecurityPolicy, TlsConfigBuilder};
 
 /// TLS client configuration wrapper
 pub struct TlsClientConfig {
@@ -75,17 +75,15 @@ impl TlsClientConfig {
     }
 
     /// Create TLS client with custom builder
-    pub fn new_with_builder(
-        builder: TlsConfigBuilder,
-        ca_cert_path: Option<&str>,
-    ) -> Result<Self> {
+    pub fn new_with_builder(builder: TlsConfigBuilder, ca_cert_path: Option<&str>) -> Result<Self> {
         let root_certs = if let Some(path) = ca_cert_path {
             Some(Self::load_ca_certificates(path)?)
         } else {
             None
         };
 
-        let config = builder.build_client(root_certs)
+        let config = builder
+            .build_client(root_certs)
             .context("Failed to build TLS client configuration")?;
 
         let config_arc = Arc::new(config);
@@ -99,8 +97,8 @@ impl TlsClientConfig {
 
     /// Load CA certificates from PEM file
     fn load_ca_certificates(path: &str) -> Result<Vec<CertificateDer<'static>>> {
-        let pem = fs::read_to_string(path)
-            .context(format!("Failed to read CA certificate: {}", path))?;
+        let pem =
+            fs::read_to_string(path).context(format!("Failed to read CA certificate: {}", path))?;
 
         let certs = rustls_pemfile::certs(&mut pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
@@ -122,20 +120,28 @@ impl TlsClientConfig {
     ///
     /// # Arguments
     /// * `addr` - Server address (e.g., "example.com:443")
-    pub async fn connect(&self, addr: &str) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+    pub async fn connect(
+        &self,
+        addr: &str,
+    ) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
         // Parse server name from address
-        let host = addr.split(':').next()
+        let host = addr
+            .split(':')
+            .next()
             .ok_or_else(|| anyhow::anyhow!("Invalid address format"))?;
 
-        let server_name = ServerName::try_from(host.to_string())
-            .context("Invalid server name")?;
+        let server_name = ServerName::try_from(host.to_string()).context("Invalid server name")?;
 
         // Connect TCP
-        let stream = tokio::net::TcpStream::connect(addr).await
+        let stream = tokio::net::TcpStream::connect(addr)
+            .await
             .context(format!("Failed to connect to {}", addr))?;
 
         // Perform TLS handshake
-        let tls_stream = self.connector.connect(server_name, stream).await
+        let tls_stream = self
+            .connector
+            .connect(server_name, stream)
+            .await
             .context("TLS handshake failed")?;
 
         Ok(tls_stream)
@@ -203,8 +209,7 @@ impl TlsClientBuilder {
 
     /// Build TLS client configuration
     pub fn build(self) -> Result<TlsClientConfig> {
-        let mut builder = TlsConfigBuilder::new()
-            .security_policy(self.security_policy);
+        let mut builder = TlsConfigBuilder::new().security_policy(self.security_policy);
 
         // Add ALPN protocols
         for protocol in self.alpn_protocols {
@@ -254,11 +259,9 @@ mod tests {
     #[test]
     fn test_tls_client_config_with_mtls() {
         let mut cert_mgr = CertificateManager::new().unwrap();
-        let (certs, key) = cert_mgr.generate_self_signed_certificate(
-            "Test Client",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        let (certs, key) = cert_mgr
+            .generate_self_signed_certificate("Test Client", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         let client_cfg = TlsClientConfig::new_with_client_auth(certs, key, None).unwrap();
         let _connector = client_cfg.get_connector();
@@ -280,11 +283,9 @@ mod tests {
     #[test]
     fn test_tls_client_builder_with_mtls() {
         let mut cert_mgr = CertificateManager::new().unwrap();
-        let (certs, key) = cert_mgr.generate_self_signed_certificate(
-            "Test Client",
-            vec!["localhost".to_string()],
-            365,
-        ).unwrap();
+        let (certs, key) = cert_mgr
+            .generate_self_signed_certificate("Test Client", vec!["localhost".to_string()], 365)
+            .unwrap();
 
         let client_cfg = TlsClientBuilder::new()
             .with_client_cert(certs, key)

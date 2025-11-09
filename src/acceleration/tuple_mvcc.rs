@@ -4,13 +4,13 @@
 //! versions tracked by begin_ts and end_ts timestamps. This is the traditional approach
 //! used by PostgreSQL and other MVCC databases.
 
-use std::sync::Arc;
-use std::collections::HashMap;
-use parking_lot::RwLock;
-use anyhow::Result;
-use crate::storage::data_structures::{NodeRec, EdgeRec};
+use crate::acceleration::mvcc_coordinator::{ModeSnapshot, MvccModeCoordinator};
 use crate::concurrency::epoch::{Epoch, EpochManager};
-use crate::acceleration::mvcc_coordinator::{MvccModeCoordinator, ModeSnapshot};
+use crate::storage::data_structures::{EdgeRec, NodeRec};
+use anyhow::Result;
+use parking_lot::RwLock;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Tuple-level MVCC manager that stores multiple versions of each tuple
 pub struct TupleMvcc {
@@ -53,10 +53,10 @@ impl TupleMvcc {
     /// Get visible node version at a snapshot epoch
     pub fn get_node_at_epoch(&self, node_id: u64, epoch: Epoch) -> Option<NodeRec> {
         let versions = self.node_versions.read();
-        versions.get(&node_id)?
+        versions
+            .get(&node_id)?
             .iter()
-            .filter(|v| v.begin_ts <= epoch.0 &&
-                       (v.end_ts == u64::MAX || v.end_ts > epoch.0))
+            .filter(|v| v.begin_ts <= epoch.0 && (v.end_ts == u64::MAX || v.end_ts > epoch.0))
             .last()
             .copied()
     }
@@ -64,12 +64,15 @@ impl TupleMvcc {
     /// Get visible edge versions at a snapshot epoch
     pub fn get_edges_at_epoch(&self, src: u64, epoch: Epoch) -> Vec<EdgeRec> {
         let versions = self.edge_versions.read();
-        versions.iter()
+        versions
+            .iter()
             .filter(|((s, _), _)| *s == src)
             .flat_map(|(_, edges)| {
-                edges.iter()
-                    .filter(|e| e.begin_ts <= epoch.0 &&
-                               (e.end_ts == u64::MAX || e.end_ts > epoch.0))
+                edges
+                    .iter()
+                    .filter(|e| {
+                        e.begin_ts <= epoch.0 && (e.end_ts == u64::MAX || e.end_ts > epoch.0)
+                    })
                     .copied()
             })
             .collect()
@@ -93,13 +96,16 @@ impl ModeSnapshot for TupleModeSnapshot {
     }
 
     fn read_node(&self, node_id: u64) -> Result<NodeRec> {
-        self.node_snapshot.get(&node_id)
+        self.node_snapshot
+            .get(&node_id)
             .copied()
             .ok_or_else(|| anyhow::anyhow!("Node {} not found in Tuple-MVCC snapshot", node_id))
     }
 
     fn read_edges(&self, node: &NodeRec) -> Result<Vec<EdgeRec>> {
-        let edges: Vec<EdgeRec> = self.edge_snapshot.iter()
+        let edges: Vec<EdgeRec> = self
+            .edge_snapshot
+            .iter()
             .filter(|((src, _), _)| *src == node.id)
             .map(|(_, edge)| *edge)
             .collect();
@@ -119,9 +125,11 @@ impl MvccModeCoordinator for TupleMvcc {
             let versions = self.node_versions.read();
             let mut snapshot = HashMap::new();
             for (node_id, versions) in versions.iter() {
-                if let Some(visible_version) = versions.iter()
-                    .filter(|v| v.begin_ts <= epoch.0 &&
-                               (v.end_ts == u64::MAX || v.end_ts > epoch.0))
+                if let Some(visible_version) = versions
+                    .iter()
+                    .filter(|v| {
+                        v.begin_ts <= epoch.0 && (v.end_ts == u64::MAX || v.end_ts > epoch.0)
+                    })
                     .last()
                 {
                     snapshot.insert(*node_id, *visible_version);
@@ -134,9 +142,11 @@ impl MvccModeCoordinator for TupleMvcc {
             let versions = self.edge_versions.read();
             let mut snapshot = HashMap::new();
             for ((src, dst), versions) in versions.iter() {
-                if let Some(visible_version) = versions.iter()
-                    .filter(|e| e.begin_ts <= epoch.0 &&
-                               (e.end_ts == u64::MAX || e.end_ts > epoch.0))
+                if let Some(visible_version) = versions
+                    .iter()
+                    .filter(|e| {
+                        e.begin_ts <= epoch.0 && (e.end_ts == u64::MAX || e.end_ts > epoch.0)
+                    })
                     .last()
                 {
                     snapshot.insert((*src, *dst), *visible_version);
@@ -263,7 +273,7 @@ mod tests {
         node_v1.end_ts = 200;
         let node_v2 = NodeRec {
             id: 1,
-            x: 4.0,  // Changed position
+            x: 4.0, // Changed position
             y: 5.0,
             z: 6.0,
             edge_off: 0,

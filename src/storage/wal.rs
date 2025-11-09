@@ -12,26 +12,25 @@
 // - Batch multiple writes before fsync
 // - Directory fsync for metadata durability
 
+use anyhow::{Context, Result};
+use bytemuck::{bytes_of, from_bytes, Pod, Zeroable};
+use crc32fast::Hasher;
+use parking_lot::Mutex;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use parking_lot::Mutex;
-use anyhow::{Result, Context};
-use bytemuck::{Pod, Zeroable, bytes_of, from_bytes};
-use crc32fast::Hasher;
 
 use crate::storage::data_structures::{
-    WalEntry, NodeRec, EdgeRec,
+    EdgeRec, NodeRec, WalEntry, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
     WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
-    WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_EDGE_DELETE,
 };
 
 /// WAL magic number for validation
 const WAL_MAGIC: u32 = 0x57414C47; // "WALG"
 
 /// WAL version for backward compatibility
-const WAL_VERSION: u32 = 2;  // Incremented for tx_id/lsn schema change
+const WAL_VERSION: u32 = 2; // Incremented for tx_id/lsn schema change
 
 /// WAL file header
 #[repr(C)]
@@ -40,7 +39,7 @@ pub(crate) struct WalFileHeader {
     magic: u32,
     version: u32,
     entry_count: u64,
-    last_checkpoint_lsn: u64,  // Log Sequence Number of last checkpoint
+    last_checkpoint_lsn: u64, // Log Sequence Number of last checkpoint
     _padding: [u8; 32],
 }
 
@@ -50,7 +49,7 @@ pub(crate) struct WalFileHeader {
 pub(crate) struct WalEntryWithCrc {
     entry: WalEntry,
     crc32: u32,
-    _padding: u32,  // Alignment
+    _padding: u32, // Alignment
 }
 
 impl WalEntryWithCrc {
@@ -95,7 +94,8 @@ impl Wal {
     /// * `batch_size` - Number of entries to batch before fsync
     pub fn open<P: AsRef<Path>>(path: P, batch_size: usize) -> Result<Self> {
         let path_buf = path.as_ref().to_path_buf();
-        let dir_path = path_buf.parent()
+        let dir_path = path_buf
+            .parent()
             .ok_or_else(|| anyhow::anyhow!("WAL path has no parent directory"))?
             .to_path_buf();
 
@@ -107,8 +107,7 @@ impl Wal {
             .context("Failed to open WAL file")?;
 
         // Check if file is new (size == 0)
-        let metadata = file.metadata()
-            .context("Failed to get WAL file metadata")?;
+        let metadata = file.metadata().context("Failed to get WAL file metadata")?;
 
         let entry_count = if metadata.len() == 0 {
             // New file - write header
@@ -118,10 +117,18 @@ impl Wal {
             // Existing file - read header
             let header = Self::read_header(&mut file)?;
             if header.magic != WAL_MAGIC {
-                anyhow::bail!("Invalid WAL magic number: expected {:#x}, got {:#x}", WAL_MAGIC, header.magic);
+                anyhow::bail!(
+                    "Invalid WAL magic number: expected {:#x}, got {:#x}",
+                    WAL_MAGIC,
+                    header.magic
+                );
             }
             if header.version != WAL_VERSION {
-                anyhow::bail!("Incompatible WAL version: expected {}, got {}", WAL_VERSION, header.version);
+                anyhow::bail!(
+                    "Incompatible WAL version: expected {}, got {}",
+                    WAL_VERSION,
+                    header.version
+                );
             }
             header.entry_count
         };
@@ -177,8 +184,7 @@ impl Wal {
         }
 
         // Fsync file data
-        file.sync_data()
-            .context("Failed to fsync WAL file")?;
+        file.sync_data().context("Failed to fsync WAL file")?;
 
         // Update entry count
         *count += pending.len() as u64;
@@ -211,9 +217,7 @@ impl Wal {
         let expected_size = header_size + (header.entry_count as usize * entry_size);
 
         // Get actual file size
-        let actual_size = file.metadata()
-            .context("Failed to get WAL metadata")?
-            .len() as usize;
+        let actual_size = file.metadata().context("Failed to get WAL metadata")?.len() as usize;
 
         // Read all entries
         let mut entries = Vec::new();
@@ -246,10 +250,7 @@ impl Wal {
         if valid_count < header.entry_count {
             eprintln!(
                 "WAL replay recovered {} of {} entries (file size: {} bytes, expected: {} bytes)",
-                valid_count,
-                header.entry_count,
-                actual_size,
-                expected_size
+                valid_count, header.entry_count, actual_size, expected_size
             );
         }
 
@@ -311,8 +312,7 @@ impl Wal {
         file.write_all(bytes_of(&header))
             .context("Failed to write WAL header")?;
 
-        file.sync_data()
-            .context("Failed to fsync WAL header")?;
+        file.sync_data().context("Failed to fsync WAL header")?;
 
         Ok(())
     }
@@ -350,10 +350,8 @@ impl Wal {
         #[cfg(unix)]
         {
             use std::os::unix::io::AsRawFd;
-            let dir = std::fs::File::open(path)
-                .context("Failed to open directory for fsync")?;
-            nix::unistd::fsync(dir.as_raw_fd())
-                .context("Failed to fsync directory")?;
+            let dir = std::fs::File::open(path).context("Failed to open directory for fsync")?;
+            nix::unistd::fsync(dir.as_raw_fd()).context("Failed to fsync directory")?;
         }
 
         #[cfg(not(unix))]
@@ -403,8 +401,8 @@ pub fn create_node_entry(node: &NodeRec, timestamp: u64) -> WalEntry {
         edge_w: 0.0,
         entry_type: WAL_ENTRY_NODE_CREATE,
         _padding: [0; 7],
-        tx_id: 0,  // 0 = auto-commit
-        lsn: 0,    // Will be assigned by WAL
+        tx_id: 0, // 0 = auto-commit
+        lsn: 0,   // Will be assigned by WAL
     }
 }
 
@@ -419,8 +417,8 @@ pub fn delete_node_entry(node_id: u64, timestamp: u64) -> WalEntry {
         edge_w: 0.0,
         entry_type: WAL_ENTRY_NODE_DELETE,
         _padding: [0; 7],
-        tx_id: 0,  // 0 = auto-commit
-        lsn: 0,    // Will be assigned by WAL
+        tx_id: 0, // 0 = auto-commit
+        lsn: 0,   // Will be assigned by WAL
     }
 }
 
@@ -435,8 +433,8 @@ pub fn create_edge_entry(node_id: u64, edge: &EdgeRec, timestamp: u64) -> WalEnt
         edge_w: edge.w,
         entry_type: WAL_ENTRY_EDGE_CREATE,
         _padding: [0; 7],
-        tx_id: 0,  // 0 = auto-commit
-        lsn: 0,    // Will be assigned by WAL
+        tx_id: 0, // 0 = auto-commit
+        lsn: 0,   // Will be assigned by WAL
     }
 }
 
@@ -451,8 +449,8 @@ pub fn delete_edge_entry(node_id: u64, dst_id: u64, timestamp: u64) -> WalEntry 
         edge_w: 0.0,
         entry_type: WAL_ENTRY_EDGE_DELETE,
         _padding: [0; 7],
-        tx_id: 0,  // 0 = auto-commit
-        lsn: 0,    // Will be assigned by WAL
+        tx_id: 0, // 0 = auto-commit
+        lsn: 0,   // Will be assigned by WAL
     }
 }
 
