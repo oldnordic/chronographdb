@@ -89,6 +89,25 @@ GeoGraphDB is a production-ready 3D-native graph database written in Rust that u
 
 **Key Innovation:** This is a novel architecture where graph nodes exist within a 3D coordinate system, enabling geometric optimizations for graph algorithms that are impossible in traditional systems.
 
+## Post-Production Phase (Current)
+
+**Status**: PR #2 merged to master ✅
+**Date**: 2025-11-09
+**Next Phase**: GPU acceleration integration and optimization
+
+### Active Work (development branch)
+- Task 85: LSTS temporal versioning integration
+- Task 86: SIMD backend API fixes
+- Task 87: Multi-GPU orchestration
+
+### Feature Branches
+Create short-lived branches from `development` for each task:
+- `feature/lsts-integration`
+- `feature/simd-wide-api`
+- `feature/multi-gpu-orchestration`
+
+Merge back to `development` when complete, then batch merge to `master` periodically.
+
 ## Essential Build Commands
 
 ```bash

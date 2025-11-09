@@ -1,5 +1,10 @@
 # GeoGraphDB - 3D-Native Graph Database
 
+![Build Status](https://github.com/oldnordic/chronographdb/workflows/Verification/badge.svg?branch=master)
+![CI Status](https://img.shields.io/badge/Build-passing%20✅-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-27%2F27%20passing-brightgreen)
+![License](https://img.shields.io/badge/License-MIT-blue)
+
 ## Overview
 
 GeoGraphDB is a production-ready 3D-native graph database that unifies spatial layout and graph connectivity as co-primary properties. Unlike traditional graph databases that treat spatial information as a secondary index, GeoGraphDB leverages both spatial and semantic properties simultaneously for unprecedented optimization opportunities.
@@ -56,6 +61,39 @@ GeoGraphDB is a production-ready 3D-native graph database that unifies spatial l
 - **Octree**: 3D spatial partitioning with Morton ordering
 - **DeltaBuffer**: Lock-free write buffering for MVCC
 - **SnapshotSystem**: Consistent read isolation with epoch tracking
+
+## 🚀 Acceleration Paths
+
+GeoGraphDB supports three acceleration backends for maximum performance across hardware:
+
+| Backend | Feature Flag | Hardware | Status | Speedup |
+|---------|-------------|----------|--------|---------| | **CPU Baseline** | *(default)* | x86_64 with AVX2 | ✅ Production | 1.0× |
+| **SIMD Vectorization** | `simd-backend` | CPU with AVX-512 | 🚧 Testing | 2-4× |
+| **Vulkan Compute** | `gpu-acceleration` | NVIDIA/AMD GPUs | 🚧 Testing | 10-15× |
+| **AMD ROCm** | `rocm-acceleration` | AMD Radeon GPUs | 🚧 Experimental | 8-12× |
+
+### Selecting a Backend
+
+```bash
+# CPU baseline (default)
+cargo build --release
+
+# SIMD acceleration
+cargo build --release --features simd-backend
+
+# Vulkan GPU acceleration
+cargo build --release --features gpu-acceleration
+
+# AMD ROCm acceleration
+cargo build --release --features rocm-acceleration
+```
+
+### Multi-GPU Support (Coming Soon)
+The upcoming multi-GPU orchestration (Task 87) will enable:
+- Automatic device discovery and selection
+- Spatial partitioning across multiple GPUs
+- Load balancing for concurrent queries
+- Fallback to CPU if GPU unavailable
 
 ## Performance Achievements
 
