@@ -35,8 +35,12 @@ pub mod auth;  // Authentication and authorization with RBAC
 pub mod tls;   // TLS/SSL encryption with certificate management
 pub mod encryption;  // Data encryption at rest with AES-256-GCM and key rotation
 pub mod engine;  // Query engine - Phase B capability layer (temporal, spatial joins)
+pub mod api;  // Public API for external applications
 
 pub mod test_utils;  // Test utilities for recovery integrity testing
+
+// Re-export public API types
+pub use api::{GeoGraph, Node, Edge, QueryResults};
 
 // The Store now holds the Octree for spatial indexing and GPU backend for acceleration.
 pub struct Store {
