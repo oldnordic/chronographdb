@@ -252,6 +252,7 @@ impl RocmWorker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cpu_distance_filter_impl(
         &self,
         _metric: &DistanceMetric,

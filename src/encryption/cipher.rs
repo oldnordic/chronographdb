@@ -83,8 +83,7 @@ impl AesGcmCipher {
 
         // Extract nonce and actual ciphertext
         let (nonce_bytes, encrypted_data) = ciphertext.split_at(NONCE_SIZE);
-        let nonce = nonce_bytes.try_into()
-            .map_err(|_| anyhow::anyhow!("Invalid nonce size"))?;
+        let nonce = nonce_bytes.into();
 
         // Decrypt and verify authentication tag
         let plaintext = self
@@ -142,8 +141,7 @@ impl AesGcmCipher {
         }
 
         let (nonce_bytes, encrypted_data) = ciphertext.split_at(NONCE_SIZE);
-        let nonce = nonce_bytes.try_into()
-            .map_err(|_| anyhow::anyhow!("Invalid nonce size"))?;
+        let nonce = nonce_bytes.into();
 
         // Decrypt and verify AAD
         let plaintext = self

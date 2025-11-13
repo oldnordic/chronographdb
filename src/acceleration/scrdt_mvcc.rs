@@ -234,10 +234,13 @@ impl LwwElementSet {
 /// OR-Map (Observed-Remove Map) for label tracking
 ///
 /// Each key is associated with a set of values tagged with causal metadata
+/// Type alias for value with add/remove metadata
+type ValueWithMetadata = (String, Vec<String>, Vec<String>);
+
 #[derive(Debug, Clone)]
 pub struct OrMap {
     /// Map from key to (value, add_metadata, remove_metadata)
-    map: HashMap<String, Vec<(String, Vec<String>, Vec<String>)>>,
+    map: HashMap<String, Vec<ValueWithMetadata>>,
 }
 
 impl Default for OrMap {

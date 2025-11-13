@@ -162,13 +162,13 @@ impl GeoGraph {
     /// Get total number of nodes in the database.
     pub fn node_count(&self) -> usize {
         // Use the storage manager's count
-        self.store.storage_manager.node_count() as usize
+        self.store.storage_manager.node_count()
     }
 
     /// Get total number of edges in the database.
     pub fn edge_count(&self) -> usize {
         // Use the storage manager's count
-        self.store.storage_manager.edge_count() as usize
+        self.store.storage_manager.edge_count()
     }
 
     #[cfg(test)]

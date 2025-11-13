@@ -263,9 +263,12 @@ impl EncryptedBlockStorage {
 /// Encrypted key-value store
 ///
 /// Simple encrypted key-value storage with in-memory index.
+/// Type alias for index entry: (encrypted_key, domain_id)
+type IndexEntry = (Vec<u8>, u32);
+
 pub struct EncryptedKvStore {
     domain: DomainStorage,
-    index: Arc<RwLock<HashMap<String, (Vec<u8>, u32)>>>,
+    index: Arc<RwLock<HashMap<String, IndexEntry>>>,
 }
 
 impl EncryptedKvStore {

@@ -146,10 +146,10 @@ impl VulkanBackend {
     pub fn execute_graph_compute(&self, nodes: &[NodeRec], edges: &[EdgeRec]) -> Result<Vec<u64>> {
         if !self.compute_available {
             // CPU fallback - return first 10 node IDs
-            let mut result = Vec::new();
-            for i in 0..std::cmp::min(10, nodes.len()) {
-                result.push(nodes[i].id);
-            }
+            let result = nodes.iter()
+                .take(10)
+                .map(|n| n.id)
+                .collect();
             return Ok(result);
         }
 

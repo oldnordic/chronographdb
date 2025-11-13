@@ -225,10 +225,10 @@ impl CertificateManager {
         // Create the certificate from parameters and return it (the implementation will depend on
         // the specific rcgen version and capabilities). For this implementation, we'll
         // return an error since the API is not straightforward to use.
-        return Err(anyhow::anyhow!(
+        Err(anyhow::anyhow!(
             "Certificate signing with CA requires complex rcgen Issuer implementation. \
              The API changed significantly in 0.14 and this requires additional implementation."
-        ));
+        ))
     }
 
     /// Load certificate and private key from PEM files

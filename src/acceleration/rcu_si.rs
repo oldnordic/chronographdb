@@ -237,14 +237,20 @@ pub struct ThermalPolicy {
     pub enable_tracking: bool,
 }
 
-impl ThermalPolicy {
-    /// Create default thermal policy
-    pub fn default() -> Self {
+impl Default for ThermalPolicy {
+    fn default() -> Self {
         Self {
             hot_threshold: 50.0, // 50+ accesses per epoch considered hot
             cold_threshold: 5.0, // <5 accesses per epoch considered cold
             enable_tracking: true,
         }
+    }
+}
+
+impl ThermalPolicy {
+    /// Create default thermal policy
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Create policy with custom thresholds

@@ -629,7 +629,7 @@ impl TemporalSliceManager {
         let overlap_ratio = overlap_count as f32 / max_possible_overlaps as f32;
 
         // Return efficiency (1.0 - overlap_ratio)
-        (1.0 - overlap_ratio).max(0.0).min(1.0)
+        (1.0 - overlap_ratio).clamp(0.0, 1.0)
     }
 
     // ========== TRANSACTION API (Task 42) ==========

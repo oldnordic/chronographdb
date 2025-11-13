@@ -134,9 +134,9 @@ impl GpuGeometricOps for GpuAccelerator {
         // CPU implementation of Morton encoding (Z-order curve)
         let mut codes = Vec::with_capacity(coords.len());
         for coord in coords {
-            let x = (coord.x.max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
-            let y = (coord.y.max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
-            let z = (coord.z.max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let x = (coord.x.clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let y = (coord.y.clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let z = (coord.z.clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
 
             let mut code: u64 = 0;
             for i in 0..resolution {
@@ -179,15 +179,16 @@ impl GpuGraphOps for GpuAccelerator {
 
         impl Eq for State {}
 
-        impl PartialOrd for State {
-            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-                other.cost.partial_cmp(&self.cost) // Reversed for min-heap
+        impl Ord for State {
+            fn cmp(&self, other: &Self) -> Ordering {
+                // Reversed for min-heap
+                other.cost.partial_cmp(&self.cost).unwrap_or(Ordering::Equal)
             }
         }
 
-        impl Ord for State {
-            fn cmp(&self, other: &Self) -> Ordering {
-                self.partial_cmp(other).unwrap_or(Ordering::Equal)
+        impl PartialOrd for State {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
             }
         }
 
@@ -350,15 +351,15 @@ impl GpuGraphOps for GpuAccelerator {
 
         impl Eq for NodeDist {}
 
-        impl PartialOrd for NodeDist {
-            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-                self.dist.partial_cmp(&other.dist)
+        impl Ord for NodeDist {
+            fn cmp(&self, other: &Self) -> Ordering {
+                self.dist.partial_cmp(&other.dist).unwrap_or(Ordering::Equal)
             }
         }
 
-        impl Ord for NodeDist {
-            fn cmp(&self, other: &Self) -> Ordering {
-                self.partial_cmp(other).unwrap_or(Ordering::Equal)
+        impl PartialOrd for NodeDist {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
             }
         }
 
