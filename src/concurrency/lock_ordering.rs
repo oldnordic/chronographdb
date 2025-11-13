@@ -22,7 +22,7 @@ thread_local! {
     /// Tracks the current lock level held by this thread.
     /// None = no locks held
     /// Some(level) = holding lock at this level
-    static CURRENT_LOCK_LEVEL: Cell<Option<LockLevel>> = Cell::new(None);
+    static CURRENT_LOCK_LEVEL: Cell<Option<LockLevel>> = const { Cell::new(None) };
 }
 
 /// Check if acquiring a lock at `new_level` would violate lock ordering.
@@ -34,10 +34,9 @@ pub fn check_lock_order(new_level: LockLevel) {
             if new_level <= held_level {
                 panic!(
                     "🚨 LOCK ORDERING VIOLATION! 🚨\n\
-                    Attempting to acquire {:?} while holding {:?}.\n\
+                    Attempting to acquire {new_level:?} while holding {held_level:?}.\n\
                     Lock order must be: TxManager → WAL → Manifest → MVCC → Stores → Spatial\n\
-                    This will cause deadlock!",
-                    new_level, held_level
+                    This will cause deadlock!"
                 );
             }
         }

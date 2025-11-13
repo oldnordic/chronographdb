@@ -20,15 +20,12 @@ impl NodeStore {
     ) -> Result<u64> {
         eprintln!("[NODESTORE] About to call reserve_node_slot()");
         let node_id = storage_manager.reserve_node_slot()?;
-        eprintln!(
-            "[NODESTORE] reserve_node_slot() returned node_id={}",
-            node_id
-        );
+        eprintln!("[NODESTORE] reserve_node_slot() returned node_id={node_id}");
         node.id = node_id;
 
         eprintln!("[NODESTORE] About to call epoch_manager().next_timestamp()");
         let timestamp = storage_manager.epoch_manager().next_timestamp().as_u64();
-        eprintln!("[NODESTORE] next_timestamp() returned {}", timestamp);
+        eprintln!("[NODESTORE] next_timestamp() returned {timestamp}");
 
         let wal_entry = WalEntry {
             timestamp,
@@ -108,7 +105,7 @@ impl NodeStore {
     pub fn read_by_id(&self, storage_manager: &StorageManager, id: u64) -> Result<NodeRec> {
         storage_manager
             .get_node_record(id)
-            .map_err(|e| anyhow!("Node with ID {} not found: {}", id, e))
+            .map_err(|e| anyhow!("Node with ID {id} not found: {e}"))
     }
 
     pub fn load_existing(

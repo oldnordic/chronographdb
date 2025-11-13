@@ -9,7 +9,6 @@
 
 use geographdb_prototype::build_store;
 use std::path::PathBuf;
-use tempfile::TempDir;
 
 // Helper to create test database path (in /tmp to avoid cleanup issues)
 fn test_db_path(name: &str) -> PathBuf {
@@ -289,7 +288,7 @@ fn test_octree_spatial_index_recovery() {
         let mut store = build_store().expect("Failed to build store");
 
         // Insert nodes at different spatial locations
-        let positions = vec![
+        let positions = [
             (0.0, 0.0, 0.0),
             (1.0, 0.0, 0.0),
             (0.0, 1.0, 0.0),

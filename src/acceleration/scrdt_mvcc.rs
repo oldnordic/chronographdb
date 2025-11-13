@@ -170,6 +170,12 @@ pub struct LwwElementSet {
     remove_set: HashMap<u64, u64>,
 }
 
+impl Default for LwwElementSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl LwwElementSet {
     /// Create a new LWW-element-set
     pub fn new() -> Self {
@@ -228,10 +234,19 @@ impl LwwElementSet {
 /// OR-Map (Observed-Remove Map) for label tracking
 ///
 /// Each key is associated with a set of values tagged with causal metadata
+/// Type alias for value with add/remove metadata
+type ValueWithMetadata = (String, Vec<String>, Vec<String>);
+
 #[derive(Debug, Clone)]
 pub struct OrMap {
     /// Map from key to (value, add_metadata, remove_metadata)
-    map: HashMap<String, Vec<(String, Vec<String>, Vec<String>)>>,
+    map: HashMap<String, Vec<ValueWithMetadata>>,
+}
+
+impl Default for OrMap {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl OrMap {
@@ -244,8 +259,8 @@ impl OrMap {
 
     /// Add a value to a key with metadata
     pub fn add(&mut self, key: &str, value: &str, replica_id: &str, timestamp: u64) {
-        let metadata = format!("{}:{}", replica_id, timestamp);
-        let entry = self.map.entry(key.to_string()).or_insert_with(Vec::new);
+        let metadata = format!("{replica_id}:{timestamp}");
+        let entry = self.map.entry(key.to_string()).or_default();
 
         // Check if value already exists
         let mut found = false;
@@ -264,7 +279,7 @@ impl OrMap {
 
     /// Remove a value from a key with metadata
     pub fn remove(&mut self, key: &str, value: &str, replica_id: &str, timestamp: u64) {
-        let metadata = format!("{}:{}", replica_id, timestamp);
+        let metadata = format!("{replica_id}:{timestamp}");
 
         if let Some(values) = self.map.get_mut(key) {
             for (val, add_meta, remove_meta) in values.iter_mut() {
@@ -296,7 +311,7 @@ impl OrMap {
     /// Merge another OR-Map
     pub fn merge(&mut self, other: &OrMap) {
         for (key, other_values) in &other.map {
-            let entry = self.map.entry(key.clone()).or_insert_with(Vec::new);
+            let entry = self.map.entry(key.clone()).or_default();
 
             for (other_val, other_add, other_remove) in other_values {
                 // Find existing entry or create new
@@ -695,10 +710,7 @@ impl SpatialCrdtManager {
         entity.visibility = VERSION_UNCOMMITTED;
 
         let mut uncommitted = self.uncommitted_states.write();
-        uncommitted
-            .entry(entity.tx_id)
-            .or_insert_with(Vec::new)
-            .push(entity);
+        uncommitted.entry(entity.tx_id).or_default().push(entity);
         Ok(())
     }
 
@@ -917,7 +929,7 @@ impl ScrdtMvcc {
         let mut partitions = self.edge_partitions.write();
 
         if partitions.contains_key(&partition_id) {
-            return Err(anyhow::anyhow!("Partition {} already exists", partition_id));
+            return Err(anyhow::anyhow!("Partition {partition_id} already exists"));
         }
 
         let partition = Arc::new(EdgePartition::new(partition_id.clone(), spatial_bounds));
@@ -942,7 +954,7 @@ impl ScrdtMvcc {
         let partitions = self.edge_partitions.read();
         let partition = partitions
             .get(partition_id)
-            .ok_or_else(|| anyhow::anyhow!("Partition {} not found", partition_id))?;
+            .ok_or_else(|| anyhow::anyhow!("Partition {partition_id} not found"))?;
 
         partition.sync_with(other_partition)
     }
@@ -1010,7 +1022,7 @@ impl ModeSnapshot for ScrdtModeSnapshot {
         let entity = self
             .entity_states
             .get(&node_id)
-            .ok_or_else(|| anyhow::anyhow!("Entity {} not found in sCRDT snapshot", node_id))?;
+            .ok_or_else(|| anyhow::anyhow!("Entity {node_id} not found in sCRDT snapshot"))?;
 
         Ok(NodeRec {
             id: entity.entity_id,

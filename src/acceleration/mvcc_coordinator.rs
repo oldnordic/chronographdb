@@ -49,6 +49,12 @@ pub struct PlacementPolicy {
     temporal_window: u64,
 }
 
+impl Default for PlacementPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PlacementPolicy {
     /// Create a new placement policy with default thresholds
     pub fn new() -> Self {
@@ -154,6 +160,12 @@ pub struct MigrationPolicy {
     max_migration_epochs: u64,
 }
 
+impl Default for MigrationPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MigrationPolicy {
     /// Create a new migration policy with default rules
     pub fn new() -> Self {
@@ -218,6 +230,12 @@ pub struct GlobalInvariants {
 
     /// Active transaction count
     active_transactions: AtomicUsize,
+}
+
+impl Default for GlobalInvariants {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl GlobalInvariants {
@@ -403,12 +421,12 @@ impl MvccCoordinator {
         let coordinators = self
             .mode_coordinators
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {e}"))?;
 
         for (mode, coordinator) in coordinators.iter() {
             coordinator
                 .gc_epoch(current_epoch)
-                .map_err(|e| anyhow::anyhow!("GC failed for mode {:?}: {}", mode, e))?;
+                .map_err(|e| anyhow::anyhow!("GC failed for mode {mode:?}: {e}"))?;
         }
 
         self.stats.record_gc_operation();
@@ -429,7 +447,7 @@ impl MvccCoordinator {
         let mut coordinators = self
             .mode_coordinators
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {e}"))?;
         coordinators.insert(mode, coordinator);
         Ok(())
     }
@@ -441,9 +459,7 @@ impl MvccCoordinator {
         // Validate transition is allowed
         if !self.migration_policy.is_transition_allowed(from, to) {
             return Err(anyhow::anyhow!(
-                "Migration from {:?} to {:?} is not allowed by policy",
-                from,
-                to
+                "Migration from {from:?} to {to:?} is not allowed by policy"
             ));
         }
 
@@ -465,7 +481,7 @@ impl MvccCoordinator {
         let mut state = self
             .migration_state
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {e}"))?;
 
         // Check not already migrating
         if !matches!(*state, MigrationState::Idle) {
@@ -496,7 +512,7 @@ impl MvccCoordinator {
         let mut state = self
             .migration_state
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {e}"))?;
 
         // Validate current state matches expected migration
         match *state {
@@ -536,7 +552,7 @@ impl MvccCoordinator {
         let mut state = self
             .migration_state
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {e}"))?;
 
         match *state {
             MigrationState::InProgress { from, to, .. } => {
@@ -556,7 +572,7 @@ impl MvccCoordinator {
         let mut state = self
             .migration_state
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {e}"))?;
         *state = MigrationState::Idle;
         Ok(())
     }
@@ -566,7 +582,7 @@ impl MvccCoordinator {
         let state = self
             .migration_state
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire migration state lock: {e}"))?;
         Ok(*state)
     }
 
@@ -614,7 +630,7 @@ impl MvccCoordinator {
         let coordinators = self
             .mode_coordinators
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {e}"))?;
 
         let epoch = if let Some(coordinator) = coordinators.get(&mode) {
             coordinator.begin_tx()?
@@ -638,7 +654,7 @@ impl MvccCoordinator {
         let coordinators = self
             .mode_coordinators
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {e}"))?;
 
         if let Some(coordinator) = coordinators.get(&mode) {
             coordinator.commit_tx(epoch)?;
@@ -655,12 +671,12 @@ impl MvccCoordinator {
         let coordinators = self
             .mode_coordinators
             .lock()
-            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to acquire mode coordinators lock: {e}"))?;
 
         for (mode, coordinator) in coordinators.iter() {
             coordinator
                 .gc_epoch(min_epoch)
-                .map_err(|e| anyhow::anyhow!("GC failed for mode {:?}: {}", mode, e))?;
+                .map_err(|e| anyhow::anyhow!("GC failed for mode {mode:?}: {e}"))?;
         }
 
         self.stats.record_gc_operation();
@@ -683,6 +699,12 @@ pub struct CoordinatorStats {
 
     /// Global GC operations performed
     pub gc_operations: AtomicU64,
+}
+
+impl Default for CoordinatorStats {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CoordinatorStats {

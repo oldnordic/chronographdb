@@ -3,6 +3,19 @@
 //! These tests verify system behavior under unusual conditions,
 //! boundary cases, and error scenarios.
 
+use ctor::ctor;
+use std::backtrace::Backtrace;
+use std::panic;
+
+#[ctor]
+fn setup_panic_hook() {
+    panic::set_hook(Box::new(|panic_info| {
+        let backtrace = Backtrace::force_capture();
+        eprintln!("PANIC: {}", panic_info);
+        eprintln!("Backtrace: {:?}", backtrace);
+    }));
+}
+
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::concurrency::garbage_collector::{GarbageCollector, GcConfig};
 use geographdb_prototype::concurrency::transaction_manager::TransactionManager;

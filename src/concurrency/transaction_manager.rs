@@ -60,19 +60,19 @@ impl fmt::Display for TransactionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TransactionError::FsyncFailed(msg) => {
-                write!(f, "Fsync failed: {}", msg)
+                write!(f, "Fsync failed: {msg}")
             }
             TransactionError::PublishFailed(msg) => {
-                write!(f, "MVCC publish failed: {}", msg)
+                write!(f, "MVCC publish failed: {msg}")
             }
             TransactionError::CorruptedWalEntry(msg) => {
-                write!(f, "Corrupted WAL entry: {}", msg)
+                write!(f, "Corrupted WAL entry: {msg}")
             }
             TransactionError::ValidationFailed(msg) => {
-                write!(f, "Transaction validation failed: {}", msg)
+                write!(f, "Transaction validation failed: {msg}")
             }
             TransactionError::InvalidState(msg) => {
-                write!(f, "Invalid transaction state: {}", msg)
+                write!(f, "Invalid transaction state: {msg}")
             }
         }
     }
@@ -479,7 +479,7 @@ impl TransactionManager {
         // Send to batch coordinator
         self.commit_sender
             .send(pending)
-            .map_err(|e| anyhow!("Failed to send commit to batch coordinator: {}", e))?;
+            .map_err(|e| anyhow!("Failed to send commit to batch coordinator: {e}"))?;
 
         // Phase 3: Wait for batch coordinator to complete commit
         let (lock, cvar) = &*done;
@@ -520,12 +520,12 @@ impl TransactionManager {
                 PendingOperation::NodeCreate(node_op) => {
                     self.storage
                         .write_node_at(&node_op.node)
-                        .map_err(|e| anyhow!("Failed to create node: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to create node: {e}"))?;
                 }
                 PendingOperation::NodeDelete(node_op) => {
                     self.storage
                         .tombstone_node(node_op.node_id)
-                        .map_err(|e| anyhow!("Failed to delete node: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to delete node: {e}"))?;
                 }
                 PendingOperation::EdgeCreate(edge_op) => {
                     let edge_rec = EdgeRec {
@@ -541,16 +541,16 @@ impl TransactionManager {
                     let edge_index = self
                         .storage
                         .append_edge_record(&edge_rec)
-                        .map_err(|e| anyhow!("Failed to append edge: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to append edge: {e}"))?;
 
                     self.storage
                         .register_edge_for_node(edge_op.src_id, edge_index)
-                        .map_err(|e| anyhow!("Failed to register edge: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to register edge: {e}"))?;
                 }
                 PendingOperation::EdgeDelete(edge_op) => {
                     self.storage
                         .tombstone_edge(edge_op.src_id, edge_op.dst_id)
-                        .map_err(|e| anyhow!("Failed to delete edge: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to delete edge: {e}"))?;
                 }
             }
         }
@@ -577,8 +577,7 @@ impl TransactionManager {
                 release_lock(LockLevel::TxManager);
 
                 return Err(TransactionError::InvalidState(format!(
-                    "Cannot abort committed transaction {:?}",
-                    tx_id
+                    "Cannot abort committed transaction {tx_id:?}"
                 ))
                 .into());
             }
@@ -684,7 +683,11 @@ impl TransactionManager {
 
             // Process the batch if we have any commits
             if !batch.is_empty() {
-                Self::process_commit_batch(batch, &storage, &epoch_manager);
+                if let Err(e) = Self::process_commit_batch(batch, &storage, &epoch_manager) {
+                    eprintln!("Error processing commit batch: {e:?}");
+                    // Log the error, but don't panic the coordinator thread
+                    // Individual transaction results will reflect the failure
+                }
             }
         }
     }
@@ -694,7 +697,7 @@ impl TransactionManager {
         batch: Vec<PendingCommit>,
         storage: &Arc<StorageManager>,
         epoch_manager: &Arc<EpochManager>,
-    ) {
+    ) -> Result<()> {
         // Phase 1: Write all operations and COMMIT_TX records to WAL (no fsync yet)
         let mut batch_results = Vec::new();
 
@@ -711,7 +714,7 @@ impl TransactionManager {
                     Ok(entry) => {
                         if let Err(e) = storage.append_wal_entry(&entry) {
                             success = false;
-                            batch_results.push(Err(anyhow!("Failed to write WAL entry: {}", e)));
+                            batch_results.push(Err(anyhow!("Failed to write WAL entry: {e}")));
                             break;
                         }
                     }
@@ -741,7 +744,7 @@ impl TransactionManager {
                 };
 
                 if let Err(e) = storage.append_wal_entry(&commit_entry) {
-                    batch_results.push(Err(anyhow!("Failed to write COMMIT_TX: {}", e)));
+                    batch_results.push(Err(anyhow!("Failed to write COMMIT_TX: {e}")));
                 } else {
                     batch_results.push(Ok(()));
                 }
@@ -791,7 +794,7 @@ impl TransactionManager {
                         // WAL write failed
                         let mut meta = commit.metadata.write();
                         meta.status = TransactionStatus::Aborted;
-                        Err(anyhow!("WAL write failed: {}", e))
+                        Err(anyhow!("WAL write failed: {e}"))
                     }
                 }
             } else {
@@ -807,6 +810,7 @@ impl TransactionManager {
             *lock.lock() = true;
             cvar.notify_all();
         }
+        Ok(())
     }
 
     /// Static version of allocate_lsn for use in batch coordinator.
@@ -898,12 +902,12 @@ impl TransactionManager {
 
                     storage
                         .write_node_at(&committed_node)
-                        .map_err(|e| anyhow!("Failed to create node: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to create node: {e}"))?;
                 }
                 PendingOperation::NodeDelete(node_op) => {
                     storage
                         .tombstone_node(node_op.node_id)
-                        .map_err(|e| anyhow!("Failed to delete node: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to delete node: {e}"))?;
                 }
                 PendingOperation::EdgeCreate(edge_op) => {
                     let edge_rec = EdgeRec {
@@ -918,16 +922,16 @@ impl TransactionManager {
                     };
                     let edge_index = storage
                         .append_edge_record(&edge_rec)
-                        .map_err(|e| anyhow!("Failed to append edge: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to append edge: {e}"))?;
 
                     storage
                         .register_edge_for_node(edge_op.src_id, edge_index)
-                        .map_err(|e| anyhow!("Failed to register edge: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to register edge: {e}"))?;
                 }
                 PendingOperation::EdgeDelete(edge_op) => {
                     storage
                         .tombstone_edge(edge_op.src_id, edge_op.dst_id)
-                        .map_err(|e| anyhow!("Failed to delete edge: {}", e))?;
+                        .map_err(|e| anyhow!("Failed to delete edge: {e}"))?;
                 }
             }
         }

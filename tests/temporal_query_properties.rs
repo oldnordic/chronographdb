@@ -5,12 +5,11 @@
 //! 2. **Completeness**: Every committed version in [start, end) appears exactly once
 //! 3. **Consistency**: Adjacent intervals can be merged to reconstruct timeline
 
-use geographdb_prototype::engine::{EntityVersion, TemporalQueryEngine};
+use geographdb_prototype::engine::TemporalQueryEngine;
 use geographdb_prototype::storage::data_structures::{
     NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
 };
 use geographdb_prototype::{build_store, Store};
-use glam::Vec3;
 
 /// Helper: Create a store with multiple temporal versions of the same entity
 fn setup_temporal_store() -> anyhow::Result<Store> {
@@ -32,7 +31,7 @@ fn setup_temporal_store() -> anyhow::Result<Store> {
     ];
 
     for (begin_ts, visibility, (x, y, z)) in versions_data {
-        let mut node = NodeRec {
+        let node = NodeRec {
             id: entity_id, // All same entity_id
             morton_code: 0,
             x,

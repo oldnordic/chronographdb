@@ -4,7 +4,7 @@
 //! and verifies placement policy, mode migration, and cross-mode snapshots.
 
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::mvcc::{AccessPattern, MvccCoordinator, MvccMode, NodeModeMetadata};
+use geographdb_prototype::mvcc::MvccCoordinator;
 use geographdb_prototype::storage::data_structures::NodeRec;
 use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
@@ -262,7 +262,7 @@ fn test_rcu_si_real_node_reads() {
 
     // Write a node initially (will start in Tuple mode)
     let node = create_test_node(999, 100.0, 200.0, 300.0);
-    coordinator.write_node(999, node.clone(), false).unwrap();
+    coordinator.write_node(999, node, false).unwrap();
 
     // Advance time significantly to make the node appear "old"
     // This simulates the passage of many epochs
@@ -375,7 +375,7 @@ fn test_anchor_delta_mvcc_real_operations() {
 
     // Write a node, simulate hot access pattern to trigger A+D mode
     let node = create_test_node(888, 80.0, 90.0, 100.0);
-    coordinator.write_node(888, node.clone(), false).unwrap();
+    coordinator.write_node(888, node, false).unwrap();
 
     // Advance epochs and write multiple times to trigger Hot pattern
     for _ in 0..100 {
@@ -384,7 +384,7 @@ fn test_anchor_delta_mvcc_real_operations() {
 
     // Write again multiple times to create hot pattern
     for _ in 0..20 {
-        coordinator.write_node(888, node.clone(), false).unwrap();
+        coordinator.write_node(888, node, false).unwrap();
         let _ = epoch_manager.next_timestamp();
     }
 

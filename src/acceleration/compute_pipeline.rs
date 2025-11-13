@@ -99,6 +99,9 @@ pub struct GpuBuffer {
     pub buffer: vk::Buffer,
     pub allocation: Option<Allocation>,
     pub size: u64,
+    /// Memory pointer that can be used for direct memory mapping
+    /// This enables memory-mapped transfers for improved performance
+    mapped_ptr: Option<*mut u8>,
 }
 
 #[cfg(feature = "gpu-acceleration")]
@@ -145,66 +148,106 @@ impl GpuBuffer {
                 .context("Failed to bind buffer memory")?;
         }
 
+        // Get mapped pointer if available
+        let mapped_ptr = allocation.mapped_ptr().map(|ptr| ptr.as_ptr() as *mut u8);
+
         Ok(Self {
             buffer,
             allocation: Some(allocation),
             size,
+            mapped_ptr,
         })
     }
 
-    /// Upload data to GPU buffer
-    pub fn upload_data<T: Copy>(&mut self, data: &[T]) -> Result<()> {
-        let allocation = self
-            .allocation
-            .as_mut()
-            .context("Buffer has no allocation")?;
+    /// Get direct memory mapping pointer for zero-copy access
+    ///
+    /// This enables memory-mapped access for ultra-fast transfers.
+    /// The returned pointer can be used directly to read/write GPU memory.
+    pub fn mapped_ptr(&self) -> Option<*mut u8> {
+        self.mapped_ptr
+    }
 
+    /// Direct memory copy to GPU buffer via memory mapping
+    ///
+    /// This method uses memory mapping for ultra-fast transfers without
+    /// the overhead of separate upload/download operations.
+    /// Data is written directly to the GPU-accessible memory.
+    pub fn direct_write<T: Copy>(&mut self, data: &[T]) -> Result<()> {
+        let mapped_ptr = self.mapped_ptr.context("Buffer is not mapped")?;
         let byte_size = std::mem::size_of_val(data);
+
         if byte_size > self.size as usize {
             anyhow::bail!("Data size exceeds buffer capacity");
         }
 
-        // Map memory and copy data
-        let mapped_ptr = allocation
-            .mapped_ptr()
-            .context("Failed to map buffer memory - buffer must be created with HOST_VISIBLE")?;
+        unsafe {
+            std::ptr::copy_nonoverlapping(data.as_ptr() as *const u8, mapped_ptr, byte_size);
+        }
+
+        // Memory is HOST_COHERENT, no explicit flush needed
+        Ok(())
+    }
+
+    /// Direct memory copy from GPU buffer via memory mapping
+    ///
+    /// This method reads directly from GPU-accessible memory without
+    /// the overhead of separate upload/download operations.
+    pub fn direct_read<T: Copy>(&self, data: &mut [T]) -> Result<()> {
+        let mapped_ptr = self.mapped_ptr.context("Buffer is not mapped")?;
+        let byte_size = std::mem::size_of_val(data);
+
+        if byte_size > self.size as usize {
+            anyhow::bail!("Data size exceeds buffer capacity");
+        }
 
         unsafe {
-            std::ptr::copy_nonoverlapping(
-                data.as_ptr() as *const u8,
-                mapped_ptr.as_ptr() as *mut u8,
-                byte_size,
-            );
+            std::ptr::copy_nonoverlapping(mapped_ptr, data.as_mut_ptr() as *mut u8, byte_size);
         }
 
         Ok(())
     }
 
-    /// Download data from GPU buffer
+    /// Upload data to GPU buffer (backward compatibility)
+    pub fn upload_data<T: Copy>(&mut self, data: &[T]) -> Result<()> {
+        self.direct_write(data)
+    }
+
+    /// Download data from GPU buffer (backward compatibility)
     pub fn download_data<T: Copy>(&self, data: &mut [T]) -> Result<()> {
-        let allocation = self
-            .allocation
-            .as_ref()
-            .context("Buffer has no allocation")?;
+        self.direct_read(data)
+    }
 
-        let byte_size = std::mem::size_of_val(data);
-        if byte_size > self.size as usize {
-            anyhow::bail!("Data size exceeds buffer capacity");
-        }
+    /// Flush memory to make CPU writes visible to GPU
+    ///
+    /// This ensures that changes made by the CPU are visible to the GPU
+    /// before GPU execution begins.
+    ///
+    /// Note: With HOST_COHERENT memory, this is a no-op as coherency is automatic.
+    pub fn flush_memory(&self) -> Result<()> {
+        // Memory is HOST_COHERENT, no explicit flush needed
+        Ok(())
+    }
 
-        // Map memory and copy data
-        let mapped_ptr = allocation
-            .mapped_ptr()
-            .context("Failed to map buffer memory - buffer must be created with HOST_VISIBLE")?;
+    /// Invalidate memory to make GPU writes visible to CPU
+    ///
+    /// This ensures that changes made by the GPU are visible to the CPU
+    /// after GPU execution completes.
+    ///
+    /// Note: With HOST_COHERENT memory, this is a no-op as coherency is automatic.
+    pub fn invalidate_memory(&self) -> Result<()> {
+        // Memory is HOST_COHERENT, no explicit invalidate needed
+        Ok(())
+    }
 
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                mapped_ptr.as_ptr() as *const u8,
-                data.as_mut_ptr() as *mut u8,
-                byte_size,
-            );
-        }
-
+    /// Synchronize memory access for CPU-GPU transfers
+    ///
+    /// This method ensures proper synchronization between CPU and GPU
+    /// memory access, which is essential for memory-mapped transfers.
+    pub fn sync_memory(&mut self) -> Result<()> {
+        // First flush CPU writes to make them visible to GPU
+        self.flush_memory()?;
+        // Then invalidate to make GPU writes visible to CPU
+        self.invalidate_memory()?;
         Ok(())
     }
 }
@@ -470,6 +513,45 @@ impl ComputePipeline {
                 .free_command_buffers(self.command_pool, std::slice::from_ref(&command_buffer));
         }
 
+        Ok(())
+    }
+
+    pub fn descriptor_set_layout(&self) -> vk::DescriptorSetLayout {
+        self.descriptor_set_layout
+    }
+
+    pub fn pipeline_layout(&self) -> vk::PipelineLayout {
+        self.pipeline_layout
+    }
+
+    pub fn pipeline_handle(&self) -> vk::Pipeline {
+        self.pipeline
+    }
+
+    pub fn free_command_buffer(&self, buffer: vk::CommandBuffer) {
+        unsafe {
+            self.device
+                .free_command_buffers(self.command_pool, std::slice::from_ref(&buffer));
+        }
+    }
+
+    pub fn submit_and_wait(
+        &self,
+        queue: vk::Queue,
+        command_buffer: vk::CommandBuffer,
+    ) -> Result<()> {
+        let submit_info =
+            vk::SubmitInfo::builder().command_buffers(std::slice::from_ref(&command_buffer));
+
+        unsafe {
+            self.device
+                .queue_submit(queue, std::slice::from_ref(&submit_info), vk::Fence::null())
+                .context("Failed to submit command buffer")?;
+            self.device
+                .queue_wait_idle(queue)
+                .context("Failed to wait for queue idle")?;
+        }
+        self.free_command_buffer(command_buffer);
         Ok(())
     }
 }

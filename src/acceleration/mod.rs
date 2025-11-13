@@ -20,18 +20,35 @@ use glam::Vec3;
 
 pub mod ad_mvcc;
 pub mod amd_cpu_fallback; // CPU fallback for AMD processors
-pub mod amd_rocm; // Real ROCm implementation (to be implemented)
+pub mod amd_rocm; // Real ROCm implementation
+pub mod compute_backend;
 pub mod compute_context;
 pub mod compute_pipeline;
 pub mod gpu_layout;
+pub mod gpu_safety; // GPU safety guards to prevent system freezes
 pub mod lsts_mvcc;
 pub mod mvcc_coordinator;
 pub mod rcu_si;
+pub mod rocm_backend; // ROCm compute backend with thread-confined worker
+pub mod rocm_kernel_manager; // Kernel manager for standard ROCm libraries
 pub mod scrdt_mvcc;
+#[cfg(feature = "simd-backend")]
+pub mod simd_backend;
+#[cfg(all(feature = "simd-backend", feature = "simd-fused"))]
+pub mod simd_fused;
 pub mod tuple_mvcc;
 pub mod vulkan_backend;
 pub mod vulkan_compute;
 pub mod vulkan_impl;
+
+// Re-export types for external access (benchmarks, tests, etc.)
+pub use compute_backend::{
+    backend_from_env_or_default, BitsetOp, ComputeBackend, ComputeError, DistanceMetric,
+    SoADescriptor,
+};
+#[cfg(feature = "rocm-acceleration")]
+pub use rocm_backend::RocmBackend;
+pub use vulkan_backend::VulkanBackend;
 
 /// Interface for accelerated geometric operations.
 ///
@@ -117,9 +134,9 @@ impl GpuGeometricOps for GpuAccelerator {
         // CPU implementation of Morton encoding (Z-order curve)
         let mut codes = Vec::with_capacity(coords.len());
         for coord in coords {
-            let x = (coord.x.max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
-            let y = (coord.y.max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
-            let z = (coord.z.max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let x = (coord.x.clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let y = (coord.y.clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let z = (coord.z.clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
 
             let mut code: u64 = 0;
             for i in 0..resolution {
@@ -162,15 +179,16 @@ impl GpuGraphOps for GpuAccelerator {
 
         impl Eq for State {}
 
-        impl PartialOrd for State {
-            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-                other.cost.partial_cmp(&self.cost) // Reversed for min-heap
+        impl Ord for State {
+            fn cmp(&self, other: &Self) -> Ordering {
+                // Reversed for min-heap
+                other.cost.partial_cmp(&self.cost).unwrap_or(Ordering::Equal)
             }
         }
 
-        impl Ord for State {
-            fn cmp(&self, other: &Self) -> Ordering {
-                self.partial_cmp(other).unwrap_or(Ordering::Equal)
+        impl PartialOrd for State {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
             }
         }
 
@@ -187,9 +205,7 @@ impl GpuGraphOps for GpuAccelerator {
         for (i, edge) in edges.iter().enumerate() {
             if i < nodes.len() {
                 let src_id = nodes[i].id;
-                adj.entry(src_id)
-                    .or_insert_with(Vec::new)
-                    .push((edge.dst, edge.w));
+                adj.entry(src_id).or_default().push((edge.dst, edge.w));
             }
         }
 
@@ -286,7 +302,7 @@ impl GpuGraphOps for GpuAccelerator {
         for (i, edge) in edges.iter().enumerate() {
             if i < nodes.len() {
                 let src_id = nodes[i].id;
-                adj.entry(src_id).or_insert_with(Vec::new).push(edge.dst);
+                adj.entry(src_id).or_default().push(edge.dst);
             }
         }
 
@@ -335,15 +351,15 @@ impl GpuGraphOps for GpuAccelerator {
 
         impl Eq for NodeDist {}
 
-        impl PartialOrd for NodeDist {
-            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-                self.dist.partial_cmp(&other.dist)
+        impl Ord for NodeDist {
+            fn cmp(&self, other: &Self) -> Ordering {
+                self.dist.partial_cmp(&other.dist).unwrap_or(Ordering::Equal)
             }
         }
 
-        impl Ord for NodeDist {
-            fn cmp(&self, other: &Self) -> Ordering {
-                self.partial_cmp(other).unwrap_or(Ordering::Equal)
+        impl PartialOrd for NodeDist {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
             }
         }
 

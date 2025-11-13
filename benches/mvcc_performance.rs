@@ -19,7 +19,7 @@
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use geographdb_prototype::build_store;
-use geographdb_prototype::storage::data_structures::NodeRec;
+use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
 use std::time::{Duration, Instant};
 
 // ============================================================================
@@ -52,15 +52,18 @@ fn bench_rcu_si_read_throughput(c: &mut Criterion) {
         }
         let _ = store.add_test_node(NodeRec {
             id: i,
+            morton_code: 0,
             x: (i % 100) as f32,
             y: ((i / 100) % 100) as f32,
             z: (i / 10000) as f32,
             edge_off: 0,
             edge_len: 0,
-            morton_code: 0,
             flags: 0,
             begin_ts: 0,
             end_ts: u64::MAX,
+            tx_id: 0,
+            visibility: VERSION_COMMITTED,
+            _padding: [0; 7],
         });
     }
     eprintln!("[BENCH] All {} nodes added successfully", node_count);
@@ -90,7 +93,7 @@ fn bench_rcu_si_read_throughput(c: &mut Criterion) {
 // Target: <10ms for recent history queries
 // ============================================================================
 
-fn bench_lsts_time_travel_latency(c: &mut Criterion) {
+fn _bench_lsts_time_travel_latency(c: &mut Criterion) {
     let mut group = c.benchmark_group("lsts_time_travel");
 
     group.measurement_time(Duration::from_secs(10));
@@ -210,7 +213,7 @@ fn bench_cross_mode_snapshot_overhead(c: &mut Criterion) {
 
     // Setup: Create coordinator with multiple modes
     use geographdb_prototype::acceleration::mvcc_coordinator::{
-        MvccCoordinator, MvccMode, QueryCharacteristics,
+        MvccCoordinator, QueryCharacteristics,
     };
     use geographdb_prototype::storage::manager::StorageManager;
     use std::env;
@@ -226,7 +229,7 @@ fn bench_cross_mode_snapshot_overhead(c: &mut Criterion) {
     let coordinator = Arc::new(MvccCoordinator::new(storage).unwrap());
 
     // Benchmark: Single-mode snapshot (baseline)
-    let single_mode_time = {
+    let _single_mode_time = {
         let start = Instant::now();
         for _ in 0..100 {
             let characteristics = QueryCharacteristics::Spatial {
@@ -245,7 +248,7 @@ fn bench_cross_mode_snapshot_overhead(c: &mut Criterion) {
 
             for _ in 0..iters {
                 // Alternate between different modes
-                let characteristics = if total_time.as_millis() % 2 == 0 {
+                let characteristics = if total_time.as_millis().is_multiple_of(2) {
                     QueryCharacteristics::Spatial {
                         radius: 10.0,
                         center: glam::Vec3::new(500.0, 500.0, 500.0),
@@ -296,15 +299,18 @@ fn bench_phase1_baseline_comparison(c: &mut Criterion) {
     for i in 0..20 {
         let _ = store.add_test_node(NodeRec {
             id: i,
+            morton_code: 0,
             x: (i % 100) as f32,
             y: ((i / 100) % 100) as f32,
             z: (i / 10000) as f32,
             edge_off: 0,
             edge_len: 0,
-            morton_code: 0,
             flags: 0,
             begin_ts: 0,
             end_ts: u64::MAX,
+            tx_id: 0,
+            visibility: VERSION_COMMITTED,
+            _padding: [0; 7],
         });
     }
 

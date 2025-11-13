@@ -46,8 +46,8 @@ impl AuthMiddleware {
     /// - "Bearer <token>"
     /// - "<token>"
     pub fn extract_token_from_header(auth_header: &str) -> Result<String> {
-        if auth_header.starts_with("Bearer ") {
-            Ok(auth_header["Bearer ".len()..].to_string())
+        if let Some(token) = auth_header.strip_prefix("Bearer ") {
+            Ok(token.to_string())
         } else {
             Ok(auth_header.to_string())
         }

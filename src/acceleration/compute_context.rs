@@ -1,14 +1,19 @@
+use crate::acceleration::compute_backend::{
+    backend_from_env_or_default, BitsetOp, ComputeBackend, DistanceMetric,
+};
 use crate::acceleration::gpu_layout::{EdgeSoABuffers, NodeSoABuffers};
 use crate::acceleration::vulkan_compute::{Rdna3Optimizer, VulkanComputeContext};
 use crate::storage::data_structures::{EdgeRec, NodeRec};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use glam::Vec3;
+use std::sync::Arc;
 
 /// Compute context for managing GPU-accelerated and CPU fallback operations
 ///
 /// Attempts to use GPU acceleration via Vulkan when available.
 /// Automatically falls back to CPU when GPU is not present.
 pub struct ComputeContext {
+    compute_backend: Arc<dyn ComputeBackend>,
     /// Vulkan compute context (with CPU fallback)
     vulkan_context: VulkanComputeContext,
 
@@ -27,12 +32,21 @@ impl ComputeContext {
     ///
     /// Attempts Vulkan initialization, falls back to CPU if unavailable
     pub fn new() -> Self {
+        Self::with_backend(crate::acceleration::compute_backend::backend_from_env_or_default())
+    }
+
+    pub fn with_backend(backend: Arc<dyn ComputeBackend>) -> Self {
         Self {
+            compute_backend: backend,
             vulkan_context: VulkanComputeContext::new(),
             batch_optimizer: Rdna3Optimizer::new_rx7900xt(),
             memory_pool: None,
             initialized: false,
         }
+    }
+
+    pub fn backend(&self) -> &dyn ComputeBackend {
+        self.compute_backend.as_ref()
     }
 
     /// Initialize the compute context
@@ -173,12 +187,60 @@ impl ComputeContext {
         let result: Vec<u64> = distances.into_iter().take(k).map(|(id, _)| id).collect();
         Ok(result)
     }
+
+    /// Compute a distance mask using the active backend.
+    pub fn distance_mask(
+        &self,
+        metric: DistanceMetric,
+        nodes: &NodeSoABuffers,
+        query: Vec3,
+        radius_sq: f32,
+        mask_out: &mut [u8],
+    ) -> Result<()> {
+        let (xs, ys, zs) = decompose_positions(nodes);
+        self.compute_backend
+            .distance_filter(
+                metric, &xs, &ys, &zs, query.x, query.y, query.z, radius_sq, mask_out,
+            )
+            .map_err(|e| anyhow!(e.to_string()))
+    }
+
+    pub fn temporal_mask(
+        &self,
+        begin_ts: &[u64],
+        end_ts: &[u64],
+        window_start: u64,
+        window_end: u64,
+        mask_out: &mut [u8],
+    ) -> Result<()> {
+        self.compute_backend
+            .temporal_overlap_filter(begin_ts, end_ts, window_start, window_end, mask_out)
+            .map_err(|e| anyhow!(e.to_string()))
+    }
+
+    pub fn bitset_and(&self, left: &[u8], right: &[u8], out: &mut [u8]) -> Result<()> {
+        self.compute_backend
+            .bitset_op(left, right, BitsetOp::And, out)
+            .map_err(|e| anyhow!(e.to_string()))
+    }
 }
 
 impl Default for ComputeContext {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn decompose_positions(nodes: &NodeSoABuffers) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let mut xs = Vec::with_capacity(nodes.positions.len());
+    let mut ys = Vec::with_capacity(nodes.positions.len());
+    let mut zs = Vec::with_capacity(nodes.positions.len());
+    for pos in &nodes.positions {
+        xs.push(pos[0]);
+        ys.push(pos[1]);
+        zs.push(pos[2]);
+    }
+    (xs, ys, zs)
 }
 
 #[cfg(test)]

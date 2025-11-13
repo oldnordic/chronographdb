@@ -19,7 +19,7 @@ use std::sync::Arc;
 // Visibility constants
 const VERSION_UNCOMMITTED: u8 = 0;
 const VERSION_COMMITTED: u8 = 1;
-const VERSION_ABORTED: u8 = 2;
+const _VERSION_ABORTED: u8 = 2;
 
 fn setup_lsts() -> (Arc<EpochManager>, TemporalSliceManager) {
     let epoch_manager = Arc::new(EpochManager::new());

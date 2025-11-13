@@ -9,7 +9,7 @@
 //! TDD RED Phase: These tests will fail until RecoveryUndo is implemented.
 
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryUndo, UndoResult};
+use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryUndo};
 use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
 use geographdb_prototype::storage::manager::StorageManager;
@@ -102,8 +102,7 @@ fn test_single_partial_transaction_undo() {
 
     let (epoch_manager, storage, _test_dir) = setup_test_environment("single_partial_undo");
 
-    // Create a partial transaction (BEGIN but no COMMIT/ABORT)
-    let tx_id = {
+    let _tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
         let mut tx = tx_manager
             .begin_transaction()
@@ -158,7 +157,7 @@ fn test_committed_transaction_not_undone() {
     let (epoch_manager, storage, _test_dir) = setup_test_environment("committed_not_undone");
 
     // Create and commit a transaction
-    let tx_id = {
+    let _tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
         let mut tx = tx_manager
             .begin_transaction()
@@ -202,7 +201,7 @@ fn test_aborted_transaction_not_undone() {
     let (epoch_manager, storage, _test_dir) = setup_test_environment("aborted_not_undone");
 
     // Create and abort a transaction
-    let tx_id = {
+    let _tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
         let mut tx = tx_manager
             .begin_transaction()
@@ -308,7 +307,7 @@ fn test_mixed_transaction_states_undo() {
     ));
 
     // Transaction 1: Committed (should NOT be undone)
-    let tx1_id = {
+    let _tx1_id = {
         let mut tx = tx_manager
             .begin_transaction()
             .expect("Begin should succeed");
@@ -320,7 +319,7 @@ fn test_mixed_transaction_states_undo() {
     };
 
     // Transaction 2: Aborted (should NOT be undone)
-    let tx2_id = {
+    let _tx2_id = {
         let mut tx = tx_manager
             .begin_transaction()
             .expect("Begin should succeed");
@@ -332,7 +331,7 @@ fn test_mixed_transaction_states_undo() {
     };
 
     // Transaction 3: Partial (SHOULD be undone)
-    let tx3_id = {
+    let _tx3_id = {
         let mut tx = tx_manager
             .begin_transaction()
             .expect("Begin should succeed");
@@ -387,7 +386,7 @@ fn test_reverse_lsn_ordering_undo() {
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
     // Create a partial transaction with multiple operations
-    let tx_id = {
+    let _tx_id = {
         let mut tx = tx_manager
             .begin_transaction()
             .expect("Begin should succeed");
@@ -442,7 +441,7 @@ fn test_idempotent_undo() {
     let (epoch_manager, storage, _test_dir) = setup_test_environment("idempotent_undo");
 
     // Create a partial transaction
-    let tx_id = {
+    let _tx_id = {
         let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
         let mut tx = tx_manager
             .begin_transaction()
@@ -512,8 +511,8 @@ fn test_undo_with_delete_operation() {
     }
 
     // Then, create a partial transaction that deletes it
-    let tx_id = {
-        let mut tx = tx_manager
+    let _tx_id = {
+        let tx = tx_manager
             .begin_transaction()
             .expect("Begin should succeed");
         // In real implementation, would call tx.delete_node(1)
@@ -530,7 +529,7 @@ fn test_undo_with_delete_operation() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     let undo = RecoveryUndo::new(Arc::clone(&storage));
-    let result = undo.perform_undo(&analysis).expect("Undo should succeed");
+    let _result = undo.perform_undo(&analysis).expect("Undo should succeed");
 
     // Note: Delete operation not fully implemented yet, so this is a placeholder test
     // When delete is implemented, undo should restore the deleted node

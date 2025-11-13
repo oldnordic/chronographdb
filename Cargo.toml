@@ -4,6 +4,17 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+# For system resource detection
+sysinfo = "0.30"
+
+# For determining CPU count for thread pool sizing
+num_cpus = "1.13"
+
+# For structured logging and tracing (already exists in dependencies above)
+
+# For statistical analysis in anomaly detection
+statrs = "0.16"
+
 # For memory-mapped file I/O
 memmap2 = "0.9"
 
@@ -77,6 +88,11 @@ sha2 = "0.10"  # SHA-256 hash function (for HKDF)
 # WAL and crash recovery
 crc32fast = "1.4"  # CRC32 checksums for WAL integrity
 
+once_cell = "1.19"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["fs"] }  # Unix fsync operations
 
@@ -85,6 +101,12 @@ float-cmp = "0.9"
 tempfile = "3.10"
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = "1.4"
+ctor = "0.2"
+serial_test = "3.0"
+
+[build-dependencies]
+rustc_version = "0.4"
+cc = "1.0"
 
 [features]
 # Enable formal verification features
@@ -92,6 +114,9 @@ verification = ["kani-verifier"]
 
 # Enable Kani verification
 kani-verification = ["kani-verifier"]
+
+# Enable Kani verification (alternative name used in some files)
+kani = []
 
 # GPU acceleration with Vulkan compute
 gpu-acceleration = ["ash", "gpu-allocator", "shaderc"]
@@ -105,12 +130,18 @@ queries-temporal = []
 # Phase B: Spatial join operators (Month 1 Week 3)
 spatial-joins = []
 
+# SIMD acceleration with fused operations
+simd-backend = []
+simd-fused = ["simd-backend"]
+
+# Nightly-specific features that require unstable flags
+simd-nightly = ["simd-backend"]  # Enables portable_simd and other nightly-only SIMD features
+
 default = []
 
 [[bench]]
 name = "mvcc_performance"
 harness = false
-proptest = "1.4"
 
 [[bench]]
 name = "temporal_query_scaling"
@@ -131,3 +162,15 @@ harness = false
 [[bench]]
 name = "batch_validation_minimal"
 harness = false
+
+[[bench]]
+name = "compute_backends"
+harness = false
+
+[[bench]]
+name = "gpu_vs_cpu"
+harness = false
+
+[[bin]]
+name = "geographdb_optimized"
+path = "src/bin/geographdb_optimized.rs"

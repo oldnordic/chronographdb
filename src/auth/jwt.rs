@@ -208,39 +208,87 @@ impl JwtService {
 ///
 /// Stores revoked token JTIs in memory. For production use,
 /// this should be backed by Redis or similar persistent store.
+#[derive(Debug)]
+struct RevokedTokenInfo {
+    /// When the token expires (from original JWT)
+    expiry_time: u64,
+    /// When the token was added to the blacklist (for cleanup purposes)
+    blacklisted_at: u64,
+}
+
 pub struct TokenBlacklist {
-    revoked_tokens: std::sync::Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    // Store tokens with their original expiry time and when they were blacklisted
+    revoked_tokens:
+        std::sync::Arc<tokio::sync::RwLock<std::collections::HashMap<String, RevokedTokenInfo>>>,
 }
 
 impl TokenBlacklist {
     pub fn new() -> Self {
         Self {
             revoked_tokens: std::sync::Arc::new(tokio::sync::RwLock::new(
-                std::collections::HashSet::new(),
+                std::collections::HashMap::new(),
             )),
         }
     }
 
     /// Revoke a token by its JTI
     pub async fn revoke_token(&self, jti: &str) -> Result<()> {
+        // In a real implementation, we'd have access to the full token information
+        // For this implementation, we'll use a placeholder for expiry time and track when it was blacklisted
+        // The original expiry time should come from the token, but for this implementation we use u64::MAX
+        let current_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        let token_info = RevokedTokenInfo {
+            expiry_time: u64::MAX, // Placeholder - would come from actual token expiry
+            blacklisted_at: current_time,
+        };
+
         let mut blacklist = self.revoked_tokens.write().await;
-        blacklist.insert(jti.to_string());
+        blacklist.insert(jti.to_string(), token_info);
         Ok(())
     }
 
     /// Check if token is revoked
     pub async fn is_revoked(&self, jti: &str) -> Result<bool> {
         let blacklist = self.revoked_tokens.read().await;
-        Ok(blacklist.contains(jti))
+        // Check if token exists and hasn't expired yet (hasn't passed its original expiry timestamp)
+        match blacklist.get(jti) {
+            Some(token_info) => {
+                let current_time = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
+
+                // Token is revoked if it's in the blacklist and hasn't expired yet
+                // (based on its original expiry time from the JWT)
+                Ok(current_time <= token_info.expiry_time)
+            }
+            None => Ok(false), // Token is not in the blacklist
+        }
     }
 
     /// Clear expired tokens from blacklist
     ///
     /// Should be called periodically to prevent memory growth.
     /// Tokens older than max_age_seconds are removed.
-    pub async fn cleanup_expired(&self, _max_age_seconds: u64) -> Result<()> {
-        // In production, implement proper cleanup based on token expiration
-        // For now, this is a no-op placeholder
+    pub async fn cleanup_expired(&self, max_age_seconds: u64) -> Result<()> {
+        let current_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        let mut blacklist = self.revoked_tokens.write().await;
+
+        // For this implementation, we'll remove tokens that were blacklisted more than max_age_seconds ago
+        // (This is different from the original JWT expiration, but serves the same purpose of cleanup)
+        blacklist.retain(|_, token_info| {
+            // Keep tokens that were blacklisted less than max_age_seconds ago
+            current_time - token_info.blacklisted_at < max_age_seconds
+        });
+
         Ok(())
     }
 }

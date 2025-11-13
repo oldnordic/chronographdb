@@ -120,6 +120,17 @@ pub trait TemporalQueryEngine {
         time_range: (u64, u64),
     ) -> Result<Vec<EntityVersion>>;
 
+    /// Return all entity versions active within the supplied time window.
+    ///
+    /// # Semantics
+    /// - Includes every committed version whose `begin_ts` falls inside `[time_range.0, time_range.1)`
+    /// - Results are sorted by `(id, begin_ts)`
+    ///
+    /// # Use Case
+    /// - Temporal window joins
+    /// - Build-time analytics for \"who was active during this interval?\"
+    fn query_window(&self, time_range: (u64, u64)) -> Result<Vec<EntityVersion>>;
+
     /// Optional iterator form for streaming large result sets.
     ///
     /// # Streaming Benefits
