@@ -62,6 +62,7 @@ fn ensure_spatiotemporal_len(
 pub trait ComputeBackend: Send + Sync {
     fn descriptor(&self) -> SoADescriptor;
 
+    #[allow(clippy::too_many_arguments)]
     fn distance_filter(
         &self,
         metric: DistanceMetric,
@@ -92,6 +93,7 @@ pub trait ComputeBackend: Send + Sync {
         out: &mut [u8],
     ) -> Result<(), ComputeError>;
 
+    #[allow(clippy::too_many_arguments)]
     fn spatiotemporal_l2_mask(
         &self,
         pos_x: &[f32],

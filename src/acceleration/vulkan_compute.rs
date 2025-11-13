@@ -769,6 +769,7 @@ impl VulkanComputeContext {
     }
 
     /// Compute spatiotemporal mask using GPU pipeline (falls back to CPU).
+    #[allow(clippy::too_many_arguments)]
     pub fn compute_spatiotemporal_mask(
         &self,
         pos_x: &[f32],
@@ -855,6 +856,7 @@ impl VulkanComputeContext {
     }
 
     /// Compute distance filter using GPU parallel processing
+    #[allow(clippy::too_many_arguments)]
     pub fn compute_distance_filter_gpu(
         &self,
         metric: &DistanceMetric,
@@ -2540,6 +2542,7 @@ impl Default for VulkanComputeContext {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cpu_distance_filter(
     metric: &DistanceMetric,
     pos_x: &[f32],
@@ -2591,6 +2594,7 @@ fn cpu_bitset_op(left: &[u8], right: &[u8], op: BitsetOp) -> Vec<u8> {
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cpu_spatiotemporal_mask(
     pos_x: &[f32],
     pos_y: &[f32],
@@ -2770,10 +2774,10 @@ impl CpuComputeFallback {
     }
 
     pub fn compute_gpu_graph_algorithm(&self, nodes: &[u64], _edges: &[u64]) -> Result<Vec<u64>> {
-        let mut result = Vec::new();
-        for i in 0..std::cmp::min(100, nodes.len()) {
-            result.push(nodes[i] * 2);
-        }
+        let result = nodes.iter()
+            .take(100)
+            .map(|&n| n * 2)
+            .collect();
         Ok(result)
     }
 
@@ -2786,9 +2790,9 @@ impl CpuComputeFallback {
         let mut codes = Vec::with_capacity(coords.len());
 
         for coord in coords {
-            let x = (coord[0].max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
-            let y = (coord[1].max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
-            let z = (coord[2].max(0.0).min(1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let x = (coord[0].clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let y = (coord[1].clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
+            let z = (coord[2].clamp(0.0, 1.0) * ((1u64 << resolution) as f32 - 1.0)) as u32;
 
             let mut code: u64 = 0;
             for i in 0..resolution {
@@ -2897,7 +2901,7 @@ impl Rdna3Optimizer {
 
     /// Check if buffer size is optimally aligned
     pub fn is_aligned(&self, size: usize) -> bool {
-        size % self.memory_alignment() == 0
+        size.is_multiple_of(self.memory_alignment())
     }
 
     /// Round up size to optimal alignment

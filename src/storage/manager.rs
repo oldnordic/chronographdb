@@ -101,12 +101,12 @@ const _: () = {
 
     // If header and entries share the same segment, we require alignment
     assert!(
-        SEGMENT_HEADER_LEN % align_of::<WalEntry>() == 0,
+        SEGMENT_HEADER_LEN.is_multiple_of(align_of::<WalEntry>()),
         "SEGMENT_HEADER_LEN must be a multiple of WalEntry alignment"
     );
 
     assert!(
-        size_of::<WalEntry>() % align_of::<WalEntry>() == 0,
+        size_of::<WalEntry>().is_multiple_of(align_of::<WalEntry>()),
         "WalEntry size must be a multiple of its alignment"
     );
 };
@@ -347,6 +347,7 @@ fn open_segment(path: &Path, initial_size: u64, kind: SegmentKind) -> Result<Map
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(path)?;
 
     let expected_size = SEGMENT_HEADER_LEN as u64 + initial_size;
@@ -1061,6 +1062,7 @@ impl StorageManager {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&wal_path)?;
 
         let total_len = SEGMENT_HEADER_LEN as u64 + target_capacity;

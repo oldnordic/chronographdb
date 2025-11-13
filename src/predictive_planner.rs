@@ -155,8 +155,8 @@ impl LinearPredictionModel {
         let error =
             self.calculate_reward(actual_latency_us, predicted_strategy) as f32 - prediction_score;
 
-        for i in 0..10 {
-            self.weights[i] += learning_rate * error * normalized_features[i];
+        for (weight, &feature) in self.weights.iter_mut().zip(normalized_features.iter()) {
+            *weight += learning_rate * error * feature;
         }
         self.bias += learning_rate * error;
     }

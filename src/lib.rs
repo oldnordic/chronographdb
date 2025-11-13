@@ -2,7 +2,7 @@
 
 // Allow some warnings temporarily during development of new features
 #![allow(clippy::unused_unit)]
-#![allow(clippy::duplicate_macro_attributes)]
+#![allow(duplicate_macro_attributes)] // Note: this is a rustc lint, not clippy
 // Allow only specific lints for development
 #![allow(dead_code)]
 #![allow(unused_variables)]
@@ -13,7 +13,7 @@
 #![allow(clippy::arc_with_non_send_sync)]
 #![allow(clippy::non_send_fields_in_send_ty)]
 #![allow(clippy::single_component_path_imports)]
-#![allow(clippy::redundant_closure_for_method_references)]
+#![allow(clippy::redundant_closure_for_method_calls)] // Fixed: was redundant_closure_for_method_references
 #![allow(clippy::redundant_static_lifetimes)]
 #![allow(clippy::needless_lifetimes)]
 #![allow(clippy::extra_unused_type_parameters)]

@@ -368,13 +368,13 @@ impl RecoveryRedo {
                         let edge_index = self
                             .storage
                             .append_edge_record(&edge_rec)
-                            .with_context(|| format!("Failed to append edge during redo"))?;
+                            .with_context(|| "Failed to append edge during redo".to_string())?;
 
                         // Update the source node to point to this edge
                         self.storage
                             .register_edge_for_node(entry.node_id, edge_index)
                             .with_context(|| {
-                                format!("Failed to register edge for node during redo")
+                                "Failed to register edge for node during redo".to_string()
                             })?;
 
                         operations_replayed += 1;
@@ -389,7 +389,7 @@ impl RecoveryRedo {
                         // Tombstone the edge to mark it as deleted
                         self.storage
                             .tombstone_edge(entry.node_id, entry.edge_dst)
-                            .with_context(|| format!("Failed to tombstone edge during redo"))?;
+                            .with_context(|| "Failed to tombstone edge during redo".to_string())?;
                         operations_replayed += 1;
                         transactions_redone.insert(tx_id);
                     } else {
@@ -533,7 +533,7 @@ impl RecoveryUndo {
                                     node.end_ts = u64::MAX; // Mark as current version
 
                                     self.storage.write_node_at(&node).with_context(|| {
-                                        format!("Failed to restore node during undo")
+                                        "Failed to restore node during undo".to_string()
                                     })?;
 
                                     operations_undone += 1;
@@ -546,7 +546,7 @@ impl RecoveryUndo {
                             self.storage
                                 .tombstone_edge(entry.node_id, entry.edge_dst)
                                 .with_context(|| {
-                                    format!("Failed to undo edge creation during undo")
+                                    "Failed to undo edge creation during undo".to_string()
                                 })?;
                             operations_undone += 1;
                         }
@@ -570,7 +570,7 @@ impl RecoveryUndo {
                                                 edge.end_ts = u64::MAX; // Mark as current version
                                                 self.storage
                                                     .write_edge_raw(idx as u32, &edge)
-                                                    .with_context(|| format!("Failed to restore edge during undo"))?;
+                                                    .with_context(|| "Failed to restore edge during undo".to_string())?;
                                                 break;
                                             }
                                         }

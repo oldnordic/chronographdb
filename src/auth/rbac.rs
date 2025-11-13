@@ -33,7 +33,7 @@ impl Permission {
     }
 
     /// Parse permission from string format "resource:action"
-    pub fn from_str(perm: &str) -> Result<Self> {
+    pub fn parse_permission(perm: &str) -> Result<Self> {
         let parts: Vec<&str> = perm.split(':').collect();
         if parts.len() != 2 {
             anyhow::bail!("Invalid permission format. Expected 'resource:action', got '{perm}'");
@@ -45,16 +45,17 @@ impl Permission {
         })
     }
 
-    /// Convert permission to string format "resource:action"
-    pub fn to_string(&self) -> String {
-        format!("{}:{}", self.resource, self.action)
-    }
-
     /// Check if this permission matches another (supports wildcards)
     pub fn matches(&self, other: &Permission) -> bool {
         let resource_match = self.resource == "*" || self.resource == other.resource;
         let action_match = self.action == "*" || self.action == other.action;
         resource_match && action_match
+    }
+}
+
+impl std::fmt::Display for Permission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.resource, self.action)
     }
 }
 
@@ -91,7 +92,7 @@ impl Role {
 
     /// Add permission from string format
     pub fn add_permission_str(&mut self, perm: &str) -> Result<()> {
-        let permission = Permission::from_str(perm)?;
+        let permission = Permission::parse_permission(perm)?;
         self.add_permission(permission);
         Ok(())
     }
@@ -397,14 +398,14 @@ mod tests {
 
     #[test]
     fn test_permission_parsing() {
-        let perm = Permission::from_str("users:create").unwrap();
+        let perm = Permission::parse_permission("users:create").unwrap();
         assert_eq!(perm.resource, "users");
         assert_eq!(perm.action, "create");
         assert_eq!(perm.to_string(), "users:create");
 
         // Invalid format
-        assert!(Permission::from_str("invalid").is_err());
-        assert!(Permission::from_str("too:many:parts").is_err());
+        assert!(Permission::parse_permission("invalid").is_err());
+        assert!(Permission::parse_permission("too:many:parts").is_err());
     }
 
     #[test]
@@ -440,7 +441,7 @@ mod tests {
         assert_eq!(retrieved.name, "moderator");
         assert!(retrieved
             .permissions
-            .contains(&Permission::from_str("content:delete").unwrap()));
+            .contains(&Permission::parse_permission("content:delete").unwrap()));
     }
 
     #[tokio::test]
@@ -456,7 +457,7 @@ mod tests {
         let user = engine.get_role("user").await.unwrap();
         assert!(user
             .permissions
-            .contains(&Permission::from_str("nodes:read").unwrap()));
+            .contains(&Permission::parse_permission("nodes:read").unwrap()));
     }
 
     #[tokio::test]
@@ -524,9 +525,9 @@ mod tests {
         let permissions = engine.get_user_permissions_async(1).await.unwrap();
 
         // Editor should have these permissions
-        assert!(permissions.contains(&Permission::from_str("nodes:read").unwrap()));
-        assert!(permissions.contains(&Permission::from_str("nodes:create").unwrap()));
-        assert!(permissions.contains(&Permission::from_str("edges:read").unwrap()));
+        assert!(permissions.contains(&Permission::parse_permission("nodes:read").unwrap()));
+        assert!(permissions.contains(&Permission::parse_permission("nodes:create").unwrap()));
+        assert!(permissions.contains(&Permission::parse_permission("edges:read").unwrap()));
     }
 
     #[tokio::test]

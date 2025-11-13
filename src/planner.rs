@@ -48,16 +48,16 @@ impl Default for PlannerConfig {
     }
 }
 
+#[derive(Default)]
 pub struct AdaptivePlanner {
+    #[allow(dead_code)]
     config: PlannerConfig,
 }
 
 impl AdaptivePlanner {
     /// Create a new adaptive planner with default configuration
     pub fn new() -> Self {
-        AdaptivePlanner {
-            config: PlannerConfig::default(),
-        }
+        Self::default()
     }
 
     /// Create a new adaptive planner with custom configuration

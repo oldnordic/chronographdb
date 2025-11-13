@@ -736,7 +736,7 @@ impl AmdRocmBackend {
         }
 
         unsafe {
-            std::ffi::CStr::from_ptr(self.device_attrs.name.as_ptr() as *const i8)
+            std::ffi::CStr::from_ptr(self.device_attrs.name.as_ptr())
                 .to_string_lossy()
                 .to_string()
         }
@@ -2027,7 +2027,7 @@ impl AmdRocmBackend {
     /// REAL IMPLEMENTATION - Computes grid size that maximizes occupancy
     pub fn calculate_grid_size(&self, n: usize, block_size: u32) -> u32 {
         // Calculate grid size to ensure all elements are processed
-        let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
+        let grid_size = (n as u32).div_ceil(block_size).max(1);
 
         // Optionally limit grid size based on device compute units for better occupancy
         let max_grid_size = (self.device_attrs.max_threads_per_block as u32
