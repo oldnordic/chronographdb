@@ -183,7 +183,7 @@ fn d1_redo_phase_idempotence() {
 
 #[test]
 fn d2_undo_phase_completeness() {
-    let (epoch_manager, storage, _test_dir, oracle) = setup_test_environment("d2_undo");
+    let (epoch_manager, storage, _test_dir, _oracle) = setup_test_environment("d2_undo");
 
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 
@@ -348,7 +348,7 @@ fn e1_checkpoint_truncates_wal() {
     for i in 1..=5 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("[E1] Node {} should exist after checkpoint", i));
+            .unwrap_or_else(|_| panic!("[E1] Node {} should exist after checkpoint", i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "[E1] Node {} should be committed after checkpoint",
@@ -363,7 +363,7 @@ fn e1_checkpoint_truncates_wal() {
     for i in 1..=5 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("[E1] Node {} should exist after recovery", i));
+            .unwrap_or_else(|_| panic!("[E1] Node {} should exist after recovery", i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "[E1] Node {} should be committed after recovery",
@@ -432,7 +432,7 @@ fn e2_recovery_from_checkpoint_lsn() {
     for i in 1..=5 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("[E2] Node {} should exist after recovery", i));
+            .unwrap_or_else(|_| panic!("[E2] Node {} should exist after recovery", i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "[E2] Node {} should be committed",
@@ -518,7 +518,7 @@ fn e3_multiple_checkpoint_cycles() {
     for i in 1..=6 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("[E3] Node {} should exist after recovery", i));
+            .unwrap_or_else(|_| panic!("[E3] Node {} should exist after recovery", i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "[E3] Node {} should be committed",
@@ -583,7 +583,7 @@ fn de_bonus_all_invariants() {
     for i in 1..=3 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("[I1] Node {} should exist", i));
+            .unwrap_or_else(|_| panic!("[I1] Node {} should exist", i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "[I1] Node {} should be committed",

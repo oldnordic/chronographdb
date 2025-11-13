@@ -190,7 +190,7 @@ fn test_k_hop_neighborhood_two_hops() {
         neighbors.len()
     );
     assert!(neighbors.contains(&0), "Should include start node");
-    assert!(neighbors.len() >= 1, "Should find at least start node");
+    assert!(!neighbors.is_empty(), "Should find at least start node");
 }
 
 #[test]

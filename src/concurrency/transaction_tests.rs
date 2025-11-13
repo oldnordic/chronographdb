@@ -535,10 +535,7 @@ mod transaction_comprehensive_tests {
         let epoch_manager = Arc::new(EpochManager::new());
         let storage = Arc::new(
             StorageManager::open(
-                &test_path,
-                16384,
-                16384,
-                16384,
+                &test_path, 16384, 16384, 16384,
                 16384, // Larger buffers for this test (201 operations * 64 bytes = ~13KB)
             )
             .unwrap(),

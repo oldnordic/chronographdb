@@ -97,7 +97,7 @@ fn test_node_rec_default_visibility_is_committed() {
 #[test]
 fn test_node_rec_is_pod_and_zeroable() {
     // Ensure NodeRec still satisfies Pod and Zeroable traits
-    use bytemuck::{Pod, Zeroable};
+    use bytemuck::Zeroable;
 
     // If these compile, the traits are implemented correctly
     let _zero: NodeRec = NodeRec::zeroed();
@@ -108,7 +108,7 @@ fn test_node_rec_is_pod_and_zeroable() {
 #[test]
 fn test_edge_rec_is_pod_and_zeroable() {
     // Ensure EdgeRec still satisfies Pod and Zeroable traits
-    use bytemuck::{Pod, Zeroable};
+    use bytemuck::Zeroable;
 
     let _zero: EdgeRec = EdgeRec::zeroed();
     let bytes: &[u8] = bytemuck::bytes_of(&_zero);

@@ -9,7 +9,7 @@
 //! 6. K explosion resistance
 //! 7. Empty hits performance
 
-use geographdb_prototype::storage::data_structures::{EdgeRec, NodeRec, VERSION_COMMITTED};
+use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
 use geographdb_prototype::{build_store, Store};
 use glam::Vec3;
 use std::collections::HashSet;

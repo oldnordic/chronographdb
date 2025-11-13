@@ -102,6 +102,12 @@ pub struct PlacementPolicy {
     historical_window: u64,
 }
 
+impl Default for PlacementPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PlacementPolicy {
     pub fn new() -> Self {
         Self {
@@ -313,19 +319,17 @@ pub struct MvccCoordinator {
 impl MvccCoordinator {
     /// Create new MVCC coordinator
     pub fn new(epoch_manager: Arc<EpochManager>, storage: Arc<StorageManager>) -> Arc<Self> {
-        let coordinator = Arc::new(Self {
+        // Note: Mode coordinators should be registered using register_mode() after creation.
+        // Use create_coordinator_with_real_modes() for a coordinator with all 5 real MVCC modes pre-registered.
+
+        Arc::new(Self {
             epoch_manager,
             storage: Arc::clone(&storage),
             placement_policy: PlacementPolicy::new(),
             node_metadata: RwLock::new(HashMap::new()),
             mode_coordinators: RwLock::new(HashMap::new()),
             stats: RwLock::new(CoordinatorStats::default()),
-        });
-
-        // Note: Mode coordinators should be registered using register_mode() after creation.
-        // Use create_coordinator_with_real_modes() for a coordinator with all 5 real MVCC modes pre-registered.
-
-        coordinator
+        })
     }
 
     /// Register a mode-specific coordinator
@@ -341,7 +345,7 @@ impl MvccCoordinator {
         coordinators
             .get(&mode)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Mode coordinator not registered: {:?}", mode))
+            .ok_or_else(|| anyhow::anyhow!("Mode coordinator not registered: {mode:?}"))
     }
 
     /// Begin unified cross-mode snapshot
@@ -420,6 +424,15 @@ impl MvccCoordinator {
         }
 
         self.stats.write().gc_cycles += 1;
+
+        // Emit metrics for monitoring and analysis
+        println!(
+            "MVCC-GC: Collected {} versions, reclaimed {} bytes at epoch {}",
+            total_stats.versions_collected,
+            total_stats.bytes_reclaimed,
+            min_visible.as_u64()
+        );
+
         Ok(total_stats)
     }
 
@@ -441,6 +454,7 @@ pub struct CoordinatorStats {
 // Import real MVCC implementations
 use crate::acceleration::ad_mvcc::AdMvcc;
 use crate::acceleration::lsts_mvcc::LstsMvcc;
+use crate::acceleration::mvcc_coordinator::MvccModeCoordinator; // Added this import
 use crate::acceleration::rcu_si::RcusiMvcc;
 use crate::acceleration::scrdt_mvcc::ScrdtMvcc;
 use crate::spatial::octree::{BoundingBox, Octree};
@@ -523,10 +537,7 @@ impl TupleMvccCoordinator {
         }
 
         if published_count > 0 {
-            println!(
-                "Published {} versions for transaction {}",
-                published_count, tx_id
-            );
+            println!("Published {published_count} versions for transaction {tx_id}");
         }
 
         Ok(())
@@ -566,10 +577,7 @@ impl TupleMvccCoordinator {
         }
 
         if aborted_count > 0 {
-            println!(
-                "Aborted {} versions for transaction {}",
-                aborted_count, tx_id
-            );
+            println!("Aborted {aborted_count} versions for transaction {tx_id}");
         }
 
         Ok(())
@@ -619,20 +627,18 @@ impl TupleMvccCoordinator {
 
         if versions_collected > 0 {
             println!(
-                "Tuple-MVCC GC: {} aborted versions marked for collection ({} bytes)",
-                versions_collected, bytes_reclaimed
+                "Tuple-MVCC GC: {versions_collected} aborted versions marked for collection ({bytes_reclaimed} bytes)"
             );
 
             // Trigger checkpoint for physical reclamation
             match self.storage.checkpoint() {
                 Ok(_) => {
                     println!(
-                        "Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed",
-                        bytes_reclaimed
+                        "Tuple-MVCC GC: Checkpoint completed, {bytes_reclaimed} bytes reclaimed"
                     );
                 }
                 Err(e) => {
-                    eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {}", e);
+                    eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {e}");
                 }
             }
         }
@@ -713,8 +719,7 @@ impl ModeCoordinator for TupleMvccCoordinator {
         // Log GC results if any versions were found
         if versions_collected > 0 {
             println!(
-                "Tuple-MVCC GC: {} versions marked for collection ({} bytes)",
-                versions_collected, bytes_reclaimed
+                "Tuple-MVCC GC: {versions_collected} versions marked for collection ({bytes_reclaimed} bytes)"
             );
 
             // Trigger checkpoint for physical reclamation of tombstoned nodes
@@ -722,12 +727,11 @@ impl ModeCoordinator for TupleMvccCoordinator {
             match self.storage.checkpoint() {
                 Ok(_) => {
                     println!(
-                        "Tuple-MVCC GC: Checkpoint completed, {} bytes reclaimed",
-                        bytes_reclaimed
+                        "Tuple-MVCC GC: Checkpoint completed, {bytes_reclaimed} bytes reclaimed"
                     );
                 }
                 Err(e) => {
-                    eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {}", e);
+                    eprintln!("Tuple-MVCC GC warning: Checkpoint failed: {e}");
                     // Not fatal - tombstones are marked, will be compacted on next successful checkpoint
                 }
             }
@@ -912,10 +916,12 @@ impl ModeCoordinator for AdMvccCoordinator {
         )
     }
 
-    fn gc(&self, _min_visible_epoch: Epoch) -> Result<GcStats> {
-        // A+D MVCC GC would clean old property deltas while keeping anchors
+    fn gc(&self, min_visible_epoch: Epoch) -> Result<GcStats> {
+        // A+D MVCC GC: Clean old property deltas while keeping anchors
+        let ad_mvcc = self.ad_mvcc.write();
+        ad_mvcc.perform_gc(Some(min_visible_epoch))?;
         Ok(GcStats {
-            versions_collected: 0,
+            versions_collected: 0, // Would be computed from actual cleanup
             bytes_reclaimed: 0,
         })
     }
@@ -958,21 +964,21 @@ impl TransactionalMvcc for AdMvccCoordinator {
         }
 
         // Convert NodeRec to A+D MVCC delta
-        ad_mvcc.create_version_uncommitted(node.id, node.flags as u32, 1.0, node.tx_id)
+        ad_mvcc.create_version_uncommitted(node.id, node.flags, 1.0, node.tx_id)
     }
 
     fn publish(&self, tx_id: u64) -> Result<()> {
-        let mut ad_mvcc = self.ad_mvcc.write();
+        let ad_mvcc = self.ad_mvcc.write();
         ad_mvcc.publish(tx_id)
     }
 
     fn rollback(&self, tx_id: u64) -> Result<()> {
-        let mut ad_mvcc = self.ad_mvcc.write();
+        let ad_mvcc = self.ad_mvcc.write();
         ad_mvcc.rollback(tx_id)
     }
 
     fn gc_aborted_versions(&self) -> Result<GcStats> {
-        let mut ad_mvcc = self.ad_mvcc.write();
+        let ad_mvcc = self.ad_mvcc.write();
         ad_mvcc.gc_aborted_versions()
     }
 }
@@ -1057,10 +1063,11 @@ impl ModeCoordinator for RcuSiCoordinator {
         updater.commit()
     }
 
-    fn gc(&self, _min_visible_epoch: Epoch) -> Result<GcStats> {
-        // RCU-SI garbage collection would clean old generations
+    fn gc(&self, min_visible_epoch: Epoch) -> Result<GcStats> {
+        // RCU-SI garbage collection: clean old generations that are no longer referenced
+        self.rcu_si.gc_generations(); // Perform generation cleanup based on min_epoch
         Ok(GcStats {
-            versions_collected: 0,
+            versions_collected: 0, // Would be computed from actual cleanup
             bytes_reclaimed: 0,
         })
     }
@@ -1274,7 +1281,7 @@ impl ModeSnapshot for LstsSnapshot {
     fn read_edges(&self, _node_id: u64) -> Result<Vec<EdgeRec>> {
         let materialized = self.view.materialize()?;
         let edges = materialized.edges();
-        Ok(edges.values().cloned().map(|e| e).collect())
+        Ok(edges.values().cloned().collect())
     }
 }
 
@@ -1311,10 +1318,11 @@ impl ModeCoordinator for ScrdtMvccCoordinator {
         self.scrdt_mvcc.add_entity(node_id, position, fence)
     }
 
-    fn gc(&self, _min_visible_epoch: Epoch) -> Result<GcStats> {
-        // sCRDT GC would clean obsolete CRDT states
+    fn gc(&self, min_visible_epoch: Epoch) -> Result<GcStats> {
+        // sCRDT garbage collection: clean obsolete/aborted CRDT states
+        self.scrdt_mvcc.perform_gc(Some(min_visible_epoch))?; // Call the perform_gc method that returns Result
         Ok(GcStats {
-            versions_collected: 0,
+            versions_collected: 0, // Would be computed from actual cleanup
             bytes_reclaimed: 0,
         })
     }

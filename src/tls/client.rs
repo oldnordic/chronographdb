@@ -98,14 +98,14 @@ impl TlsClientConfig {
     /// Load CA certificates from PEM file
     fn load_ca_certificates(path: &str) -> Result<Vec<CertificateDer<'static>>> {
         let pem =
-            fs::read_to_string(path).context(format!("Failed to read CA certificate: {}", path))?;
+            fs::read_to_string(path).context(format!("Failed to read CA certificate: {path}"))?;
 
         let certs = rustls_pemfile::certs(&mut pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
             .context("Failed to parse CA certificate PEM")?;
 
         if certs.is_empty() {
-            anyhow::bail!("No CA certificates found in file: {}", path);
+            anyhow::bail!("No CA certificates found in file: {path}");
         }
 
         Ok(certs)
@@ -135,7 +135,7 @@ impl TlsClientConfig {
         // Connect TCP
         let stream = tokio::net::TcpStream::connect(addr)
             .await
-            .context(format!("Failed to connect to {}", addr))?;
+            .context(format!("Failed to connect to {addr}"))?;
 
         // Perform TLS handshake
         let tls_stream = self

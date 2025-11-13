@@ -19,13 +19,11 @@ use geographdb_prototype::acceleration::rcu_si::RcusiMvcc;
 use geographdb_prototype::acceleration::scrdt_mvcc::ScrdtMvcc;
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::mvcc::coordinator::{
-    AdMvccCoordinator, GcStats, LstsMvccCoordinator, MvccMode, RcuSiCoordinator,
-    ScrdtMvccCoordinator, TransactionalMvcc, TupleMvccCoordinator,
+    AdMvccCoordinator, LstsMvccCoordinator, RcuSiCoordinator, ScrdtMvccCoordinator,
+    TransactionalMvcc, TupleMvccCoordinator,
 };
 use geographdb_prototype::spatial::octree::{BoundingBox, Octree};
-use geographdb_prototype::storage::data_structures::{
-    NodeRec, VERSION_ABORTED, VERSION_COMMITTED, VERSION_UNCOMMITTED,
-};
+use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
 use geographdb_prototype::storage::manager::StorageManager;
 use glam::Vec3;
 use parking_lot::RwLock;
@@ -81,10 +79,9 @@ fn test_tuple_mvcc_implements_trait() {
         .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator
+    let _stats = coordinator
         .gc_aborted_versions()
         .expect("GC should succeed");
-    assert!(stats.versions_collected >= 0);
 }
 
 #[test]
@@ -108,10 +105,9 @@ fn test_ad_mvcc_implements_trait() {
         .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator
+    let _stats = coordinator
         .gc_aborted_versions()
         .expect("GC should succeed");
-    assert!(stats.versions_collected >= 0);
 }
 
 #[test]
@@ -135,10 +131,9 @@ fn test_rcu_si_implements_trait() {
         .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator
+    let _stats = coordinator
         .gc_aborted_versions()
         .expect("GC should succeed");
-    assert!(stats.versions_collected >= 0);
 }
 
 #[test]
@@ -163,10 +158,9 @@ fn test_lsts_mvcc_implements_trait() {
         .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator
+    let _stats = coordinator
         .gc_aborted_versions()
         .expect("GC should succeed");
-    assert!(stats.versions_collected >= 0);
 }
 
 #[test]
@@ -191,10 +185,9 @@ fn test_scrdt_mvcc_implements_trait() {
         .expect("Create should succeed");
     coordinator.publish(42).expect("Publish should succeed");
     coordinator.rollback(43).expect("Rollback should succeed");
-    let stats = coordinator
+    let _stats = coordinator
         .gc_aborted_versions()
         .expect("GC should succeed");
-    assert!(stats.versions_collected >= 0);
 }
 
 #[test]
@@ -214,11 +207,9 @@ fn test_polymorphic_transaction_usage() {
     transactional.publish(42).expect("Publish should succeed");
 
     // Verify GC stats type
-    let stats = transactional
+    let _stats = transactional
         .gc_aborted_versions()
         .expect("GC should succeed");
-    assert!(stats.versions_collected >= 0);
-    assert!(stats.bytes_reclaimed >= 0);
 }
 
 #[test]

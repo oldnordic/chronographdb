@@ -116,7 +116,7 @@ fn verify_invariants(
     for id in committed_nodes {
         let node = storage
             .get_node_record(*id)
-            .expect(&format!("[I1] Committed node {} should exist", id));
+            .unwrap_or_else(|_| panic!("[I1] Committed node {} should exist", id));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "[I1] Committed node {} should have VERSION_COMMITTED visibility",
@@ -227,7 +227,7 @@ fn a1_committed_survives_crash() {
 
 #[test]
 fn a2_uncommitted_absent_after_recovery() {
-    let (epoch_manager, storage, _test_dir, oracle) = setup_test_environment("a2_uncommitted");
+    let (epoch_manager, storage, _test_dir, _oracle) = setup_test_environment("a2_uncommitted");
 
     let tx_manager = TransactionManager::new(Arc::clone(&epoch_manager), Arc::clone(&storage));
 

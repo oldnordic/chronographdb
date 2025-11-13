@@ -3,9 +3,9 @@
 //! RED phase: Simple tests to validate temporal filtering logic works correctly.
 //! GREEN phase: Optimize with LSTS slicing + sequential replay.
 
+use geographdb_prototype::build_store;
 use geographdb_prototype::engine::TemporalQueryEngine;
 use geographdb_prototype::storage::data_structures::VERSION_COMMITTED;
-use geographdb_prototype::build_store;
 
 #[test]
 fn test_temporal_filtering_by_timestamp() -> anyhow::Result<()> {
@@ -17,14 +17,12 @@ fn test_temporal_filtering_by_timestamp() -> anyhow::Result<()> {
 
     // Test 1: Query node 1 in range [0, 100) - should find the original node 1
     let results = store.query_range(1, 0, 100)?;
-    assert!(results.len() >= 1, "Should find at least original node 1");
+    assert!(!results.is_empty(), "Should find at least original node 1");
     println!("✓ Test 1: Found {} versions of entity 1", results.len());
 
     // Test 2: Verify MVCC visibility filtering - all results should be committed
     assert!(
-        !results
-            .iter()
-            .any(|v| v.visibility != VERSION_COMMITTED),
+        !results.iter().any(|v| v.visibility != VERSION_COMMITTED),
         "All results should be VERSION_COMMITTED"
     );
     println!("✓ Test 2: MVCC visibility filtering works");

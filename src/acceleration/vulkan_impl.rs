@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 #[cfg(feature = "gpu-acceleration")]
 use ash::vk::{PhysicalDevice, Queue};
 /// Real Vulkan implementation using ash
@@ -12,6 +12,8 @@ use ash::{vk, Device, Entry, Instance};
 use gpu_allocator::vulkan::{Allocator, AllocatorCreateDesc};
 #[cfg(feature = "gpu-acceleration")]
 use gpu_allocator::MemoryLocation;
+use std::ffi::CStr;
+use std::sync::Arc;
 
 #[cfg(feature = "gpu-acceleration")]
 pub struct VulkanContext {
@@ -67,13 +69,73 @@ impl VulkanContext {
             .engine_version(vk::make_api_version(0, 0, 1, 0))
             .api_version(vk::API_VERSION_1_2);
 
-        // For compute-only, we don't need validation layers in production
-        let create_info = vk::InstanceCreateInfo::builder().application_info(&app_info);
+        // Determine if we should use validation layers
+        // Enable validation in debug builds and if the environment variable is set
+        let validation_requested =
+            cfg!(debug_assertions) || std::env::var("GEODB_VULKAN_VALIDATION").is_ok();
 
-        unsafe {
-            entry
-                .create_instance(&create_info, None)
-                .context("Failed to create Vulkan instance")
+        if validation_requested {
+            // Check if validation layers are available
+            let available_layers = unsafe {
+                entry
+                    .enumerate_instance_layer_properties()
+                    .context("Failed to enumerate instance layers")?
+            };
+
+            let validation_layer_name =
+                std::ffi::CString::new("VK_LAYER_KHRONOS_validation").unwrap();
+            let mut found_validation = false;
+
+            for layer in &available_layers {
+                let layer_name = unsafe { CStr::from_ptr(layer.layer_name.as_ptr()) };
+                if layer_name == validation_layer_name.as_c_str() {
+                    found_validation = true;
+                    break;
+                }
+            }
+
+            if found_validation {
+                println!("Vulkan validation layers enabled");
+
+                // Enable validation layer and extensions
+                let validation_layer_name =
+                    std::ffi::CString::new("VK_LAYER_KHRONOS_validation").unwrap();
+                let layers_ptr = [validation_layer_name.as_ptr()];
+
+                // Enable validation-specific extensions
+                let debug_utils_ext = std::ffi::CString::new("VK_EXT_debug_utils").unwrap();
+                let extensions = [debug_utils_ext.as_ptr()];
+
+                let create_info = vk::InstanceCreateInfo::builder()
+                    .application_info(&app_info)
+                    .enabled_layer_names(&layers_ptr)
+                    .enabled_extension_names(&extensions);
+
+                unsafe {
+                    entry
+                        .create_instance(&create_info, None)
+                        .context("Failed to create Vulkan instance with validation layers")
+                }
+            } else {
+                println!("Vulkan validation layers not found, skipping");
+
+                let create_info = vk::InstanceCreateInfo::builder().application_info(&app_info);
+
+                unsafe {
+                    entry
+                        .create_instance(&create_info, None)
+                        .context("Failed to create Vulkan instance")
+                }
+            }
+        } else {
+            // Validation not requested, create instance without validation layers
+            let create_info = vk::InstanceCreateInfo::builder().application_info(&app_info);
+
+            unsafe {
+                entry
+                    .create_instance(&create_info, None)
+                    .context("Failed to create Vulkan instance")
+            }
         }
     }
 
@@ -171,6 +233,16 @@ impl VulkanContext {
     /// Check if device is NVIDIA
     pub fn is_nvidia(&self) -> bool {
         self.get_vendor_id() == 0x10DE
+    }
+
+    /// Get device name as UTF-8 string
+    pub fn device_name(&self) -> String {
+        let props = unsafe {
+            self.instance
+                .get_physical_device_properties(self.physical_device)
+        };
+        let raw = unsafe { CStr::from_ptr(props.device_name.as_ptr()) };
+        raw.to_string_lossy().into_owned()
     }
 }
 

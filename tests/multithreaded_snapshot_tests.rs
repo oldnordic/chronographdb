@@ -185,7 +185,7 @@ fn test_snapshot_cleanup_on_drop() {
     let _ = std::fs::remove_dir_all(&path);
 
     let epoch_manager = Arc::new(EpochManager::new());
-    let storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
+    let _storage = Arc::new(StorageManager::open(&path, 16384, 16384, 16384, 16384).unwrap());
 
     let snapshot_epoch = epoch_manager.next_timestamp();
 

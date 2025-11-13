@@ -8,7 +8,7 @@
 //!
 //! TDD RED Phase: These tests will fail until implementation is complete.
 
-use bytemuck::{bytes_of, from_bytes, Pod, Zeroable};
+use bytemuck::{bytes_of, from_bytes, Zeroable};
 use geographdb_prototype::storage::data_structures::{
     WalEntry, WAL_ENTRY_ABORT_TX, WAL_ENTRY_BEGIN_TX, WAL_ENTRY_COMMIT_TX, WAL_ENTRY_NODE_CREATE,
 };

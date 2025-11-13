@@ -18,7 +18,7 @@ use std::sync::Arc;
 // Visibility constants
 const VERSION_UNCOMMITTED: u8 = 0;
 const VERSION_COMMITTED: u8 = 1;
-const VERSION_ABORTED: u8 = 2;
+const _VERSION_ABORTED: u8 = 2;
 
 fn setup_scrdt() -> (Arc<EpochManager>, SpatialCrdtManager) {
     let epoch_manager = Arc::new(EpochManager::new());
@@ -45,7 +45,7 @@ fn test_create_uncommitted_crdt_state() {
     // Create committed entity first
     let fence = create_entity_fence();
     scrdt
-        .add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence.clone())
+        .add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence)
         .expect("Add entity should succeed");
 
     // Create uncommitted state for entity 2
@@ -72,7 +72,7 @@ fn test_uncommitted_invisible_to_queries() {
     let fence = create_entity_fence();
     for i in 1..=3 {
         scrdt
-            .add_entity(i, Vec3::new(10.0 * i as f32, 20.0, 30.0), fence.clone())
+            .add_entity(i, Vec3::new(10.0 * i as f32, 20.0, 30.0), fence)
             .expect("Add entity should succeed");
     }
 
@@ -181,7 +181,7 @@ fn test_gc_aborted_crdt_states() {
             i,
             Vec3::new(10.0 * i as f32, 20.0, 30.0),
             "replica-1",
-            fence.clone(),
+            fence,
         );
         entity.tx_id = 100 + i;
         entity.visibility = VERSION_UNCOMMITTED;
@@ -222,7 +222,7 @@ fn test_publish_atomicity_multiple_crdt_states() {
             i,
             Vec3::new(10.0 * i as f32, 20.0, 30.0),
             "replica-1",
-            fence.clone(),
+            fence,
         );
         entity.tx_id = 42;
         entity.visibility = VERSION_UNCOMMITTED;
@@ -259,7 +259,7 @@ fn test_crdt_merge_with_transactions() {
     // Create committed entity
     let fence = create_entity_fence();
     scrdt
-        .add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence.clone())
+        .add_entity(1, Vec3::new(10.0, 20.0, 30.0), fence)
         .expect("Add entity should succeed");
 
     // Create uncommitted update for same entity from different replica
