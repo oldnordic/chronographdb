@@ -11,6 +11,8 @@ pub use ingestion::{import_edges_csv, import_nodes_csv};
 pub use query_builder::QueryBuilder;
 pub use types::{Edge, Node, QueryResults};
 
+use crate::engine::temporal::TemporalQueryEngine;
+use crate::spatial::octree::BoundingBox;
 use crate::{build_store, Store};
 use anyhow::Result;
 use std::collections::HashMap;
@@ -75,7 +77,7 @@ impl GeoGraph {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let node_id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
-        let mut node = NodeRec {
+        let node = NodeRec {
             id: node_id,
             x,
             y,
@@ -127,15 +129,56 @@ impl GeoGraph {
         QueryBuilder::new(self.store.clone())
     }
 
+    /// Fetch all nodes active within the temporal window [start_epoch, end_epoch).
+    pub fn temporal_window(&self, start_epoch: u64, end_epoch: u64) -> Result<QueryResults> {
+        let versions = self.store.query_window((start_epoch, end_epoch))?;
+        let mut results = QueryResults::new();
+        for version in versions {
+            results.nodes.push(Node {
+                id: version.id,
+                x: version.position.x,
+                y: version.position.y,
+                z: version.position.z,
+                properties: Default::default(),
+            });
+        }
+        Ok(results)
+    }
+
+    /// Rebuild the octree from LSTS-backed temporal slices, keeping spatial indexes in sync.
+    pub fn rebuild_octree_from_lsts(&mut self) -> Result<()> {
+        Arc::get_mut(&mut self.store)
+            .ok_or_else(|| anyhow::anyhow!("Cannot get mutable store"))?
+            .rebuild_octree_from_lsts()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_octree_for_test(&mut self, bounds: BoundingBox) {
+        if let Some(store) = Arc::get_mut(&mut self.store) {
+            store.reset_octree_for_test(bounds);
+        }
+    }
+
     /// Get total number of nodes in the database.
     pub fn node_count(&self) -> usize {
-        // Simple approximation
-        100 // TODO: Implement proper counting
+        // Use the storage manager's count
+        self.store.storage_manager.node_count() as usize
     }
 
     /// Get total number of edges in the database.
     pub fn edge_count(&self) -> usize {
-        // Simplified: approximate based on storage
-        0 // TODO: Implement proper edge counting
+        // Use the storage manager's count
+        self.store.storage_manager.edge_count() as usize
     }
+
+    #[cfg(test)]
+    pub(crate) fn store_mut(&mut self) -> &mut Store {
+        Arc::get_mut(&mut self.store).expect("GeoGraph store must be uniquely owned in tests")
+    }
+}
+
+/// Rebuild the octree for a database located at `path` using LSTS slices.
+pub fn rebuild_octree_from_path(path: &str) -> Result<()> {
+    let mut graph = GeoGraph::open(path)?;
+    graph.rebuild_octree_from_lsts()
 }

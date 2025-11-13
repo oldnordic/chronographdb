@@ -55,7 +55,7 @@ impl KeyDerivation {
         // HKDF expand step
         let mut output = vec![0u8; output_len];
         hk.expand(info, &mut output)
-            .map_err(|e| anyhow::anyhow!("HKDF expansion failed: {:?}", e))?;
+            .map_err(|e| anyhow::anyhow!("HKDF expansion failed: {e:?}"))?;
 
         Ok(output)
     }

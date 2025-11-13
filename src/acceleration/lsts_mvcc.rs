@@ -364,7 +364,7 @@ impl TemporalSliceManager {
         slices
             .values()
             .filter(|slice| slice.contains_epoch(epoch))
-            .map(|slice| slice.clone())
+            .cloned()
             .collect()
     }
 
@@ -381,14 +381,14 @@ impl TemporalSliceManager {
                 // Check for overlap between [start_epoch, end_epoch) and [slice.start, slice.end)
                 slice.start_epoch < end_epoch && start_epoch < slice.end_epoch
             })
-            .map(|slice| slice.clone())
+            .cloned()
             .collect()
     }
 
     /// Get all available temporal slices
     pub fn get_all_slices(&self) -> Vec<Arc<TemporalSlice>> {
         let slices = self.slices.read();
-        slices.values().map(|slice| slice.clone()).collect()
+        slices.values().cloned().collect()
     }
 
     /// Compact old slices to reclaim space
@@ -645,10 +645,7 @@ impl TemporalSliceManager {
         };
 
         let mut uncommitted = self.uncommitted_ops.write();
-        uncommitted
-            .entry(node.tx_id)
-            .or_insert_with(Vec::new)
-            .push(operation);
+        uncommitted.entry(node.tx_id).or_default().push(operation);
         Ok(())
     }
 

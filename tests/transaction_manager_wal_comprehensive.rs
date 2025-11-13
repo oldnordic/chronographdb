@@ -16,8 +16,8 @@
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::{
-    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED, WAL_ENTRY_ABORT_TX, WAL_ENTRY_BEGIN_TX,
-    WAL_ENTRY_COMMIT_TX, WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
+    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED, WAL_ENTRY_ABORT_TX, WAL_ENTRY_COMMIT_TX,
+    WAL_ENTRY_NODE_CREATE, WAL_ENTRY_NODE_DELETE,
 };
 use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
@@ -193,7 +193,7 @@ fn test_concurrent_transactions_wal_coordination() {
     for i in 0..10 {
         let node = storage
             .get_node_record(100 + i)
-            .expect(&format!("Node {} should be visible", 100 + i));
+            .unwrap_or_else(|_| panic!("Node {} should be visible", 100 + i));
         assert_eq!(
             node.visibility,
             VERSION_COMMITTED,
@@ -387,7 +387,7 @@ fn test_lsn_ordering_across_transactions() {
     for i in 0..3 {
         let node = storage
             .get_node_record(400 + i)
-            .expect(&format!("Node {} should be visible", 400 + i));
+            .unwrap_or_else(|_| panic!("Node {} should be visible", 400 + i));
         assert_eq!(
             node.visibility,
             VERSION_COMMITTED,
@@ -519,7 +519,7 @@ fn test_delete_operation_integration() {
     // SECONDARY VERIFICATION: WAL has DELETE entry (if entries present)
     let entries = storage.read_wal_entries().expect("Should read WAL");
     if !entries.is_empty() {
-        let deletes: Vec<_> = entries
+        let _deletes: Vec<_> = entries
             .iter()
             .filter(|e| e.entry_type == WAL_ENTRY_NODE_DELETE && e.node_id == 600)
             .collect();
@@ -545,7 +545,7 @@ fn test_multiple_operations_single_transaction() {
     for i in 0..3 {
         let node = create_test_node(700 + i, 10.0 * i as f32, 20.0, 30.0);
         tx.create_node(node)
-            .expect(&format!("Create node {} should succeed", i));
+            .unwrap_or_else(|_| panic!("Create node {} should succeed", i));
     }
 
     tx.commit().expect("Commit should succeed");

@@ -4,7 +4,7 @@
 //! crashes and checkpoints work as expected.
 
 use geographdb_prototype::storage::data_structures::{
-    EdgeRec, NodeRec, WalEntry, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_NODE_CREATE,
+    NodeRec, WalEntry, WAL_ENTRY_EDGE_CREATE, WAL_ENTRY_NODE_CREATE,
 };
 use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;

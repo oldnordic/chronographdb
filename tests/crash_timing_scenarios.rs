@@ -448,7 +448,7 @@ fn test_scenario_7_crash_after_publish_before_manifest() {
     let (_total_txs, committed, undone) = run_full_recovery(&storage);
 
     // Transaction already committed and visible
-    assert!(committed >= 0, "Should find committed transaction");
+    assert!(committed > 0, "Should find committed transaction");
     assert_eq!(undone, 0, "No transactions should need undo");
 
     // Verify node is visible and correct

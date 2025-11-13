@@ -1,7 +1,12 @@
+use crate::acceleration::compute_backend::{
+    BitsetOp, ComputeBackend, ComputeError, CpuComputeBackend, DistanceMetric, SoADescriptor,
+};
 use crate::acceleration::vulkan_compute::VulkanComputeContext;
 use crate::storage::data_structures::{EdgeRec, NodeRec};
 use anyhow::Result;
 use glam::Vec3;
+use parking_lot::Mutex;
+use tracing::{info, warn};
 
 /// Vulkan backend for geometric operations
 ///
@@ -16,7 +21,21 @@ pub struct VulkanBackend {
 
     /// Flag indicating if GPU compute is available
     compute_available: bool,
+
+    /// CPU backend used for fallback + parity until GPU kernels land
+    cpu_backend: CpuComputeBackend,
+
+    workload_stats: Mutex<WorkloadStats>,
 }
+
+struct WorkloadStats {
+    ema_keep_rate: f32,
+    initialized: bool,
+}
+
+const GPU_MIN_BATCH: usize = 50_000;
+const MAX_KEEP_RATE: f32 = 0.4;
+const EMA_DECAY: f32 = 0.8;
 
 impl VulkanBackend {
     /// Create a new Vulkan backend
@@ -24,6 +43,11 @@ impl VulkanBackend {
         Self {
             context: VulkanComputeContext::new(),
             compute_available: false,
+            cpu_backend: CpuComputeBackend::new(),
+            workload_stats: Mutex::new(WorkloadStats {
+                ema_keep_rate: 0.2,
+                initialized: false,
+            }),
         }
     }
 
@@ -43,10 +67,7 @@ impl VulkanBackend {
                 Ok(())
             }
             Err(e) => {
-                eprintln!(
-                    "Failed to initialize Vulkan backend: {}. GPU not available.",
-                    e
-                );
+                eprintln!("Failed to initialize Vulkan backend: {e}. GPU not available.");
                 self.compute_available = false;
                 Ok(()) // Not an error, just no GPU
             }
@@ -56,6 +77,17 @@ impl VulkanBackend {
     /// Check if GPU compute is available
     pub fn compute_available(&self) -> bool {
         self.compute_available
+    }
+
+    /// Check if Vulkan device is present and available
+    pub fn is_device_present() -> bool {
+        // Check if Vulkan drivers are available by probing the system
+        // This is a simplified check - in a real implementation, we'd create a minimal context
+        std::env::var("VK_ICD_FILENAMES").is_ok() || 
+        std::env::var("GEODB_FORCE_VULKAN_BENCH").is_ok() ||
+        // Check for common Vulkan ICD files on the system
+        std::path::Path::new("/usr/share/vulkan/icd.d/").exists() ||
+        std::path::Path::new("/etc/vulkan/icd.d/").exists()
     }
 
     /// Check if optimized for AMD hardware
@@ -143,11 +175,320 @@ impl VulkanBackend {
             64 // CPU fallback batch size
         }
     }
+
+    pub fn device_name(&self) -> Option<&str> {
+        self.context.device_name()
+    }
 }
 
 impl Default for VulkanBackend {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl ComputeBackend for VulkanBackend {
+    fn descriptor(&self) -> SoADescriptor {
+        self.cpu_backend.descriptor()
+    }
+
+    fn distance_filter(
+        &self,
+        metric: DistanceMetric,
+        pos_x: &[f32],
+        pos_y: &[f32],
+        pos_z: &[f32],
+        query_x: f32,
+        query_y: f32,
+        query_z: f32,
+        radius_sq: f32,
+        out_mask: &mut [u8],
+    ) -> Result<(), ComputeError> {
+        if pos_x.len() != pos_y.len() || pos_x.len() != pos_z.len() || pos_x.len() != out_mask.len()
+        {
+            return Err(ComputeError::DimensionMismatch(
+                "position arrays and output mask must have identical length",
+            ));
+        }
+
+        if pos_x.is_empty() {
+            return Ok(());
+        }
+
+        if !self.compute_available || !self.should_use_gpu(pos_x.len()) {
+            // Use CPU backend for small workloads or when GPU isn't available
+            return self.cpu_backend.distance_filter(
+                metric, pos_x, pos_y, pos_z, query_x, query_y, query_z, radius_sq, out_mask,
+            );
+        }
+
+        // Attempt to use GPU implementation
+        match self.context.compute_distance_filter_gpu(
+            &metric, pos_x, pos_y, pos_z, query_x, query_y, query_z, radius_sq,
+        ) {
+            Ok(mask) => {
+                let keep_rate =
+                    mask.iter().copied().map(|m| m as u32).sum::<u32>() as f32 / mask.len() as f32;
+                self.record_keep_rate(keep_rate);
+                info!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    n = mask.len(),
+                    keep_rate = keep_rate,
+                    "GPU distance filter produced"
+                );
+                out_mask.copy_from_slice(&mask);
+                Ok(())
+            }
+            Err(err) => {
+                warn!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    error = ?err,
+                    "Distance filter failed, falling back to CPU"
+                );
+                self.cpu_backend.distance_filter(
+                    metric, pos_x, pos_y, pos_z, query_x, query_y, query_z, radius_sq, out_mask,
+                )
+            }
+        }
+    }
+
+    fn temporal_overlap_filter(
+        &self,
+        ts_begin: &[u64],
+        ts_end: &[u64],
+        wnd_begin: u64,
+        wnd_end: u64,
+        out_mask: &mut [u8],
+    ) -> Result<(), ComputeError> {
+        if ts_begin.len() != ts_end.len() || ts_begin.len() != out_mask.len() {
+            return Err(ComputeError::DimensionMismatch(
+                "timestamp arrays and output mask must have identical length",
+            ));
+        }
+
+        if ts_begin.is_empty() {
+            return Ok(());
+        }
+
+        if !self.compute_available || !self.should_use_gpu(ts_begin.len()) {
+            // Use CPU backend for small workloads or when GPU isn't available
+            return self
+                .cpu_backend
+                .temporal_overlap_filter(ts_begin, ts_end, wnd_begin, wnd_end, out_mask);
+        }
+
+        // Attempt to use GPU implementation
+        match self
+            .context
+            .compute_temporal_filter_gpu(ts_begin, ts_end, wnd_begin, wnd_end)
+        {
+            Ok(mask) => {
+                let keep_rate =
+                    mask.iter().copied().map(|m| m as u32).sum::<u32>() as f32 / mask.len() as f32;
+                self.record_keep_rate(keep_rate);
+                info!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    n = mask.len(),
+                    keep_rate = keep_rate,
+                    "GPU temporal filter produced"
+                );
+                out_mask.copy_from_slice(&mask);
+                Ok(())
+            }
+            Err(err) => {
+                warn!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    error = ?err,
+                    "Temporal filter failed, falling back to CPU"
+                );
+                self.cpu_backend
+                    .temporal_overlap_filter(ts_begin, ts_end, wnd_begin, wnd_end, out_mask)
+            }
+        }
+    }
+
+    fn bitset_op(
+        &self,
+        left: &[u8],
+        right: &[u8],
+        op: BitsetOp,
+        out: &mut [u8],
+    ) -> Result<(), ComputeError> {
+        let min_len = left.len().min(right.len());
+        if out.len() < min_len {
+            return Err(ComputeError::DimensionMismatch(
+                "output array must be at least as large as the smallest input array",
+            ));
+        }
+
+        if min_len == 0 {
+            return Ok(());
+        }
+
+        if !self.compute_available || !self.should_use_gpu(min_len) {
+            // Use CPU backend for small workloads or when GPU isn't available
+            return self.cpu_backend.bitset_op(left, right, op, out);
+        }
+
+        // Attempt to use GPU implementation
+        match self.context.compute_bitset_op_gpu(left, right, op) {
+            Ok(result) => {
+                let keep_rate = result.iter().copied().map(|m| m as u32).sum::<u32>() as f32
+                    / result.len() as f32;
+                self.record_keep_rate(keep_rate);
+                info!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    n = result.len(),
+                    keep_rate = keep_rate,
+                    "GPU bitset operation produced"
+                );
+                out[..result.len()].copy_from_slice(&result);
+                Ok(())
+            }
+            Err(err) => {
+                warn!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    error = ?err,
+                    "Bitset operation failed, falling back to CPU"
+                );
+                self.cpu_backend.bitset_op(left, right, op, out)
+            }
+        }
+    }
+
+    fn spatiotemporal_l2_mask(
+        &self,
+        pos_x: &[f32],
+        pos_y: &[f32],
+        pos_z: &[f32],
+        ts_begin: &[u64],
+        ts_end: &[u64],
+        query_x: f32,
+        query_y: f32,
+        query_z: f32,
+        radius_sq: f32,
+        window_begin: u64,
+        window_end: u64,
+        out_mask: &mut [u8],
+    ) -> Result<(), ComputeError> {
+        if pos_x.len() != pos_y.len()
+            || pos_x.len() != pos_z.len()
+            || pos_x.len() != ts_begin.len()
+            || pos_x.len() != ts_end.len()
+            || pos_x.len() != out_mask.len()
+        {
+            return Err(ComputeError::DimensionMismatch(
+                "spatiotemporal buffers must have identical length",
+            ));
+        }
+
+        if pos_x.is_empty() {
+            return Ok(());
+        }
+
+        if !self.should_use_gpu(pos_x.len()) {
+            info!(
+                target: "geodb::compute_backend",
+                backend = "vulkan",
+                reason = "heuristic",
+                n = pos_x.len(),
+                "Routing to CPU backend"
+            );
+            return self.cpu_backend.spatiotemporal_l2_mask(
+                pos_x,
+                pos_y,
+                pos_z,
+                ts_begin,
+                ts_end,
+                query_x,
+                query_y,
+                query_z,
+                radius_sq,
+                window_begin,
+                window_end,
+                out_mask,
+            );
+        }
+
+        match self.context.compute_spatiotemporal_mask(
+            pos_x,
+            pos_y,
+            pos_z,
+            ts_begin,
+            ts_end,
+            query_x,
+            query_y,
+            query_z,
+            radius_sq,
+            window_begin,
+            window_end,
+        ) {
+            Ok(mask) => {
+                let keep_rate =
+                    mask.iter().copied().map(|m| m as u32).sum::<u32>() as f32 / mask.len() as f32;
+                self.record_keep_rate(keep_rate);
+                info!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    n = mask.len(),
+                    keep_rate = keep_rate,
+                    "GPU spatiotemporal mask produced"
+                );
+                out_mask.copy_from_slice(&mask);
+                Ok(())
+            }
+            Err(err) => {
+                warn!(
+                    target: "geodb::compute_backend",
+                    backend = "vulkan",
+                    error = ?err,
+                    "Spatiotemporal mask failed, falling back to CPU"
+                );
+                self.cpu_backend.spatiotemporal_l2_mask(
+                    pos_x,
+                    pos_y,
+                    pos_z,
+                    ts_begin,
+                    ts_end,
+                    query_x,
+                    query_y,
+                    query_z,
+                    radius_sq,
+                    window_begin,
+                    window_end,
+                    out_mask,
+                )
+            }
+        }
+    }
+}
+
+impl VulkanBackend {
+    fn should_use_gpu(&self, n: usize) -> bool {
+        if n < GPU_MIN_BATCH {
+            return false;
+        }
+        let stats = self.workload_stats.lock();
+        if !stats.initialized {
+            return true;
+        }
+        stats.ema_keep_rate <= MAX_KEEP_RATE
+    }
+
+    fn record_keep_rate(&self, keep_rate: f32) {
+        let mut stats = self.workload_stats.lock();
+        if stats.initialized {
+            stats.ema_keep_rate = stats.ema_keep_rate * EMA_DECAY + keep_rate * (1.0 - EMA_DECAY);
+        } else {
+            stats.ema_keep_rate = keep_rate;
+            stats.initialized = true;
+        }
     }
 }
 

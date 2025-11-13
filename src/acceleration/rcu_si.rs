@@ -411,7 +411,7 @@ impl GenerationManager {
         let mut uncommitted = self.uncommitted_gens.write();
         let gen = uncommitted
             .remove(&tx_id)
-            .ok_or_else(|| anyhow::anyhow!("No uncommitted generation for tx_id {}", tx_id))?;
+            .ok_or_else(|| anyhow::anyhow!("No uncommitted generation for tx_id {tx_id}"))?;
 
         // Mark as committed
         gen.set_visibility(VERSION_COMMITTED);
@@ -687,7 +687,7 @@ impl RcusiMvcc {
 
         let inserted = octree.insert(node_point);
         if !inserted {
-            anyhow::bail!("Failed to insert node {} into octree", node_id);
+            anyhow::bail!("Failed to insert node {node_id} into octree");
         }
 
         // Create new generation with updated octree
@@ -804,7 +804,7 @@ impl SpatialUpdater {
         self.removed_nodes.remove(&node.id);
 
         // Insert into the mutable octree
-        let inserted = self.octree.insert(node.clone());
+        let inserted = self.octree.insert(*node);
 
         if inserted {
             Ok(())
@@ -876,8 +876,7 @@ impl ModeSnapshot for RcuModeSnapshot {
             })
         } else {
             Err(anyhow::anyhow!(
-                "Node {} not found in RCU-SI snapshot",
-                node_id
+                "Node {node_id} not found in RCU-SI snapshot"
             ))
         }
     }

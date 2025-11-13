@@ -147,11 +147,11 @@ impl UserStore {
 
         // Check uniqueness
         if self.username_index.contains_key(username) {
-            anyhow::bail!("Username '{}' already exists", username);
+            anyhow::bail!("Username '{username}' already exists");
         }
 
         if self.email_index.contains_key(email) {
-            anyhow::bail!("Email '{}' already registered", email);
+            anyhow::bail!("Email '{email}' already registered");
         }
 
         // Generate ID
@@ -173,7 +173,7 @@ impl UserStore {
         self.users
             .get(&user_id)
             .cloned()
-            .context(format!("User with ID {} not found", user_id))
+            .context(format!("User with ID {user_id} not found"))
     }
 
     /// Get user by username
@@ -181,7 +181,7 @@ impl UserStore {
         let user_id = self
             .username_index
             .get(username)
-            .context(format!("User '{}' not found", username))?;
+            .context(format!("User '{username}' not found"))?;
 
         self.get_user_by_id(*user_id)
     }
@@ -191,7 +191,7 @@ impl UserStore {
         let user_id = self
             .email_index
             .get(email)
-            .context(format!("User with email '{}' not found", email))?;
+            .context(format!("User with email '{email}' not found"))?;
 
         self.get_user_by_id(*user_id)
     }
@@ -211,7 +211,7 @@ impl UserStore {
         let user = self
             .users
             .get_mut(&user_id)
-            .context(format!("User with ID {} not found", user_id))?;
+            .context(format!("User with ID {user_id} not found"))?;
 
         user.set_status(status);
         Ok(())
@@ -227,7 +227,7 @@ impl UserStore {
         let user = self
             .users
             .get_mut(&user_id)
-            .context(format!("User with ID {} not found", user_id))?;
+            .context(format!("User with ID {user_id} not found"))?;
 
         user.update_last_login();
         Ok(())

@@ -1,0 +1,270 @@
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+use geographdb_prototype::spatial::octree::Octree;
+use geographdb_prototype::storage::data_structures::{NodeRec, BoundingBox};
+use geographdb_prototype::storage::manager::StorageManager;
+use geographdb_prototype::storage::node_store::NodeStore;
+use glam::Vec3;
+
+fn integration_lock() -> std::sync::MutexGuard<'static, ()> {
+    use std::sync::{Mutex, OnceLock};
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+}
+
+#[test]
+fn wal_replay_restores_nodes_after_truncation() -> Result<()> {
+    let _guard = integration_lock();
+
+    let base_path = PathBuf::from("./data/test_wal_replay");
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    let mut storage_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut node_store = NodeStore::new();
+    let mut octree = Octree::new(BoundingBox::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)));
+    node_store.load_existing_octree(&storage_manager, &mut octree)?;
+
+    let mut node = NodeRec {
+        id: 0,
+        morton_code: 0,
+        x: 42.0,
+        y: 84.0,
+        z: 126.0,
+        edge_off: 0,
+        edge_len: 0,
+        flags: 0,
+        begin_ts: 0,
+        end_ts: 0,
+    };
+    let node_id = node_store.append_octree(&mut storage_manager, &mut octree, &mut node)?;
+
+    storage_manager.sync_all()?;
+    drop(storage_manager);
+
+    // Simulate data loss while WAL entries remain
+    let _ = std::fs::remove_file(base_path.join("nodes.dat"));
+
+    let mut recovered_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut recovered_node_store = NodeStore::new();
+    let mut recovered_octree = Octree::new(BoundingBox::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)));
+    recovered_node_store.load_existing_octree(recovered_node_store.load_existing(&recovered_manager, &mut recovered_rtree)?;recovered_manager, recovered_node_store.load_existing(&recovered_manager, &mut recovered_rtree)?;mut recovered_octree)?;
+
+    let recovered = recovered_node_store.read_by_id(&recovered_manager, node_id)?;
+    assert_eq!(recovered.x, 42.0);
+    assert_eq!(recovered.y, 84.0);
+    assert_eq!(recovered.z, 126.0);
+    assert_eq!(recovered.flags & geographdb_prototype::storage::data_structures::NODE_FLAG_TOMBSTONE, 0);
+
+    recovered_manager.sync_all()?;
+    drop(recovered_manager);
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    Ok(())
+}
+
+use geographdb_prototype::storage::data_structures::EdgeRec;
+use geographdb_prototype::storage::edge_store::EdgeStore;
+
+#[test]
+fn wal_replay_restores_edges_after_crash_during_edge_creation() -> Result<()> {
+    let _guard = integration_lock();
+
+    let base_path = PathBuf::from("./data/test_wal_replay_crash_edge_create");
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    // --- Simulate crash during edge creation ---
+    let mut storage_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut node_store = NodeStore::new();
+    let mut edge_store = EdgeStore::new();
+    let mut rtree = RTree::bulk_load(vec![]);
+    node_store.load_existing(&storage_manager, &mut rtree)?;
+
+    // Append a node
+    let mut node = NodeRec {
+        id: 0,
+        morton_code: 0,
+        x: 10.0,
+        y: 20.0,
+        z: 30.0,
+        edge_off: 0,
+        edge_len: 0,
+        flags: 0,
+        begin_ts: 0,
+        end_ts: 0,
+    };
+    let node_id = node_store.append(&mut storage_manager, &mut rtree, &mut node)?;
+
+    // Append an edge
+    let dst_node_id = 1;
+    let edge_weight = 0.5;
+    edge_store.append(&mut storage_manager, node_id, dst_node_id, edge_weight)?;
+
+    // DO NOT call storage_manager.sync_all() to simulate an unclean shutdown
+    // Drop the manager to simulate crash (no clean shutdown)
+    drop(storage_manager);
+
+    // Optionally, delete nodes.dat and edges.csr to force full WAL replay
+    let _ = std::fs::remove_file(base_path.join("nodes.dat"));
+    let _ = std::fs::remove_file(base_path.join("edges.csr"));
+
+    // --- Recover from crash ---
+    let mut recovered_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut recovered_node_store = NodeStore::new();
+    let mut recovered_edge_store = EdgeStore::new();
+    let mut recovered_rtree = RTree::bulk_load(vec![]);
+    recovered_node_store.load_existing(&recovered_manager, &mut recovered_rtree)?;
+
+    // Verify the node is recovered
+    let recovered_node = recovered_node_store.read_by_id(&recovered_manager, node_id)?;
+    assert_eq!(recovered_node.x, 10.0);
+    assert_eq!(recovered_node.y, 20.0);
+    assert_eq!(recovered_node.z, 30.0);
+    assert_eq!(recovered_node.flags & geographdb_prototype::storage::data_structures::NODE_FLAG_TOMBSTONE, 0);
+
+    // Verify the edge is recovered
+    let recovered_edges = recovered_edge_store.read_adjacency(&recovered_manager, &recovered_node)?;
+    assert_eq!(recovered_edges.len(), 1);
+    assert_eq!(recovered_edges[0].dst, dst_node_id);
+    assert_eq!(recovered_edges[0].w, edge_weight);
+    assert_eq!(recovered_edges[0].flags & geographdb_prototype::storage::data_structures::EDGE_FLAG_TOMBSTONE, 0);
+
+    recovered_manager.sync_all()?;
+    drop(recovered_manager);
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    Ok(())
+}
+
+#[test]
+fn wal_replay_restores_after_crash_during_compaction() -> Result<()> {
+    let _guard = integration_lock();
+
+    let base_path = PathBuf::from("./data/test_wal_replay_crash_compaction");
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    // --- Simulate operations before crash ---
+    let mut storage_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut node_store = NodeStore::new();
+    let mut edge_store = EdgeStore::new();
+    let mut rtree = RTree::bulk_load(vec![]);
+    node_store.load_existing(&storage_manager, &mut rtree)?;
+
+    // Append some nodes
+    let mut node1 = NodeRec {
+        id: 0,
+        morton_code: 0,
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+        edge_off: 0,
+        edge_len: 0,
+        flags: 0,
+        begin_ts: 0,
+        end_ts: 0,
+    };
+    let node1_id = node_store.append(&mut storage_manager, &mut rtree, &mut node1)?;
+
+    let mut node2 = NodeRec {
+        id: 0,
+        morton_code: 0,
+        x: 2.0,
+        y: 2.0,
+        z: 2.0,
+        edge_off: 0,
+        edge_len: 0,
+        flags: 0,
+        begin_ts: 0,
+        end_ts: 0,
+    };
+    let node2_id = node_store.append(&mut storage_manager, &mut rtree, &mut node2)?;
+
+    // Append an edge
+    edge_store.append(&mut storage_manager, node1_id, node2_id, 1.0)?;
+
+    // Tombstone the edge
+    storage_manager.tombstone_edge(node1_id, node2_id)?;
+
+    // --- Simulate crash during compaction ---
+    // Call compact, but do not sync_all afterwards, and drop the manager
+    storage_manager.compact()?;
+    drop(storage_manager);
+
+    // --- Recover from crash ---
+    let mut recovered_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut recovered_node_store = NodeStore::new();
+    let mut recovered_edge_store = EdgeStore::new();
+    let mut recovered_rtree = RTree::bulk_load(vec![]);
+    recovered_node_store.load_existing(&recovered_manager, &mut recovered_rtree)?;
+
+    // Verify node1 is still present and its edge_len is 0
+    let recovered_node1 = recovered_node_store.read_by_id(&recovered_manager, node1_id)?;
+    assert_eq!(recovered_node1.x, 1.0);
+    assert_eq!(recovered_node1.flags & geographdb_prototype::storage::data_structures::NODE_FLAG_TOMBSTONE, 0);
+    assert_eq!(recovered_node1.edge_len, 0); // Edge to node2 should be gone
+
+    // Verify node2 is still present
+    let recovered_node2 = recovered_node_store.read_by_id(&recovered_manager, node2_id)?;
+    assert_eq!(recovered_node2.x, 2.0);
+    assert_eq!(recovered_node2.flags & geographdb_prototype::storage::data_structures::NODE_FLAG_TOMBSTONE, 0);
+
+    recovered_manager.sync_all()?;
+    drop(recovered_manager);
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    Ok(())
+}
+
+#[test]
+fn wal_replay_restores_nodes_after_crash_during_node_creation() -> Result<()> {
+    let _guard = integration_lock();
+
+    let base_path = PathBuf::from("./data/test_wal_replay_crash_node_create");
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    // --- Simulate crash during node creation ---
+    let mut storage_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut node_store = NodeStore::new();
+    let mut rtree = RTree::bulk_load(vec![]);
+    node_store.load_existing(&storage_manager, &mut rtree)?;
+
+    let mut node = NodeRec {
+        id: 0,
+        morton_code: 0,
+        x: 1.0,
+        y: 2.0,
+        z: 3.0,
+        edge_off: 0,
+        edge_len: 0,
+        flags: 0,
+        begin_ts: 0,
+        end_ts: 0,
+    };
+    let node_id = node_store.append(&mut storage_manager, &mut rtree, &mut node)?;
+
+    // DO NOT call storage_manager.sync_all() to simulate an unclean shutdown
+    // Drop the manager to simulate crash (no clean shutdown)
+    drop(storage_manager);
+
+    // Optionally, delete nodes.dat to force full WAL replay
+    let _ = std::fs::remove_file(base_path.join("nodes.dat"));
+
+    // --- Recover from crash ---
+    let mut recovered_manager = StorageManager::open(&base_path, 4096, 4096, 4096, 4096)?;
+    let mut recovered_node_store = NodeStore::new();
+    let mut recovered_rtree = RTree::bulk_load(vec![]);
+    recovered_node_store.load_existing(&recovered_manager, &mut recovered_rtree)?;
+
+    let recovered = recovered_node_store.read_by_id(&recovered_manager, node_id)?;
+    assert_eq!(recovered.x, 1.0);
+    assert_eq!(recovered.y, 2.0);
+    assert_eq!(recovered.z, 3.0);
+    assert_eq!(recovered.flags & geographdb_prototype::storage::data_structures::NODE_FLAG_TOMBSTONE, 0);
+
+    recovered_manager.sync_all()?;
+    drop(recovered_manager);
+    let _ = std::fs::remove_dir_all(&base_path);
+
+    Ok(())
+}

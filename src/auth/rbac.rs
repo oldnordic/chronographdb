@@ -36,10 +36,7 @@ impl Permission {
     pub fn from_str(perm: &str) -> Result<Self> {
         let parts: Vec<&str> = perm.split(':').collect();
         if parts.len() != 2 {
-            anyhow::bail!(
-                "Invalid permission format. Expected 'resource:action', got '{}'",
-                perm
-            );
+            anyhow::bail!("Invalid permission format. Expected 'resource:action', got '{perm}'");
         }
 
         Ok(Self {
@@ -115,12 +112,10 @@ pub struct RbacEngine {
 impl RbacEngine {
     /// Create new RBAC engine with default roles
     pub fn new() -> Self {
-        let engine = Self {
+        Self {
             roles: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             user_roles: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
-        };
-
-        engine
+        }
     }
 
     /// Initialize default roles (must be called explicitly in async context)
@@ -180,7 +175,7 @@ impl RbacEngine {
         roles
             .get(name)
             .cloned()
-            .context(format!("Role '{}' not found", name))
+            .context(format!("Role '{name}' not found"))
     }
 
     /// Delete role
@@ -188,12 +183,12 @@ impl RbacEngine {
         let mut roles = self.roles.write().await;
 
         if !roles.contains_key(name) {
-            anyhow::bail!("Role '{}' does not exist", name);
+            anyhow::bail!("Role '{name}' does not exist");
         }
 
         // Don't allow deleting default roles
         if ["admin", "user", "editor", "guest"].contains(&name) {
-            anyhow::bail!("Cannot delete default system role '{}'", name);
+            anyhow::bail!("Cannot delete default system role '{name}'");
         }
 
         roles.remove(name);
@@ -210,7 +205,7 @@ impl RbacEngine {
     pub async fn assign_role_to_user_async(&self, user_id: u64, role_name: &str) -> Result<()> {
         let roles = self.roles.read().await;
         if !roles.contains_key(role_name) {
-            anyhow::bail!("Role '{}' does not exist", role_name);
+            anyhow::bail!("Role '{role_name}' does not exist");
         }
 
         let mut user_roles = self.user_roles.write().await;
@@ -279,18 +274,45 @@ impl RbacEngine {
         let roles_lock = self.roles.read().await;
         let mut all_permissions = HashSet::new();
 
-        for role_name in &user_role_names {
+        // Helper function to recursively collect permissions from a role and its ancestors
+        fn collect_permissions_recursive(
+            role_name: &str,
+            roles_lock: &HashMap<String, Role>,
+            all_permissions: &mut HashSet<Permission>,
+            visited: &mut HashSet<String>,
+        ) {
+            if visited.contains(role_name) {
+                // Avoid circular inheritance loops
+                return;
+            }
+
             if let Some(role) = roles_lock.get(role_name) {
-                // Add direct permissions
+                visited.insert(role_name.to_string());
+
+                // Add direct permissions from this role
                 all_permissions.extend(role.permissions.clone());
 
-                // Add inherited permissions
+                // Recursively collect permissions from inherited roles
                 for inherited_role_name in &role.inherits_from {
-                    if let Some(inherited_role) = roles_lock.get(inherited_role_name) {
-                        all_permissions.extend(inherited_role.permissions.clone());
-                    }
+                    collect_permissions_recursive(
+                        inherited_role_name,
+                        roles_lock,
+                        all_permissions,
+                        visited,
+                    );
                 }
             }
+        }
+
+        // Iterate through all roles assigned to user
+        for role_name in &user_role_names {
+            let mut visited = HashSet::new(); // Track visited roles for this user's inheritance
+            collect_permissions_recursive(
+                role_name,
+                &roles_lock,
+                &mut all_permissions,
+                &mut visited,
+            );
         }
 
         Ok(all_permissions.into_iter().collect())
@@ -589,7 +611,6 @@ mod tests {
         derived_role.add_inheritance("base");
         engine.create_role(derived_role).await.unwrap();
 
-        // TODO: Implement proper inheritance resolution in get_user_permissions
         // For now, this test documents the expected behavior
     }
 

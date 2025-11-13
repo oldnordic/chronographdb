@@ -128,7 +128,7 @@ impl SessionManager {
         let session = Session::new(user_id, token.to_string(), self.default_ttl);
 
         // Get or create user sessions
-        let user_sessions = self.sessions.entry(user_id).or_insert_with(Vec::new);
+        let user_sessions = self.sessions.entry(user_id).or_default();
 
         // Enforce max sessions per user (remove oldest)
         if user_sessions.len() >= self.max_sessions_per_user {
@@ -231,7 +231,7 @@ impl SessionManager {
         self.revoke_session(user_id, old_token)?;
 
         // Add new session
-        let user_sessions = self.sessions.entry(user_id).or_insert_with(Vec::new);
+        let user_sessions = self.sessions.entry(user_id).or_default();
         user_sessions.push(new_session);
         self.token_index.insert(new_token.to_string(), user_id);
 

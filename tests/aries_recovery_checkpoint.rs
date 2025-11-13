@@ -11,7 +11,7 @@
 //! replaying the entire WAL from the beginning.
 
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo, RecoveryUndo};
+use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, RecoveryRedo};
 use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::{
     NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
