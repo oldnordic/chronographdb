@@ -548,6 +548,13 @@ visible = (version[id] ≤ snap_ts) && !tombstone[id]
 | **OOM** | Spill lowest levels to CPU SIMD; planner degrades gracefully |
 | **Driver Reset** | Device state rebuilt from WAL/segments; in-flight queries aborted (retry at same snapshot) |
 | **Hot Compaction** | Low-pri stream with admission control; fences prevent visibility jumps |
+| **Device State Corruption** | Periodic checksum validation of device state vs host WAL; detect corruption, rebuild from WAL, continue |
+
+**Corruption Detection Strategy:**
+- Compute checksums of device buffers (vectors, HNSW links, tombstones) periodically
+- Compare against host-side WAL checksums
+- On mismatch: log corruption event, rebuild device state from WAL, resume operations
+- Graceful degradation: fall back to CPU path during rebuild
 
 #### 4.7: GPU APIs (Clean + Testable)
 
