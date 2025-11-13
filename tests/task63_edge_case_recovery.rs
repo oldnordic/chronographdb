@@ -21,7 +21,7 @@ fn test_empty_transaction_recovery() {
 
     // Phase 1: Create empty transaction (BEGIN→COMMIT with no operations)
     {
-        let mut store = build_store().expect("Failed to build store");
+        let store = build_store().expect("Failed to build store");
 
         // Simulate transaction manager creating empty transaction
         // In real usage, this would be:

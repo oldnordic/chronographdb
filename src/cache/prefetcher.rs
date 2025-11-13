@@ -268,7 +268,9 @@ mod tests {
         assert_eq!(counter.total_access_count(), 3);
 
         // Set current window to the last epoch (2)
-        counter.current_window.store(2, std::sync::atomic::Ordering::Relaxed);
+        counter
+            .current_window
+            .store(2, std::sync::atomic::Ordering::Relaxed);
 
         // Check recent access count (should get epochs 2, 1, 0)
         assert_eq!(counter.recent_access_count(3), 3);

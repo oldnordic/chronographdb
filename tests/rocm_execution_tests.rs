@@ -73,7 +73,9 @@ mod rocm_tests {
         println!("✓ Allocated {} bytes on GPU", size);
 
         // Free it
-        backend.free_device(ptr)?;
+        unsafe {
+            backend.free_device(ptr)?;
+        }
         println!("✓ Freed GPU memory");
 
         Ok(())
@@ -97,16 +99,19 @@ mod rocm_tests {
         let device_ptr = backend.alloc_device(size)?;
 
         // Copy to GPU
-        let data_bytes =
-            unsafe { std::slice::from_raw_parts(test_data.as_ptr() as *const u8, size) };
-        backend.copy_to_device(data_bytes, device_ptr)?;
+        unsafe {
+            let data_bytes = std::slice::from_raw_parts(test_data.as_ptr() as *const u8, size);
+            backend.copy_to_device(data_bytes, device_ptr)?;
+        }
         println!("✓ Copied {} bytes to GPU", size);
 
         // Copy back from GPU
         let mut result_data = vec![0.0_f32; test_data.len()];
-        let result_bytes =
-            unsafe { std::slice::from_raw_parts_mut(result_data.as_mut_ptr() as *mut u8, size) };
-        backend.copy_from_device(device_ptr, result_bytes)?;
+        unsafe {
+            let result_bytes =
+                std::slice::from_raw_parts_mut(result_data.as_mut_ptr() as *mut u8, size);
+            backend.copy_from_device(device_ptr, result_bytes)?;
+        }
         println!("✓ Copied {} bytes from GPU", size);
 
         // Verify data is unchanged
@@ -115,7 +120,9 @@ mod rocm_tests {
         }
 
         // Cleanup
-        backend.free_device(device_ptr)?;
+        unsafe {
+            backend.free_device(device_ptr)?;
+        }
 
         Ok(())
     }
@@ -156,7 +163,7 @@ mod rocm_tests {
         println!("  L2 Cache: {} KB", hints.l2_cache_size_kb);
 
         assert!(hints.compute_units > 0);
-        assert_eq!(hints.wavefront_size, 64); // RDNA standard
+        assert!(hints.wavefront_size == 32 || hints.wavefront_size == 64); // RDNA3=32, older=64
     }
 }
 

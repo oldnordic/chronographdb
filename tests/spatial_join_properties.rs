@@ -14,7 +14,7 @@ use geographdb_prototype::spatial::octree::BoundingBox;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_COMMITTED};
 use geographdb_prototype::{build_store, Store};
 use glam::Vec3;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Helper: Create test store with nodes at known positions and timestamps
 fn create_test_store_with_spatial_data() -> anyhow::Result<Store> {
@@ -86,7 +86,7 @@ fn test_distance_join_symmetry() -> anyhow::Result<()> {
 
     // Symmetry: Results should be equivalent (ignoring order and left/right swap)
     // Convert to sets of (id_pair, distance) for comparison
-    let mut pairs_a: HashSet<(u64, u64, u32)> = results_a_join_b
+    let pairs_a: HashSet<(u64, u64, u32)> = results_a_join_b
         .iter()
         .map(|r| {
             let dist_bits = r.distance.unwrap().to_bits();
@@ -94,7 +94,7 @@ fn test_distance_join_symmetry() -> anyhow::Result<()> {
         })
         .collect();
 
-    let mut pairs_b: HashSet<(u64, u64, u32)> = results_b_join_a
+    let pairs_b: HashSet<(u64, u64, u32)> = results_b_join_a
         .iter()
         .map(|r| {
             // Swap left/right for comparison

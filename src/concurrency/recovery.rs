@@ -114,7 +114,7 @@ impl RecoveryAnalyzer {
         let checkpoint_lsn = self.storage.get_checkpoint_lsn();
 
         if checkpoint_lsn > 0 {
-            eprintln!("[Recovery] Checkpoint found at LSN {}", checkpoint_lsn);
+            eprintln!("[Recovery] Checkpoint found at LSN {checkpoint_lsn}");
             // Note: Since checkpoint() clears WAL, current WAL entries are all NEW since checkpoint
             // We process all current entries from index 0
         }
@@ -164,10 +164,9 @@ impl RecoveryAnalyzer {
                     // Other entry types (NODE_CREATE, EDGE_CREATE, etc.)
                     // Don't affect transaction state, but verify transaction exists
                     let tx_id = TransactionId(entry.tx_id);
-                    if !transaction_table.contains_key(&tx_id) {
-                        // Orphan entry without BEGIN_TX - treat as Active (defensive)
-                        transaction_table.insert(tx_id, TransactionState::Active);
-                    }
+                    transaction_table
+                        .entry(tx_id)
+                        .or_insert(TransactionState::Active);
                 }
             }
         }
@@ -217,8 +216,7 @@ impl RecoveryAnalyzer {
 
         if actual_checkpoint_lsn != expected_checkpoint_lsn {
             eprintln!(
-                "[Recovery] Warning: Expected checkpoint LSN {} but found {}",
-                expected_checkpoint_lsn, actual_checkpoint_lsn
+                "[Recovery] Warning: Expected checkpoint LSN {expected_checkpoint_lsn} but found {actual_checkpoint_lsn}"
             );
         }
 
@@ -338,8 +336,12 @@ impl RecoveryRedo {
                 WAL_ENTRY_NODE_DELETE => {
                     // Only replay if transaction committed
                     if matches!(tx_state, Some(TransactionState::Committed)) {
-                        // For now, mark as tombstone by setting visibility to 0
-                        // TODO: Implement proper deletion API in StorageManager
+                        // Tombstone the node to mark it as deleted
+                        self.storage
+                            .tombstone_node(entry.node_id)
+                            .with_context(|| {
+                                format!("Failed to tombstone node {} during redo", entry.node_id)
+                            })?;
                         operations_replayed += 1;
                         transactions_redone.insert(tx_id);
                     } else {
@@ -347,10 +349,47 @@ impl RecoveryRedo {
                     }
                 }
 
-                WAL_ENTRY_EDGE_CREATE | WAL_ENTRY_EDGE_DELETE => {
+                WAL_ENTRY_EDGE_CREATE => {
                     // Only replay if transaction committed
                     if matches!(tx_state, Some(TransactionState::Committed)) {
-                        // TODO: Implement edge replay when edge operations are supported
+                        // For edge creation, we need to create the edge record and update the source node
+                        let edge_rec = crate::storage::data_structures::EdgeRec {
+                            dst: entry.edge_dst,
+                            w: entry.edge_w,
+                            flags: 0,
+                            begin_ts: entry.timestamp,
+                            end_ts: u64::MAX,
+                            tx_id: entry.tx_id,
+                            visibility: VERSION_COMMITTED,
+                            _padding: [0; 7],
+                        };
+
+                        // Add the edge to storage
+                        let edge_index = self
+                            .storage
+                            .append_edge_record(&edge_rec)
+                            .with_context(|| format!("Failed to append edge during redo"))?;
+
+                        // Update the source node to point to this edge
+                        self.storage
+                            .register_edge_for_node(entry.node_id, edge_index)
+                            .with_context(|| {
+                                format!("Failed to register edge for node during redo")
+                            })?;
+
+                        operations_replayed += 1;
+                        transactions_redone.insert(tx_id);
+                    } else {
+                        operations_skipped += 1;
+                    }
+                }
+                WAL_ENTRY_EDGE_DELETE => {
+                    // Only replay if transaction committed
+                    if matches!(tx_state, Some(TransactionState::Committed)) {
+                        // Tombstone the edge to mark it as deleted
+                        self.storage
+                            .tombstone_edge(entry.node_id, entry.edge_dst)
+                            .with_context(|| format!("Failed to tombstone edge during redo"))?;
                         operations_replayed += 1;
                         transactions_redone.insert(tx_id);
                     } else {
@@ -443,10 +482,7 @@ impl RecoveryUndo {
                     && entry.entry_type != WAL_ENTRY_COMMIT_TX
                     && entry.entry_type != WAL_ENTRY_ABORT_TX
                 {
-                    tx_operations
-                        .entry(tx_id)
-                        .or_insert_with(Vec::new)
-                        .push((idx, entry));
+                    tx_operations.entry(tx_id).or_default().push((idx, entry));
                 }
             }
         }
@@ -485,14 +521,62 @@ impl RecoveryUndo {
                         }
 
                         WAL_ENTRY_NODE_DELETE => {
-                            // Undo node deletion: restore node
-                            // TODO: Implement when node deletion is fully supported
-                            operations_undone += 1;
+                            // Undo node deletion: restore node by removing tombstone flag
+                            if let Ok(mut node) = self.storage.get_node_record(entry.node_id) {
+                                if node.flags & crate::storage::data_structures::NODE_FLAG_TOMBSTONE
+                                    != 0
+                                {
+                                    // Remove the tombstone flag to restore the node
+                                    node.flags &=
+                                        !crate::storage::data_structures::NODE_FLAG_TOMBSTONE;
+                                    node.visibility = VERSION_COMMITTED;
+                                    node.end_ts = u64::MAX; // Mark as current version
+
+                                    self.storage.write_node_at(&node).with_context(|| {
+                                        format!("Failed to restore node during undo")
+                                    })?;
+
+                                    operations_undone += 1;
+                                }
+                            }
                         }
 
-                        WAL_ENTRY_EDGE_CREATE | WAL_ENTRY_EDGE_DELETE => {
-                            // Undo edge operations
-                            // TODO: Implement when edge operations are fully supported
+                        WAL_ENTRY_EDGE_CREATE => {
+                            // Undo edge creation: tombstone the created edge
+                            self.storage
+                                .tombstone_edge(entry.node_id, entry.edge_dst)
+                                .with_context(|| {
+                                    format!("Failed to undo edge creation during undo")
+                                })?;
+                            operations_undone += 1;
+                        }
+                        WAL_ENTRY_EDGE_DELETE => {
+                            // Undo edge deletion: restore the edge by removing tombstone flag
+                            // First, we need to find the edge and remove the tombstone flag
+                            // This requires iterating through the source node's edges
+                            if let Ok(node) = self.storage.get_node_record(entry.node_id) {
+                                if node.edge_len > 0 {
+                                    let start = node.edge_off as usize;
+                                    let end = start + node.edge_len as usize;
+
+                                    for idx in start..end {
+                                        if let Ok(mut edge) = self.storage.read_edge_raw(idx as u32)
+                                        {
+                                            if edge.dst == entry.edge_dst &&
+                                               edge.flags & crate::storage::data_structures::EDGE_FLAG_TOMBSTONE != 0 {
+                                                // Remove tombstone flag to restore the edge
+                                                edge.flags &= !crate::storage::data_structures::EDGE_FLAG_TOMBSTONE;
+                                                edge.visibility = VERSION_COMMITTED;
+                                                edge.end_ts = u64::MAX; // Mark as current version
+                                                self.storage
+                                                    .write_edge_raw(idx as u32, &edge)
+                                                    .with_context(|| format!("Failed to restore edge during undo"))?;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             operations_undone += 1;
                         }
 

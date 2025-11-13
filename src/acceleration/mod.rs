@@ -20,18 +20,35 @@ use glam::Vec3;
 
 pub mod ad_mvcc;
 pub mod amd_cpu_fallback; // CPU fallback for AMD processors
-pub mod amd_rocm; // Real ROCm implementation (to be implemented)
+pub mod amd_rocm; // Real ROCm implementation
+pub mod compute_backend;
 pub mod compute_context;
 pub mod compute_pipeline;
 pub mod gpu_layout;
+pub mod gpu_safety; // GPU safety guards to prevent system freezes
 pub mod lsts_mvcc;
 pub mod mvcc_coordinator;
 pub mod rcu_si;
+pub mod rocm_backend; // ROCm compute backend with thread-confined worker
+pub mod rocm_kernel_manager; // Kernel manager for standard ROCm libraries
 pub mod scrdt_mvcc;
+#[cfg(feature = "simd-backend")]
+pub mod simd_backend;
+#[cfg(all(feature = "simd-backend", feature = "simd-fused"))]
+pub mod simd_fused;
 pub mod tuple_mvcc;
 pub mod vulkan_backend;
 pub mod vulkan_compute;
 pub mod vulkan_impl;
+
+// Re-export types for external access (benchmarks, tests, etc.)
+pub use compute_backend::{
+    backend_from_env_or_default, BitsetOp, ComputeBackend, ComputeError, DistanceMetric,
+    SoADescriptor,
+};
+#[cfg(feature = "rocm-acceleration")]
+pub use rocm_backend::RocmBackend;
+pub use vulkan_backend::VulkanBackend;
 
 /// Interface for accelerated geometric operations.
 ///
@@ -187,9 +204,7 @@ impl GpuGraphOps for GpuAccelerator {
         for (i, edge) in edges.iter().enumerate() {
             if i < nodes.len() {
                 let src_id = nodes[i].id;
-                adj.entry(src_id)
-                    .or_insert_with(Vec::new)
-                    .push((edge.dst, edge.w));
+                adj.entry(src_id).or_default().push((edge.dst, edge.w));
             }
         }
 
@@ -286,7 +301,7 @@ impl GpuGraphOps for GpuAccelerator {
         for (i, edge) in edges.iter().enumerate() {
             if i < nodes.len() {
                 let src_id = nodes[i].id;
-                adj.entry(src_id).or_insert_with(Vec::new).push(edge.dst);
+                adj.entry(src_id).or_default().push(edge.dst);
             }
         }
 

@@ -16,9 +16,9 @@ use glam::Vec3;
 use std::sync::Arc;
 
 // Visibility constants
-const VERSION_UNCOMMITTED: u8 = 0;
-const VERSION_COMMITTED: u8 = 1;
-const VERSION_ABORTED: u8 = 2;
+const _VERSION_UNCOMMITTED: u8 = 0;
+const _VERSION_COMMITTED: u8 = 1;
+const _VERSION_ABORTED: u8 = 2;
 
 fn setup_rcu_si() -> (Arc<EpochManager>, RcusiMvcc) {
     let epoch_manager = Arc::new(EpochManager::new());
@@ -120,7 +120,7 @@ fn test_publish_makes_generation_visible() {
     // After publish, new generation becomes current
     // This test assumes the uncommitted generation had modifications
     assert!(
-        nodes_after.len() >= 1,
+        !nodes_after.is_empty(),
         "Published generation should be visible"
     );
 }

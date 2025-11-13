@@ -14,9 +14,7 @@ use geographdb_prototype::concurrency::recovery::{
     RecoveryAnalyzer, RecoveryRedo, RecoveryUndo, TransactionState,
 };
 use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
-use geographdb_prototype::storage::data_structures::{
-    NodeRec, VERSION_COMMITTED, VERSION_UNCOMMITTED,
-};
+use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
 use geographdb_prototype::storage::manager::StorageManager;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -384,7 +382,7 @@ fn test_idempotent_recovery_after_fsync_failure() {
     let analyzer = RecoveryAnalyzer::new(Arc::clone(&storage));
     let analysis1 = analyzer.analyze().expect("Analysis should succeed");
     let undo = RecoveryUndo::new(Arc::clone(&storage));
-    let result1 = undo.perform_undo(&analysis1).expect("Undo should succeed");
+    let _result1 = undo.perform_undo(&analysis1).expect("Undo should succeed");
 
     storage.sync_all().expect("Sync should succeed");
 
@@ -426,17 +424,17 @@ fn test_concurrent_transactions_with_fsync_failures() {
 
     // Start multiple transactions concurrently
     let mut tx1 = tx_manager.begin_transaction().expect("Begin Tx1");
-    let tx1_id = tx1.get_transaction_id();
+    let _tx1_id = tx1.get_transaction_id();
     tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
         .expect("Tx1 create");
 
     let mut tx2 = tx_manager.begin_transaction().expect("Begin Tx2");
-    let tx2_id = tx2.get_transaction_id();
+    let _tx2_id = tx2.get_transaction_id();
     tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
         .expect("Tx2 create");
 
     let mut tx3 = tx_manager.begin_transaction().expect("Begin Tx3");
-    let tx3_id = tx3.get_transaction_id();
+    let _tx3_id = tx3.get_transaction_id();
     tx3.create_node(create_test_node(3, 20.0, 30.0, 40.0))
         .expect("Tx3 create");
 

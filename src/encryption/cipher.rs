@@ -32,7 +32,7 @@ impl AesGcmCipher {
         }
 
         let cipher = Aes256Gcm::new_from_slice(&key)
-            .map_err(|e| anyhow::anyhow!("Failed to initialize AES-GCM cipher: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to initialize AES-GCM cipher: {e}"))?;
 
         Ok(Self { cipher })
     }
@@ -48,13 +48,13 @@ impl AesGcmCipher {
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>> {
         // Generate random nonce
         let nonce_bytes = Self::generate_nonce()?;
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = &nonce_bytes.into();
 
         // Encrypt with AEAD
         let ciphertext = self
             .cipher
             .encrypt(nonce, plaintext)
-            .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Encryption failed: {e}"))?;
 
         // Prepend nonce to ciphertext
         let mut result = Vec::with_capacity(NONCE_SIZE + ciphertext.len());
@@ -83,13 +83,14 @@ impl AesGcmCipher {
 
         // Extract nonce and actual ciphertext
         let (nonce_bytes, encrypted_data) = ciphertext.split_at(NONCE_SIZE);
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce = nonce_bytes.try_into()
+            .map_err(|_| anyhow::anyhow!("Invalid nonce size"))?;
 
         // Decrypt and verify authentication tag
         let plaintext = self
             .cipher
             .decrypt(nonce, encrypted_data)
-            .map_err(|e| anyhow::anyhow!("Decryption failed (authentication error): {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Decryption failed (authentication error): {e}"))?;
 
         Ok(plaintext)
     }
@@ -104,7 +105,7 @@ impl AesGcmCipher {
     /// * `aad` - Additional authenticated data (not encrypted, but verified)
     pub fn encrypt_with_aad(&self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
         let nonce_bytes = Self::generate_nonce()?;
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = &nonce_bytes.into();
 
         // Encrypt with AAD
         let ciphertext = self
@@ -116,7 +117,7 @@ impl AesGcmCipher {
                     aad,
                 },
             )
-            .map_err(|e| anyhow::anyhow!("Encryption with AAD failed: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Encryption with AAD failed: {e}"))?;
 
         // Prepend nonce
         let mut result = Vec::with_capacity(NONCE_SIZE + ciphertext.len());
@@ -141,7 +142,8 @@ impl AesGcmCipher {
         }
 
         let (nonce_bytes, encrypted_data) = ciphertext.split_at(NONCE_SIZE);
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce = nonce_bytes.try_into()
+            .map_err(|_| anyhow::anyhow!("Invalid nonce size"))?;
 
         // Decrypt and verify AAD
         let plaintext = self
@@ -154,7 +156,7 @@ impl AesGcmCipher {
                 },
             )
             .map_err(|e| {
-                anyhow::anyhow!("Decryption with AAD failed (authentication error): {}", e)
+                anyhow::anyhow!("Decryption with AAD failed (authentication error): {e}")
             })?;
 
         Ok(plaintext)

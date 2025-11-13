@@ -133,7 +133,7 @@ fn test_rcu_si_k_hop_neighborhood_simulation() {
 
     // Simulate k-hop queries at different spatial scales
     // Note: test nodes are all at z=-90 (see create_test_octree)
-    let centers = vec![
+    let centers = [
         Vec3::new(0.0, 0.0, -90.0),
         Vec3::new(40.0, 40.0, -90.0),
         Vec3::new(-40.0, -40.0, -90.0),
@@ -154,7 +154,7 @@ fn test_rcu_si_k_hop_neighborhood_simulation() {
         );
 
         // Verify spatial pruning is effective
-        assert!(neighbors.len() > 0, "Should find some neighbors");
+        assert!(!neighbors.is_empty(), "Should find some neighbors");
     }
 
     // Thermal tracking should show all queries

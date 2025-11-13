@@ -241,7 +241,7 @@ fn test_extended_futex_stress() {
                 iterations += 1;
                 drop(guard);
 
-                if iterations % 100 == 0 {
+                if iterations.is_multiple_of(100) {
                     thread::yield_now();
                 }
             }

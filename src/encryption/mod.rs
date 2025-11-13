@@ -81,7 +81,7 @@ impl EncryptionManager {
             let key_mgr = self.key_manager.read().await;
             key_mgr
                 .get_key_by_version(key_version)
-                .context(format!("Key version {} not found", key_version))?
+                .context(format!("Key version {key_version} not found"))?
                 .clone()
         };
 

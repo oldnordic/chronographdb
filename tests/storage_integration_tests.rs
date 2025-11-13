@@ -29,8 +29,6 @@ fn wal_replay_restores_nodes_after_truncation() -> Result<()> {
         Vec3::new(-1.0, -1.0, -1.0),
         Vec3::new(1.0, 1.0, 1.0),
     ));
-    node_store.load_existing_octree(&storage_manager, &mut octree)?;
-
     let mut node = NodeRec {
         id: 0,
         morton_code: 0,

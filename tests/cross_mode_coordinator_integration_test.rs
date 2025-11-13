@@ -6,10 +6,9 @@
 
 use anyhow::Result;
 use geographdb_prototype::acceleration::mvcc_coordinator::{
-    GlobalInvariants, ModeSnapshot, MvccCoordinator, MvccMode, MvccModeCoordinator,
-    PlacementPolicy, QueryCharacteristics,
+    ModeSnapshot, MvccCoordinator, MvccMode, MvccModeCoordinator, QueryCharacteristics,
 };
-use geographdb_prototype::concurrency::epoch::{Epoch, EpochManager};
+use geographdb_prototype::concurrency::epoch::Epoch;
 use geographdb_prototype::storage::data_structures::NodeRec;
 use geographdb_prototype::storage::manager::StorageManager;
 use glam::Vec3;
@@ -19,27 +18,18 @@ use std::sync::Mutex;
 
 /// Mock mode coordinator for testing orchestration logic
 struct MockModeCoordinator {
-    mode: MvccMode,
+    _mode: MvccMode,
     next_epoch: Arc<Mutex<u64>>,
     committed_epochs: Arc<Mutex<Vec<Epoch>>>,
     gc_calls: Arc<Mutex<Vec<Epoch>>>,
 }
 
 impl MockModeCoordinator {
-    fn new(mode: MvccMode) -> Self {
-        Self {
-            mode,
-            next_epoch: Arc::new(Mutex::new(1)),
-            committed_epochs: Arc::new(Mutex::new(Vec::new())),
-            gc_calls: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
     /// Create a new mock coordinator with a shared epoch counter
     /// This ensures all mocks use the same epoch sequence, satisfying global monotonicity invariants
     fn new_with_shared_epoch(mode: MvccMode, shared_epoch: Arc<Mutex<u64>>) -> Self {
         Self {
-            mode,
+            _mode: mode,
             next_epoch: shared_epoch,
             committed_epochs: Arc::new(Mutex::new(Vec::new())),
             gc_calls: Arc::new(Mutex::new(Vec::new())),

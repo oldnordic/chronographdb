@@ -1,6 +1,7 @@
 //! Fluent query builder for GeoGraphDB.
 
 use super::types::{Node, QueryResults};
+use crate::engine::TemporalQueryEngine;
 use crate::Store;
 use anyhow::Result;
 use std::sync::Arc;
@@ -101,6 +102,17 @@ impl QueryBuilder {
                     x: point.x,
                     y: point.y,
                     z: point.z,
+                    properties: Default::default(),
+                });
+            }
+        } else if let Some((start_epoch, end_epoch)) = self.temporal_range {
+            let versions = self.store.query_window((start_epoch, end_epoch))?;
+            for version in versions {
+                results.nodes.push(Node {
+                    id: version.id,
+                    x: version.position.x,
+                    y: version.position.y,
+                    z: version.position.z,
                     properties: Default::default(),
                 });
             }

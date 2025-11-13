@@ -67,7 +67,7 @@ fn test_transaction_writes_begin_tx_to_wal() {
     // Read WAL entries from StorageManager
     let entries = storage.read_wal_entries().expect("Should read WAL entries");
 
-    assert!(entries.len() >= 1, "Should have at least BEGIN_TX entry");
+    assert!(!entries.is_empty(), "Should have at least BEGIN_TX entry");
     assert_eq!(
         entries[0].entry_type, WAL_ENTRY_BEGIN_TX,
         "First entry should be BEGIN_TX"

@@ -37,7 +37,7 @@ impl TupleMvcc {
     /// Insert a new node version
     pub fn insert_node(&self, node: NodeRec) -> Result<()> {
         let mut versions = self.node_versions.write();
-        let node_versions = versions.entry(node.id).or_insert_with(Vec::new);
+        let node_versions = versions.entry(node.id).or_default();
         node_versions.push(node);
         Ok(())
     }
@@ -45,7 +45,7 @@ impl TupleMvcc {
     /// Insert a new edge version
     pub fn insert_edge(&self, src: u64, dst: u64, edge: EdgeRec) -> Result<()> {
         let mut versions = self.edge_versions.write();
-        let edge_versions = versions.entry((src, dst)).or_insert_with(Vec::new);
+        let edge_versions = versions.entry((src, dst)).or_default();
         edge_versions.push(edge);
         Ok(())
     }
@@ -57,7 +57,7 @@ impl TupleMvcc {
             .get(&node_id)?
             .iter()
             .filter(|v| v.begin_ts <= epoch.0 && (v.end_ts == u64::MAX || v.end_ts > epoch.0))
-            .last()
+            .next_back()
             .copied()
     }
 
@@ -99,7 +99,7 @@ impl ModeSnapshot for TupleModeSnapshot {
         self.node_snapshot
             .get(&node_id)
             .copied()
-            .ok_or_else(|| anyhow::anyhow!("Node {} not found in Tuple-MVCC snapshot", node_id))
+            .ok_or_else(|| anyhow::anyhow!("Node {node_id} not found in Tuple-MVCC snapshot"))
     }
 
     fn read_edges(&self, node: &NodeRec) -> Result<Vec<EdgeRec>> {
@@ -130,7 +130,7 @@ impl MvccModeCoordinator for TupleMvcc {
                     .filter(|v| {
                         v.begin_ts <= epoch.0 && (v.end_ts == u64::MAX || v.end_ts > epoch.0)
                     })
-                    .last()
+                    .next_back()
                 {
                     snapshot.insert(*node_id, *visible_version);
                 }
@@ -147,7 +147,7 @@ impl MvccModeCoordinator for TupleMvcc {
                     .filter(|e| {
                         e.begin_ts <= epoch.0 && (e.end_ts == u64::MAX || e.end_ts > epoch.0)
                     })
-                    .last()
+                    .next_back()
                 {
                     snapshot.insert((*src, *dst), *visible_version);
                 }

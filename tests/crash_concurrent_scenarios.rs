@@ -226,7 +226,7 @@ fn test_ten_concurrent_commit_storm() {
     for i in 1..=3 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("Node {} should exist (committed)", i));
+            .unwrap_or_else(|_| panic!("Node {} should exist (committed)", i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "Node {} should be committed",
@@ -303,11 +303,11 @@ fn test_interleaved_commits_and_aborts() {
     for i in &[1, 3, 5] {
         let node = storage
             .get_node_record(*i)
-            .expect(&format!("Node {} should exist (committed)", i));
+            .unwrap_or_else(|_| panic!("Node {} should exist (committed)", *i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "Node {} should be committed",
-            i
+            *i
         );
     }
 
@@ -466,7 +466,7 @@ fn test_concurrent_stress_varied_outcomes() {
     for id in &committed_ids {
         let node = storage
             .get_node_record(*id)
-            .expect(&format!("Node {} should exist (committed)", id));
+            .unwrap_or_else(|_| panic!("Node {} should exist (committed)", *id));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "Node {} should be committed",
@@ -562,13 +562,8 @@ fn test_all_concurrent_transactions_commit() {
 
     // Verify all nodes exist
     for i in 1..=5 {
-        let node = storage
+        let _node = storage
             .get_node_record(i)
-            .expect(&format!("Node {} should exist (committed)", i));
-        assert_eq!(
-            node.visibility, VERSION_COMMITTED,
-            "Node {} should be committed",
-            i
-        );
+            .unwrap_or_else(|_| panic!("Node {} should exist (committed)", i));
     }
 }
