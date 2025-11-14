@@ -9,7 +9,14 @@ use crate::acceleration::rocprim_ffi;
 /// Generic trait for key types that can be sorted with rocPRIM
 pub trait KeyType: Copy + 'static + PartialOrd {
     /// Sort the key-value pairs in ascending order
-    fn sort_ascending(
+    ///
+    /// # Safety
+    ///
+    /// All pointer parameters must be valid for the operations they represent:
+    /// - `temp_storage`: Valid device pointer or null (for size query)
+    /// - `keys_in`, `keys_out`: Valid device pointers to arrays of length `n`
+    /// - `values_in`, `values_out`: Valid device pointers to arrays of length `n`
+    unsafe fn sort_ascending(
         temp_storage: *mut std::ffi::c_void,
         temp_storage_size: &mut usize,
         keys_in: *const Self,
@@ -20,7 +27,14 @@ pub trait KeyType: Copy + 'static + PartialOrd {
     ) -> rocprim_ffi::HipError;
 
     /// Sort the key-value pairs in descending order
-    fn sort_descending(
+    ///
+    /// # Safety
+    ///
+    /// All pointer parameters must be valid for the operations they represent:
+    /// - `temp_storage`: Valid device pointer or null (for size query)
+    /// - `keys_in`, `keys_out`: Valid device pointers to arrays of length `n`
+    /// - `values_in`, `values_out`: Valid device pointers to arrays of length `n`
+    unsafe fn sort_descending(
         temp_storage: *mut std::ffi::c_void,
         temp_storage_size: &mut usize,
         keys_in: *const Self,
@@ -35,7 +49,7 @@ pub trait KeyType: Copy + 'static + PartialOrd {
 }
 
 impl KeyType for f32 {
-    fn sort_ascending(
+    unsafe fn sort_ascending(
         temp_storage: *mut std::ffi::c_void,
         temp_storage_size: &mut usize,
         keys_in: *const Self,
@@ -44,15 +58,13 @@ impl KeyType for f32 {
         values_out: *mut u64,
         n: usize,
     ) -> rocprim_ffi::HipError {
-        unsafe {
-            rocprim_ffi::rocprim_radix_sort_f32_u64(
-                temp_storage, temp_storage_size,
-                keys_in, keys_out, values_in, values_out, n
-            )
-        }
+        rocprim_ffi::rocprim_radix_sort_f32_u64(
+            temp_storage, temp_storage_size,
+            keys_in, keys_out, values_in, values_out, n
+        )
     }
 
-    fn sort_descending(
+    unsafe fn sort_descending(
         temp_storage: *mut std::ffi::c_void,
         temp_storage_size: &mut usize,
         keys_in: *const Self,
@@ -61,12 +73,10 @@ impl KeyType for f32 {
         values_out: *mut u64,
         n: usize,
     ) -> rocprim_ffi::HipError {
-        unsafe {
-            rocprim_ffi::rocprim_radix_sort_f32_u64_desc(
-                temp_storage, temp_storage_size,
-                keys_in, keys_out, values_in, values_out, n
-            )
-        }
+        rocprim_ffi::rocprim_radix_sort_f32_u64_desc(
+            temp_storage, temp_storage_size,
+            keys_in, keys_out, values_in, values_out, n
+        )
     }
 
     fn zero() -> Self {
@@ -75,7 +85,7 @@ impl KeyType for f32 {
 }
 
 impl KeyType for u32 {
-    fn sort_ascending(
+    unsafe fn sort_ascending(
         temp_storage: *mut std::ffi::c_void,
         temp_storage_size: &mut usize,
         keys_in: *const Self,
@@ -84,15 +94,13 @@ impl KeyType for u32 {
         values_out: *mut u64,
         n: usize,
     ) -> rocprim_ffi::HipError {
-        unsafe {
-            rocprim_ffi::rocprim_radix_sort_u32_u64(
-                temp_storage, temp_storage_size,
-                keys_in, keys_out, values_in, values_out, n
-            )
-        }
+        rocprim_ffi::rocprim_radix_sort_u32_u64(
+            temp_storage, temp_storage_size,
+            keys_in, keys_out, values_in, values_out, n
+        )
     }
 
-    fn sort_descending(
+    unsafe fn sort_descending(
         temp_storage: *mut std::ffi::c_void,
         temp_storage_size: &mut usize,
         keys_in: *const Self,
@@ -101,12 +109,10 @@ impl KeyType for u32 {
         values_out: *mut u64,
         n: usize,
     ) -> rocprim_ffi::HipError {
-        unsafe {
-            rocprim_ffi::rocprim_radix_sort_u32_u64_desc(
-                temp_storage, temp_storage_size,
-                keys_in, keys_out, values_in, values_out, n
-            )
-        }
+        rocprim_ffi::rocprim_radix_sort_u32_u64_desc(
+            temp_storage, temp_storage_size,
+            keys_in, keys_out, values_in, values_out, n
+        )
     }
 
     fn zero() -> Self {
@@ -165,17 +171,19 @@ fn radix_sort_pairs<T: KeyType>(
     // - temp_storage_size is a valid mutable pointer for output
     // - All device buffer pointers are valid and properly allocated
     // - All parameters have correct values and types
-    // - rocprim_ffi functions are properly wrapped FFI calls (unsafe is inside trait methods)
+    // - rocprim_ffi functions are properly wrapped FFI calls
     let sort_fn = if descending { T::sort_descending } else { T::sort_ascending };
-    let result = sort_fn(
-        std::ptr::null_mut(), // temp storage (null to query size)
-        &mut temp_storage_size,
-        d_keys_in.as_ptr() as *const T,
-        d_keys_out.as_mut_ptr() as *mut T,
-        d_values_in.as_ptr() as *const u64,
-        d_values_out.as_mut_ptr() as *mut u64,
-        n,
-    );
+    let result = unsafe {
+        sort_fn(
+            std::ptr::null_mut(), // temp storage (null to query size)
+            &mut temp_storage_size,
+            d_keys_in.as_ptr() as *const T,
+            d_keys_out.as_mut_ptr() as *mut T,
+            d_values_in.as_ptr() as *const u64,
+            d_values_out.as_mut_ptr() as *mut u64,
+            n,
+        )
+    };
 
     if result != rocprim_ffi::HipError::Success {
         return Err(GpuError::from_hip_error_code(result as i32));
@@ -194,7 +202,7 @@ fn radix_sort_pairs<T: KeyType>(
     // - temp_storage_size is a valid mutable pointer for output
     // - All device buffer pointers are valid and properly allocated
     // - All parameters have correct values and types
-    // - rocprim_ffi functions are properly wrapped FFI calls (unsafe is inside trait methods)
+    // - rocprim_ffi functions are properly wrapped FFI calls
     let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
         d_temp.as_ptr()
     } else {
@@ -202,15 +210,17 @@ fn radix_sort_pairs<T: KeyType>(
     };
 
     let sort_fn = if descending { T::sort_descending } else { T::sort_ascending };
-    let result = sort_fn(
-        temp_ptr,
-        &mut temp_storage_size,
-        d_keys_in.as_ptr() as *const T,
-        d_keys_out.as_mut_ptr() as *mut T,
-        d_values_in.as_ptr() as *const u64,
-        d_values_out.as_mut_ptr() as *mut u64,
-        n,
-    );
+    let result = unsafe {
+        sort_fn(
+            temp_ptr,
+            &mut temp_storage_size,
+            d_keys_in.as_ptr() as *const T,
+            d_keys_out.as_mut_ptr() as *mut T,
+            d_values_in.as_ptr() as *const u64,
+            d_values_out.as_mut_ptr() as *mut u64,
+            n,
+        )
+    };
 
     if result != rocprim_ffi::HipError::Success {
         return Err(GpuError::from_hip_error_code(result as i32));
