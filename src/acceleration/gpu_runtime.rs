@@ -56,6 +56,12 @@ impl KernelArgList {
         let size = std::mem::size_of::<*mut c_void>();
         self.data.resize(start_pos + size, 0);
 
+        // SAFETY:
+        // - &ptr as *const _ is a valid pointer to the device pointer value
+        // - self.data.as_mut_ptr().add(start_pos) is a valid mutable pointer within our buffer
+        // - size is the correct size of a pointer value (std::mem::size_of::<*mut c_void>())
+        // - Memory is properly allocated and there's enough space in the buffer
+        // - The copied data remains valid as long as KernelArgList exists
         unsafe {
             std::ptr::copy_nonoverlapping(
                 &ptr as *const _ as *const u8,
@@ -177,9 +183,9 @@ mod tests {
 
     #[test]
     fn test_kernel_args_device_ptr() {
-        let args = KernelArgs::new()
-            .device_ptr(0x1000 as *mut c_void)
-            .value(42i32);
+        let mut args = KernelArgList::new();
+        args.device_ptr(0x1000 as *mut c_void);
+        args.value(42i32);
         
         let params = args.as_kernel_params();
         assert_eq!(params.len(), 2);
