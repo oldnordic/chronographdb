@@ -53,9 +53,9 @@ impl From<HipError> for crate::acceleration::gpu_error::GpuError {
     }
 }
 
-// Link to the rocprim_wrapper static library
-#[link(name = "rocprim_wrapper", kind = "static")]
-#[link(name = "amdhip64", kind = "dylib")]
+// Link to the rocprim_wrapper static library (only when ROCm is enabled)
+#[cfg_attr(feature = "rocm-acceleration", link(name = "rocprim_wrapper", kind = "static"))]
+#[cfg_attr(feature = "rocm-acceleration", link(name = "amdhip64", kind = "dylib"))]
 extern "C" {
     /// Sort f32 keys with u64 values in ascending order
     pub fn rocprim_radix_sort_f32_u64(

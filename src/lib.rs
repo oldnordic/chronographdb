@@ -851,39 +851,30 @@ impl Store {
         }
 
         // Launch kernel: knn_distances(query, candidates, distances, n)
-        // Note: n is passed as a VALUE parameter, not a device pointer
+        // Use safe KernelArgList abstraction to avoid parameter passing bugs
+        use crate::acceleration::gpu_runtime::KernelArgList;
+
         let block_size = 256u32;
         let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
-
-        let query_ptr = query_gpu as *const c_void;
-        let coords_ptr = coords_gpu as *const c_void;
-        let distances_ptr = distances_gpu as *const c_void;
         let n_param = n as i32;
 
-        let kernel_params = vec![
-            &query_ptr as *const _ as *mut c_void,
-            &coords_ptr as *const _ as *mut c_void,
-            &distances_ptr as *const _ as *mut c_void,
-            &n_param as *const _ as *mut c_void,
-        ];
+        let mut params = KernelArgList::new();
+        params.device_ptr(query_gpu as *mut c_void);
+        params.device_ptr(coords_gpu as *mut c_void);
+        params.device_ptr(distances_gpu as *mut c_void);
+        params.value(n_param);
 
-        eprintln!("DEBUG knn_gpu: About to launch kernel");
-        eprintln!("  n = {}", n);
-        eprintln!("  n_param = {}", n_param);
+        eprintln!("DEBUG knn_gpu: Launching kernel with safe parameter list");
+        eprintln!("  n = {}, grid = {}, block = {}", n, grid_size, block_size);
         eprintln!("  query_gpu = {:?}", query_gpu);
         eprintln!("  coords_gpu = {:?}", coords_gpu);
         eprintln!("  distances_gpu = {:?}", distances_gpu);
-        eprintln!("  grid_size = {}, block_size = {}", grid_size, block_size);
-        eprintln!("  kernel_params[0] = {:?}", kernel_params[0]);
-        eprintln!("  kernel_params[1] = {:?}", kernel_params[1]);
-        eprintln!("  kernel_params[2] = {:?}", kernel_params[2]);
-        eprintln!("  kernel_params[3] = {:?}", kernel_params[3]);
 
         backend.launch_kernel(
             kernel,
             (grid_size, 1, 1),
             (block_size, 1, 1),
-            &kernel_params,
+            &params,
         )?;
         backend.synchronize()?;
 
@@ -1302,23 +1293,22 @@ unsafe fn vfbfs_gpu(
         let frontier_out_ptr = frontier_out_gpu as *const c_void;
         let distances_ptr = distances_gpu as *const c_void;
         let n_param_val = n_param;
-        let current_dist_param = current_distance;
-
-        let kernel_params = vec![
-            &row_offsets_ptr as *const _ as *mut c_void,
-            &col_indices_ptr as *const _ as *mut c_void,
-            &frontier_in_ptr as *const _ as *mut c_void,
-            &frontier_out_ptr as *const _ as *mut c_void,
-            &distances_ptr as *const _ as *mut c_void,
-            &n_param_val as *const _ as *mut c_void,
-            &current_dist_param as *const _ as *mut c_void,
-        ];
+        use crate::acceleration::gpu_runtime::KernelArgList;
+        let mut kernel_args = KernelArgList::new();
+        kernel_args
+            .device_ptr(row_offsets_gpu as *mut c_void)
+            .device_ptr(col_indices_gpu as *mut c_void)
+            .device_ptr(frontier_in_gpu as *mut c_void)
+            .device_ptr(frontier_out_gpu as *mut c_void)
+            .device_ptr(distances_gpu as *mut c_void)
+            .value(n_param as i32)
+            .value(current_distance);
 
         backend.launch_kernel(
             kernel,
             (grid_size, 1, 1),
             (block_size, 1, 1),
-            &kernel_params,
+            &kernel_args,
         )?;
         backend.synchronize()?;
 
@@ -1513,23 +1503,19 @@ unsafe fn compute_distances_gpu(
     let block_size = 256u32;
     let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
 
-    let source_ptr = source_gpu as *const c_void;
-    let coords_ptr = coords_gpu as *const c_void;
-    let distances_ptr = distances_gpu as *const c_void;
-    let n_param = n as i32;
-
-    let kernel_params = vec![
-        &source_ptr as *const _ as *mut c_void,
-        &coords_ptr as *const _ as *mut c_void,
-        &distances_ptr as *const _ as *mut c_void,
-        &n_param as *const _ as *mut c_void,
-    ];
+    use crate::acceleration::gpu_runtime::KernelArgList;
+    let mut kernel_args = KernelArgList::new();
+    kernel_args
+        .device_ptr(source_gpu as *mut c_void)
+        .device_ptr(coords_gpu as *mut c_void)
+        .device_ptr(distances_gpu as *mut c_void)
+        .value(n as i32);
 
     backend.launch_kernel(
         kernel,
         (grid_size, 1, 1),
         (block_size, 1, 1),
-        &kernel_params,
+        &kernel_args,
     )?;
     backend.synchronize()?;
 

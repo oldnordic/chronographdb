@@ -282,6 +282,7 @@ extern "C" {
 
 // Provide dummy implementations when rocm-acceleration feature is not enabled
 #[cfg(not(feature = "rocm-acceleration"))]
+#[allow(non_snake_case)]  // Match HIP C API naming conventions
 mod dummy_hip {
     use super::*;
     use std::ffi::c_void;
@@ -359,10 +360,12 @@ mod dummy_hip {
         999 // dummy error code
     }
 
+    #[allow(non_snake_case)]
     pub unsafe extern "C" fn hipHostFree(_ptr: *mut c_void) -> hipError_t {
         999 // dummy error code
     }
 
+    #[allow(non_snake_case)]
     pub unsafe extern "C" fn hipModuleLoad(_module: *mut hipModule_t, _fname: *const i8) -> hipError_t {
         999 // dummy error code
     }
@@ -436,6 +439,7 @@ extern "C" {
 
 // Provide dummy implementations for hip_attrs functions when rocm-acceleration feature is not enabled
 #[cfg(not(feature = "rocm-acceleration"))]
+#[allow(non_snake_case)]  // Match C API naming conventions
 mod dummy_hip_attrs {
     use super::*;
 
@@ -1341,12 +1345,17 @@ impl AmdRocmBackend {
     /// Launch kernel on GPU
     ///
     /// REAL IMPLEMENTATION - Actually executes kernel on AMD GPU
+    ///
+    /// # Safety
+    ///
+    /// Use `KernelArgList` to build the parameter list safely.
+    /// Direct construction of kernel_params is error-prone and should be avoided.
     pub unsafe fn launch_kernel(
         &self,
         function: hipFunction_t,
         grid_dim: (u32, u32, u32),
         block_dim: (u32, u32, u32),
-        kernel_params: &[*mut c_void],
+        kernel_params: &crate::acceleration::gpu_runtime::KernelArgList,
     ) -> Result<()> {
         #[cfg(not(feature = "rocm-acceleration"))]
         {
@@ -1366,9 +1375,6 @@ impl AmdRocmBackend {
             eprintln!("  block_dim = {:?}", block_dim);
             eprintln!("  stream = {:?}", self.stream);
             eprintln!("  kernel_params.len() = {}", kernel_params.len());
-            for (i, param) in kernel_params.iter().enumerate() {
-                eprintln!("  kernel_params[{}] = {:?}", i, param);
-            }
 
             let status = hipModuleLaunchKernel(
                 function,
@@ -1380,7 +1386,7 @@ impl AmdRocmBackend {
                 block_dim.2,
                 0, // shared memory bytes
                 self.stream,
-                kernel_params.as_ptr() as *mut *mut c_void,
+                kernel_params.as_kernel_params_ptr(),
                 ptr::null_mut(), // extra parameters
             );
 
@@ -1592,18 +1598,17 @@ impl AmdRocmBackend {
             let block_size = 256u32;
             let grid_size = ((data.len() as u32 + block_size - 1) / block_size).max(1);
 
-            // Prepare kernel parameters - pass these by pointer, not by value
-            let mut n_param = data.len() as u32; // Changed to u32 as expected by kernel
-            let kernel_params = [
-                &device_ptr as *const _ as *mut c_void,
-                &mut n_param as *mut u32 as *mut c_void,
-            ];
-
+            // Prepare kernel parameters using safe abstraction
+            use crate::acceleration::gpu_runtime::KernelArgList;
+            let mut kernel_args = KernelArgList::new();
+            kernel_args
+                .device_ptr(device_ptr as *mut c_void)
+                .value(data.len() as u32);
             self.launch_kernel(
                 kernel,
                 (grid_size, 1, 1),
                 (block_size, 1, 1),
-                &kernel_params,
+                &kernel_args,
             )?;
             self.synchronize()?;
 
@@ -1716,29 +1721,21 @@ impl AmdRocmBackend {
             let block_size = 256u32;
             let grid_size = ((num_nodes as u32 + block_size - 1) / block_size).max(1);
 
-            // Prepare kernel parameters - pass these by pointer, not by value
-            let mut n_param = num_nodes as u32; // Changed to u32 as expected by kernel
-            let row_offsets_ptr = row_offsets_gpu as *const c_void;
-            let col_indices_ptr = col_indices_gpu as *const c_void;
-            let frontier_in_ptr = frontier_in_gpu as *const c_void;
-            let frontier_out_ptr = frontier_out_gpu as *const c_void;
-            let n_param_val = n_param;
-            let hop_param = 0i32;
-
-            let kernel_params = [
-                &row_offsets_ptr as *const _ as *mut c_void,
-                &col_indices_ptr as *const _ as *mut c_void,
-                &frontier_in_ptr as *const _ as *mut c_void,
-                &frontier_out_ptr as *const _ as *mut c_void,
-                &n_param_val as *const _ as *mut c_void,
-                &hop_param as *const _ as *mut c_void,
-            ];
-
+            // Prepare kernel parameters using safe abstraction
+            use crate::acceleration::gpu_runtime::KernelArgList;
+            let mut kernel_args = KernelArgList::new();
+            kernel_args
+                .device_ptr(row_offsets_gpu as *mut c_void)
+                .device_ptr(col_indices_gpu as *mut c_void)
+                .device_ptr(frontier_in_gpu as *mut c_void)
+                .device_ptr(frontier_out_gpu as *mut c_void)
+                .value(num_nodes as u32)
+                .value(0i32); // hop_param
             self.launch_kernel(
                 kernel,
                 (grid_size, 1, 1),
                 (block_size, 1, 1),
-                &kernel_params,
+                &kernel_args,
             )?;
             self.synchronize()?;
 
@@ -1855,18 +1852,18 @@ impl AmdRocmBackend {
 
             // Prepare kernel parameters - HIP expects pointers to the arguments
             // Each pointer points to the device pointer value or scalar value
-            let n_param = n as usize; // size_t in kernel signature
-            let mut params: [*mut c_void; 7] = [
-                &pos_x_gpu as *const _ as *mut c_void,
-                &pos_y_gpu as *const _ as *mut c_void,
-                &pos_z_gpu as *const _ as *mut c_void,
-                &query_pos_gpu as *const _ as *mut c_void,
-                &radius_gpu as *const _ as *mut c_void,
-                &result_gpu as *const _ as *mut c_void,
-                &n_param as *const _ as *mut c_void,
-            ];
-
-            self.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &params)?;
+            // Prepare kernel parameters using safe abstraction
+            use crate::acceleration::gpu_runtime::KernelArgList;
+            let mut kernel_args = KernelArgList::new();
+            kernel_args
+                .device_ptr(pos_x_gpu as *mut c_void)
+                .device_ptr(pos_y_gpu as *mut c_void)
+                .device_ptr(pos_z_gpu as *mut c_void)
+                .device_ptr(query_pos_gpu as *mut c_void)
+                .device_ptr(radius_gpu as *mut c_void)
+                .device_ptr(result_gpu as *mut c_void)
+                .value(n as usize); // size_t in kernel signature
+            self.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &kernel_args)?;
             self.synchronize()?;
 
             // Download results (kernel writes uint32_t, we need to convert to u8)
@@ -1976,23 +1973,23 @@ impl AmdRocmBackend {
 
             // Prepare kernel parameters - HIP expects pointers to the arguments
             // Each pointer points to the device pointer value or scalar value
-            let n_param = n as usize; // size_t in kernel signature
-            let mut params: [*mut c_void; 7] = [
-                &pos_x_gpu as *const _ as *mut c_void,
-                &pos_y_gpu as *const _ as *mut c_void,
-                &pos_z_gpu as *const _ as *mut c_void,
-                &query_pos_gpu as *const _ as *mut c_void,
-                &radius_gpu as *const _ as *mut c_void,
-                &result_gpu as *const _ as *mut c_void,
-                &n_param as *const _ as *mut c_void,
-            ];
-
+            // Prepare kernel parameters using safe abstraction
+            use crate::acceleration::gpu_runtime::KernelArgList;
+            let mut kernel_args = KernelArgList::new();
+            kernel_args
+                .device_ptr(pos_x_gpu as *mut c_void)
+                .device_ptr(pos_y_gpu as *mut c_void)
+                .device_ptr(pos_z_gpu as *mut c_void)
+                .device_ptr(query_pos_gpu as *mut c_void)
+                .device_ptr(radius_gpu as *mut c_void)
+                .device_ptr(result_gpu as *mut c_void)
+                .value(n as usize); // size_t in kernel signature
             let kernel_start = if detailed_timing {
                 Some(Instant::now())
             } else {
                 None
             };
-            self.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &params)?;
+            self.launch_kernel(kernel, (grid_size, 1, 1), (block_size, 1, 1), &kernel_args)?;
             self.synchronize()?;
             let kernel_time = kernel_start.map(|s| s.elapsed());
 
@@ -2107,28 +2104,21 @@ impl AmdRocmBackend {
             let block_size = self.device_attrs.warp_size.min(256) as u32;
             let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
 
-            // Prepare kernel parameters
-            let ts_begin_ptr = ts_begin_gpu as *const c_void;
-            let ts_end_ptr = ts_end_gpu as *const c_void;
-            let wnd_begin_ptr = wnd_begin_gpu as *const c_void;
-            let wnd_end_ptr = wnd_end_gpu as *const c_void;
-            let result_ptr = result_gpu as *const c_void;
-            let n_param = n as i32;
-
-            let kernel_params = vec![
-                &ts_begin_ptr as *const _ as *mut c_void,
-                &ts_end_ptr as *const _ as *mut c_void,
-                &wnd_begin_ptr as *const _ as *mut c_void,
-                &wnd_end_ptr as *const _ as *mut c_void,
-                &result_ptr as *const _ as *mut c_void,
-                &n_param as *const _ as *mut c_void,
-            ];
-
+            // Prepare kernel parameters using safe abstraction
+            use crate::acceleration::gpu_runtime::KernelArgList;
+            let mut kernel_args = KernelArgList::new();
+            kernel_args
+                .device_ptr(ts_begin_gpu as *mut c_void)
+                .device_ptr(ts_end_gpu as *mut c_void)
+                .device_ptr(wnd_begin_gpu as *mut c_void)
+                .device_ptr(wnd_end_gpu as *mut c_void)
+                .device_ptr(result_gpu as *mut c_void)
+                .value(n as i32);
             self.launch_kernel(
                 kernel,
                 (grid_size, 1, 1),
                 (block_size, 1, 1),
-                &kernel_params,
+                &kernel_args,
             )?;
             self.synchronize()?;
 
@@ -2207,26 +2197,20 @@ impl AmdRocmBackend {
             let block_size = self.device_attrs.warp_size.min(256) as u32;
             let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
 
-            // Prepare kernel parameters
-            let left_ptr = left_gpu as *const c_void;
-            let right_ptr = right_gpu as *const c_void;
-            let op_ptr = op_gpu as *const c_void;
-            let result_ptr = result_gpu as *const c_void;
-            let n_param = n as i32;
-
-            let kernel_params = vec![
-                &left_ptr as *const _ as *mut c_void,
-                &right_ptr as *const _ as *mut c_void,
-                &op_ptr as *const _ as *mut c_void,
-                &result_ptr as *const _ as *mut c_void,
-                &n_param as *const _ as *mut c_void,
-            ];
-
+            // Prepare kernel parameters using safe abstraction
+            use crate::acceleration::gpu_runtime::KernelArgList;
+            let mut kernel_args = KernelArgList::new();
+            kernel_args
+                .device_ptr(left_gpu as *mut c_void)
+                .device_ptr(right_gpu as *mut c_void)
+                .device_ptr(op_gpu as *mut c_void)
+                .device_ptr(result_gpu as *mut c_void)
+                .value(n as i32);
             self.launch_kernel(
                 kernel,
                 (grid_size, 1, 1),
                 (block_size, 1, 1),
-                &kernel_params,
+                &kernel_args,
             )?;
             self.synchronize()?;
 
@@ -2292,6 +2276,15 @@ impl AmdRocmBackend {
 
         // Use the minimum of the calculated size and the occupancy-optimized size
         grid_size.min(max_grid_size.max(1))
+    }
+
+    /// Get access to the HIP stream for direct operations
+    ///
+    /// This accessor allows for more advanced stream operations when needed.
+    /// The returned stream should only be used with HIP functions and while
+    /// the backend is initialized.
+    pub fn get_stream(&self) -> hipStream_t {
+        self.stream
     }
 }
 

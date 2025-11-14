@@ -24,22 +24,23 @@ pub mod amd_rocm; // Real ROCm implementation
 pub mod compute_backend;
 pub mod compute_context;
 pub mod compute_pipeline;
+pub mod device_buffer;
+pub mod gpu_error;
 pub mod gpu_layout;
+pub mod gpu_runtime; // Safe abstractions for HIP kernel launches
 pub mod gpu_safety; // GPU safety guards to prevent system freezes
 pub mod lsts_mvcc;
 pub mod mvcc_coordinator;
 pub mod rcu_si;
 pub mod rocm_backend; // ROCm compute backend with thread-confined worker
 pub mod rocm_kernel_manager; // Kernel manager for standard ROCm libraries
+pub mod rocprim_ffi;
+pub mod rocprim_safe;
 pub mod scrdt_mvcc;
 #[cfg(feature = "simd-backend")]
 pub mod simd_backend;
 #[cfg(all(feature = "simd-backend", feature = "simd-fused"))]
 pub mod simd_fused;
-pub mod rocprim_ffi;
-pub mod rocprim_safe;
-pub mod device_buffer;
-pub mod gpu_error;
 pub mod tuple_mvcc;
 pub mod vulkan_backend;
 pub mod vulkan_compute;
