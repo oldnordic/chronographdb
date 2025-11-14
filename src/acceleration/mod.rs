@@ -36,6 +36,10 @@ pub mod scrdt_mvcc;
 pub mod simd_backend;
 #[cfg(all(feature = "simd-backend", feature = "simd-fused"))]
 pub mod simd_fused;
+pub mod rocprim_ffi;
+pub mod rocprim_safe;
+pub mod device_buffer;
+pub mod gpu_error;
 pub mod tuple_mvcc;
 pub mod vulkan_backend;
 pub mod vulkan_compute;
@@ -90,6 +94,9 @@ pub trait GpuGraphOps {
 
     /// Accelerated k-NN search using spatial indexing
     fn gpu_knn_search(&self, center: Vec3, k: usize, candidates: &[NodeRec]) -> Result<Vec<u64>>;
+
+    /// GPU-accelerated sorting of key-value pairs (distances and node IDs)
+    fn gpu_sort_pairs(&self, distances: &[f32], node_ids: &[u64], k: usize) -> Result<Vec<u64>>;
 }
 
 /// Accelerator implementation using CPU operations.
@@ -384,6 +391,23 @@ impl GpuGraphOps for GpuAccelerator {
 
         // Take k nearest
         let result: Vec<u64> = distances.iter().take(k).map(|nd| nd.node_id).collect();
+
+        Ok(result)
+    }
+
+    fn gpu_sort_pairs(&self, distances: &[f32], node_ids: &[u64], k: usize) -> Result<Vec<u64>> {
+        // CPU fallback implementation: zip, sort, and take first k
+        let mut pairs: Vec<(f32, u64)> = distances.iter()
+            .zip(node_ids)
+            .map(|(dist, id)| (*dist, *id))
+            .collect();
+
+        pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        let result: Vec<u64> = pairs.into_iter()
+            .take(k)
+            .map(|(_, id)| id)
+            .collect();
 
         Ok(result)
     }

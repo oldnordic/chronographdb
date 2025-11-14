@@ -173,6 +173,9 @@ pub type hipEvent_t = *mut c_void; // Part of HIP API contract
 
 // HIP error constants
 pub const HIP_ERROR_NOT_READY: hipError_t = 600; // hipErrorNotReady
+pub const HIP_ERROR_LAUNCH_FAILED: hipError_t = 719;
+pub const HIP_ERROR_LAUNCH_OUT_OF_RESOURCES: hipError_t = 701;
+pub const HIP_ERROR_LAUNCH_TIMEOUT: hipError_t = 702;
 
 // Opaque types that implement Send and Sync
 #[allow(non_camel_case_types)]
@@ -277,6 +280,138 @@ extern "C" {
     pub fn hipEventSynchronize(event: hipEvent_t) -> hipError_t;
 }
 
+// Provide dummy implementations when rocm-acceleration feature is not enabled
+#[cfg(not(feature = "rocm-acceleration"))]
+mod dummy_hip {
+    use super::*;
+    use std::ffi::c_void;
+
+    // Define dummy functions to make calling code compile
+    pub unsafe extern "C" fn hipInit(_flags: u32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipGetDeviceCount(_count: *mut i32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipSetDevice(_device: i32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipGetDevice(_device: *mut i32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipGetDeviceProperties(_prop: *mut hipDeviceProp_t, _device: i32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipStreamCreate(_stream: *mut hipStream_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipStreamDestroy(_stream: hipStream_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipStreamSynchronize(_stream: hipStream_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMalloc(_ptr: *mut hipDeviceptr_t, _size: usize) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipFree(_ptr: hipDeviceptr_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMemcpy(_dst: *mut c_void, _src: *const c_void, _size: usize, _kind: i32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMemcpyHtoD(_dst: hipDeviceptr_t, _src: *const c_void, _size: usize) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMemcpyDtoH(_dst: *mut c_void, _src: hipDeviceptr_t, _size: usize) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMemcpyAsync(_dst: *mut c_void, _src: *const c_void, _size: usize, _kind: i32, _stream: hipStream_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMemcpyHtoDAsync(_dst: hipDeviceptr_t, _src: *const c_void, _size: usize, _stream: hipStream_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMemcpyDtoHAsync(_dst: *mut c_void, _src: hipDeviceptr_t, _size: usize, _stream: hipStream_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipMemset(_dst: hipDeviceptr_t, _value: i32, _size: usize) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipHostMalloc(_ptr: *mut *mut c_void, _size: usize, _flags: u32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipHostFree(_ptr: *mut c_void) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipModuleLoad(_module: *mut hipModule_t, _fname: *const i8) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipModuleUnload(_module: hipModule_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipModuleGetFunction(_function: *mut hipFunction_t, _module: hipModule_t, _name: *const i8) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipModuleLaunchKernel(_f: hipFunction_t, _grid_dim_x: u32, _grid_dim_y: u32, _grid_dim_z: u32, _block_dim_x: u32, _block_dim_y: u32, _block_dim_z: u32, _shared_mem_bytes: u32, _stream: hipStream_t, _kernel_params: *mut *mut c_void, _extra: *mut *mut c_void) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipGetErrorString(_error: hipError_t) -> *const i8 {
+        std::ptr::null()
+    }
+
+    pub unsafe extern "C" fn hipGetLastError() -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipEventCreate(_event: *mut hipEvent_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipEventDestroy(_event: hipEvent_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipEventRecord(_event: hipEvent_t, _stream: hipStream_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipEventQuery(_event: hipEvent_t) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hipEventSynchronize(_event: hipEvent_t) -> hipError_t {
+        999 // dummy error code
+    }
+}
+
+// Re-export HIP functions so they're available regardless of feature flag
+#[cfg(not(feature = "rocm-acceleration"))]
+pub use dummy_hip::*;
+
 // FFI bindings to our C scalar attribute query functions
 #[cfg(feature = "rocm-acceleration")]
 #[link(name = "hip_attrs", kind = "static")]
@@ -298,6 +433,29 @@ extern "C" {
     /// Get device name string
     pub fn hip_get_device_name(device_id: i32, name: *mut i8, len: usize) -> hipError_t;
 }
+
+// Provide dummy implementations for hip_attrs functions when rocm-acceleration feature is not enabled
+#[cfg(not(feature = "rocm-acceleration"))]
+mod dummy_hip_attrs {
+    use super::*;
+
+    // Define dummy functions to make calling code compile
+    pub unsafe extern "C" fn hip_attrs_get(_device_id: i32, _mp_count: *mut i32, _max_threads_per_block: *mut i32, _warp_size: *mut i32, _clock_rate_khz: *mut i32, _integrated: *mut i32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hip_get_device_count(_count: *mut i32) -> hipError_t {
+        999 // dummy error code
+    }
+
+    pub unsafe extern "C" fn hip_get_device_name(_device_id: i32, _name: *mut i8, _len: usize) -> hipError_t {
+        999 // dummy error code
+    }
+}
+
+// Re-export hip_attrs functions so they're available regardless of feature flag
+#[cfg(not(feature = "rocm-acceleration"))]
+pub use dummy_hip_attrs::*;
 
 // Device attributes structure (simplified, version-stable)
 #[derive(Debug, Clone, Copy)]
@@ -502,10 +660,27 @@ impl AmdRocmBackend {
             let _ = std::io::stderr().flush();
 
             // Set the selected device
+            eprintln!("DEBUG: About to call hipSetDevice({})", self.device_id);
+            let _ = std::io::stderr().flush();
             let status = hipSetDevice(self.device_id);
+            eprintln!("DEBUG: hipSetDevice returned status: {}", status);
+            let _ = std::io::stderr().flush();
+
             if status != HIP_SUCCESS {
                 let error_str = hip_error_to_string(status).unwrap_or_else(|e| e);
                 bail!("hipSetDevice failed: {}", error_str);
+            }
+
+            // Verify device was actually set
+            let mut current_device: i32 = -1;
+            let verify_status = hipGetDevice(&mut current_device);
+            eprintln!("DEBUG: After hipSetDevice, hipGetDevice returned: device={}, status={}",
+                     current_device, verify_status);
+            let _ = std::io::stderr().flush();
+
+            if verify_status == HIP_SUCCESS && current_device != self.device_id {
+                bail!("Device selection failed! Expected device {}, but current device is {}",
+                      self.device_id, current_device);
             }
 
             // Validate device attributes to catch silent failures
@@ -546,7 +721,12 @@ impl AmdRocmBackend {
             let _ = std::io::stderr().flush();
 
             // Create stream for async operations
+            eprintln!("DEBUG: About to create HIP stream");
+            let _ = std::io::stderr().flush();
             let status = hipStreamCreate(&mut self.stream);
+            eprintln!("DEBUG: hipStreamCreate returned status: {}", status);
+            let _ = std::io::stderr().flush();
+
             if status != HIP_SUCCESS {
                 let error_str = hip_error_to_string(status).unwrap_or_else(|e| e);
                 bail!("hipStreamCreate failed: {}", error_str);
@@ -554,12 +734,19 @@ impl AmdRocmBackend {
 
             // Mark as initialized and GPU-ready before loading modules
             // (modules need gpu_ready=true to load)
+            eprintln!("DEBUG: Marking backend as initialized and GPU-ready");
+            let _ = std::io::stderr().flush();
             self.initialized = true;
             self.gpu_ready = true;
 
             // Load modules AFTER device properties have been validated,
             // stream created, and gpu_ready set
+            eprintln!("DEBUG: About to load GPU modules");
+            let _ = std::io::stderr().flush();
             self.load_modules()?;
+
+            eprintln!("DEBUG: initialize() completed successfully");
+            let _ = std::io::stderr().flush();
 
             Ok(())
         }
@@ -780,23 +967,64 @@ impl AmdRocmBackend {
 
         #[cfg(feature = "rocm-acceleration")]
         unsafe {
+            eprintln!("DEBUG: load_module called for: {}", module_path);
+            let _ = std::io::stderr().flush();
+
             if !self.is_gpu_ready() {
                 bail!("ROCm backend not GPU-ready - call initialize() first");
             }
 
+            eprintln!("DEBUG: GPU is ready, proceeding with module load");
+            let _ = std::io::stderr().flush();
+
+            // Verify current device before loading module
+            let mut current_device: i32 = -1;
+            let status = hipGetDevice(&mut current_device);
+            eprintln!("DEBUG: Current device before module load: device={}, status={}",
+                     current_device, status);
+            let _ = std::io::stderr().flush();
+
+            // Force device selection RIGHT before module load
+            eprintln!("DEBUG: Forcing device selection to {} before module load", self.device_id);
+            let _ = std::io::stderr().flush();
+            let status = hipSetDevice(self.device_id);
+            eprintln!("DEBUG: hipSetDevice({}) returned status: {}", self.device_id, status);
+            let _ = std::io::stderr().flush();
+
+            if status != HIP_SUCCESS {
+                let error_str = hip_error_to_string(status).unwrap_or_else(|e| e);
+                bail!("Failed to set device before module load: {}", error_str);
+            }
+
+            // Verify device AGAIN after set
+            let mut verify_device: i32 = -1;
+            let verify_status = hipGetDevice(&mut verify_device);
+            eprintln!("DEBUG: After hipSetDevice, current device: device={}, status={}",
+                     verify_device, verify_status);
+            let _ = std::io::stderr().flush();
+
             // Convert path to CString
+            eprintln!("DEBUG: Converting module path to CString");
+            let _ = std::io::stderr().flush();
             let path_cstr =
                 CString::new(module_path).context("Failed to convert module path to CString")?;
 
             // Load module
+            eprintln!("DEBUG: About to call hipModuleLoad for: {}", module_path);
+            let _ = std::io::stderr().flush();
             let mut module: hipModule_t = ptr::null_mut();
             let status = hipModuleLoad(&mut module, path_cstr.as_ptr());
+            eprintln!("DEBUG: hipModuleLoad returned: status={}, module_ptr={:?}",
+                     status, module);
+            let _ = std::io::stderr().flush();
 
             if status != HIP_SUCCESS {
                 let error_msg = hip_error_to_string(status).unwrap_or_else(|e| e);
                 bail!("hipModuleLoad failed for '{}': {}", module_path, error_msg);
             }
 
+            eprintln!("DEBUG: Module loaded successfully!");
+            let _ = std::io::stderr().flush();
             println!("Loaded GPU module: {}", module_path);
 
             // Cache module
@@ -1132,6 +1360,16 @@ impl AmdRocmBackend {
             }
 
             // Launch kernel
+            eprintln!("DEBUG launch_kernel: About to call hipModuleLaunchKernel");
+            eprintln!("  function = {:?}", function);
+            eprintln!("  grid_dim = {:?}", grid_dim);
+            eprintln!("  block_dim = {:?}", block_dim);
+            eprintln!("  stream = {:?}", self.stream);
+            eprintln!("  kernel_params.len() = {}", kernel_params.len());
+            for (i, param) in kernel_params.iter().enumerate() {
+                eprintln!("  kernel_params[{}] = {:?}", i, param);
+            }
+
             let status = hipModuleLaunchKernel(
                 function,
                 grid_dim.0,
@@ -1145,6 +1383,8 @@ impl AmdRocmBackend {
                 kernel_params.as_ptr() as *mut *mut c_void,
                 ptr::null_mut(), // extra parameters
             );
+
+            eprintln!("DEBUG launch_kernel: hipModuleLaunchKernel returned status = {}", status);
 
             if status != HIP_SUCCESS {
                 let error_msg = hip_error_to_string(status).unwrap_or_else(|e| e);
@@ -1247,7 +1487,7 @@ impl AmdRocmBackend {
             // Record event on stream
             let status = hipEventRecord(event, self.stream);
             if status != HIP_SUCCESS {
-                hipEventDestroy(event).ok(); // Cleanup
+                let _ = hipEventDestroy(event); // Cleanup
                 let error_msg = hip_error_to_string(status).unwrap_or_else(|e| e);
                 bail!("Failed to record event: {}", error_msg);
             }
@@ -1262,13 +1502,13 @@ impl AmdRocmBackend {
 
                 if status == HIP_SUCCESS {
                     // Event completed - all operations done
-                    hipEventDestroy(event).ok();
+                    let _ = hipEventDestroy(event);
                     return Ok(());
                 }
 
                 if status != HIP_ERROR_NOT_READY {
                     // Actual error (not just "not ready")
-                    hipEventDestroy(event).ok();
+                    let _ = hipEventDestroy(event);
                     let error_msg = hip_error_to_string(status)
                         .unwrap_or_else(|_| format!("error code {}", status));
                     bail!("GPU kernel error: {}", error_msg);
@@ -1277,7 +1517,7 @@ impl AmdRocmBackend {
                 // Check timeout
                 let elapsed = start.elapsed();
                 if elapsed >= timeout {
-                    hipEventDestroy(event).ok();
+                    let _ = hipEventDestroy(event);
                     warn!(
                         "GPU operation timeout after {:?} - falling back to CPU",
                         elapsed
@@ -1478,15 +1718,20 @@ impl AmdRocmBackend {
 
             // Prepare kernel parameters - pass these by pointer, not by value
             let mut n_param = num_nodes as u32; // Changed to u32 as expected by kernel
-            let mut hop_param = 0i32;
+            let row_offsets_ptr = row_offsets_gpu as *const c_void;
+            let col_indices_ptr = col_indices_gpu as *const c_void;
+            let frontier_in_ptr = frontier_in_gpu as *const c_void;
+            let frontier_out_ptr = frontier_out_gpu as *const c_void;
+            let n_param_val = n_param;
+            let hop_param = 0i32;
 
             let kernel_params = [
-                &row_offsets_gpu as *const _ as *mut c_void,
-                &col_indices_gpu as *const _ as *mut c_void,
-                &frontier_in_gpu as *const _ as *mut c_void,
-                &frontier_out_gpu as *const _ as *mut c_void,
-                &mut n_param as *mut u32 as *mut c_void,
-                &mut hop_param as *mut i32 as *mut c_void,
+                &row_offsets_ptr as *const _ as *mut c_void,
+                &col_indices_ptr as *const _ as *mut c_void,
+                &frontier_in_ptr as *const _ as *mut c_void,
+                &frontier_out_ptr as *const _ as *mut c_void,
+                &n_param_val as *const _ as *mut c_void,
+                &hop_param as *const _ as *mut c_void,
             ];
 
             self.launch_kernel(
@@ -1863,14 +2108,20 @@ impl AmdRocmBackend {
             let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
 
             // Prepare kernel parameters
-            let mut n_param = n as i32;
+            let ts_begin_ptr = ts_begin_gpu as *const c_void;
+            let ts_end_ptr = ts_end_gpu as *const c_void;
+            let wnd_begin_ptr = wnd_begin_gpu as *const c_void;
+            let wnd_end_ptr = wnd_end_gpu as *const c_void;
+            let result_ptr = result_gpu as *const c_void;
+            let n_param = n as i32;
+
             let kernel_params = vec![
-                ts_begin_gpu as *mut c_void,
-                ts_end_gpu as *mut c_void,
-                wnd_begin_gpu as *mut c_void,
-                wnd_end_gpu as *mut c_void,
-                result_gpu as *mut c_void,
-                &mut n_param as *mut i32 as *mut c_void,
+                &ts_begin_ptr as *const _ as *mut c_void,
+                &ts_end_ptr as *const _ as *mut c_void,
+                &wnd_begin_ptr as *const _ as *mut c_void,
+                &wnd_end_ptr as *const _ as *mut c_void,
+                &result_ptr as *const _ as *mut c_void,
+                &n_param as *const _ as *mut c_void,
             ];
 
             self.launch_kernel(
@@ -1957,13 +2208,18 @@ impl AmdRocmBackend {
             let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
 
             // Prepare kernel parameters
-            let mut n_param = n as i32;
+            let left_ptr = left_gpu as *const c_void;
+            let right_ptr = right_gpu as *const c_void;
+            let op_ptr = op_gpu as *const c_void;
+            let result_ptr = result_gpu as *const c_void;
+            let n_param = n as i32;
+
             let kernel_params = vec![
-                left_gpu as *mut c_void,
-                right_gpu as *mut c_void,
-                op_gpu as *mut c_void,
-                result_gpu as *mut c_void,
-                &mut n_param as *mut i32 as *mut c_void,
+                &left_ptr as *const _ as *mut c_void,
+                &right_ptr as *const _ as *mut c_void,
+                &op_ptr as *const _ as *mut c_void,
+                &result_ptr as *const _ as *mut c_void,
+                &n_param as *const _ as *mut c_void,
             ];
 
             self.launch_kernel(
