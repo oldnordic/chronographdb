@@ -204,7 +204,10 @@ impl<T> Drop for DeviceBuffer<T> {
             // - hipFree releases the GPU memory without taking ownership
             // - This is called from Drop, so no double-free can occur
             unsafe {
-                let _ = amd_rocm::hipFree(self.ptr);
+                let result = amd_rocm::hipFree(self.ptr);
+                if result != amd_rocm::HIP_SUCCESS {
+                    eprintln!("hipFree failed with code {}", result);
+                }
             }
         }
     }

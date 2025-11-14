@@ -230,6 +230,9 @@ fn compile_rocprim_wrapper(rocm_path: &str) {
         .include(format!("{}/include/rocprim", rocm_path))
         .define("__HIP_PLATFORM_AMD__", None)
         // .flag(&format!("--offload-arch={}", arch))  // Removed - causes COMGR linking crash
+        // NOTE: --offload-arch currently triggers COMGR crash on ROCm 6.1.
+        // See issue #___.
+        // We compile without explicit arch and rely on runtime device detection instead.
         .flag("-std=c++17")
         .flag("-fPIC")
         .flag_if_supported("-O2")

@@ -6,6 +6,227 @@ use crate::acceleration::device_buffer::DeviceBuffer;
 use crate::acceleration::gpu_error::GpuError;
 use crate::acceleration::rocprim_ffi;
 
+/// Generic trait for key types that can be sorted with rocPRIM
+pub trait KeyType: Copy + 'static + PartialOrd {
+    /// Sort the key-value pairs in ascending order
+    fn sort_ascending(
+        temp_storage: *mut std::ffi::c_void,
+        temp_storage_size: &mut usize,
+        keys_in: *const Self,
+        keys_out: *mut Self,
+        values_in: *const u64,
+        values_out: *mut u64,
+        n: usize,
+    ) -> rocprim_ffi::HipError;
+
+    /// Sort the key-value pairs in descending order
+    fn sort_descending(
+        temp_storage: *mut std::ffi::c_void,
+        temp_storage_size: &mut usize,
+        keys_in: *const Self,
+        keys_out: *mut Self,
+        values_in: *const u64,
+        values_out: *mut u64,
+        n: usize,
+    ) -> rocprim_ffi::HipError;
+
+    /// Create a zero/initial value for this type (for use with vec initialization)
+    fn zero() -> Self;
+}
+
+impl KeyType for f32 {
+    fn sort_ascending(
+        temp_storage: *mut std::ffi::c_void,
+        temp_storage_size: &mut usize,
+        keys_in: *const Self,
+        keys_out: *mut Self,
+        values_in: *const u64,
+        values_out: *mut u64,
+        n: usize,
+    ) -> rocprim_ffi::HipError {
+        unsafe {
+            rocprim_ffi::rocprim_radix_sort_f32_u64(
+                temp_storage, temp_storage_size,
+                keys_in, keys_out, values_in, values_out, n
+            )
+        }
+    }
+
+    fn sort_descending(
+        temp_storage: *mut std::ffi::c_void,
+        temp_storage_size: &mut usize,
+        keys_in: *const Self,
+        keys_out: *mut Self,
+        values_in: *const u64,
+        values_out: *mut u64,
+        n: usize,
+    ) -> rocprim_ffi::HipError {
+        unsafe {
+            rocprim_ffi::rocprim_radix_sort_f32_u64_desc(
+                temp_storage, temp_storage_size,
+                keys_in, keys_out, values_in, values_out, n
+            )
+        }
+    }
+
+    fn zero() -> Self {
+        0.0
+    }
+}
+
+impl KeyType for u32 {
+    fn sort_ascending(
+        temp_storage: *mut std::ffi::c_void,
+        temp_storage_size: &mut usize,
+        keys_in: *const Self,
+        keys_out: *mut Self,
+        values_in: *const u64,
+        values_out: *mut u64,
+        n: usize,
+    ) -> rocprim_ffi::HipError {
+        unsafe {
+            rocprim_ffi::rocprim_radix_sort_u32_u64(
+                temp_storage, temp_storage_size,
+                keys_in, keys_out, values_in, values_out, n
+            )
+        }
+    }
+
+    fn sort_descending(
+        temp_storage: *mut std::ffi::c_void,
+        temp_storage_size: &mut usize,
+        keys_in: *const Self,
+        keys_out: *mut Self,
+        values_in: *const u64,
+        values_out: *mut u64,
+        n: usize,
+    ) -> rocprim_ffi::HipError {
+        unsafe {
+            rocprim_ffi::rocprim_radix_sort_u32_u64_desc(
+                temp_storage, temp_storage_size,
+                keys_in, keys_out, values_in, values_out, n
+            )
+        }
+    }
+
+    fn zero() -> Self {
+        0
+    }
+}
+
+/// Generic radix sort function for key-value pairs
+fn radix_sort_pairs<T: KeyType>(
+    keys: &[T],
+    values: &[u64],
+    descending: bool,
+) -> Result<(Vec<T>, Vec<u64>), GpuError> {
+    if keys.len() != values.len() {
+        return Err(GpuError::InvalidParameter(
+            "Keys and values must have the same length".to_string(),
+        ));
+    }
+
+    if keys.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    // Minimum dataset size for GPU efficiency (avoid overhead for tiny datasets)
+    // Use CPU fallback for small datasets to avoid GPU initialization overhead
+    if keys.len() < 100 {
+        // CPU fallback implementation for small datasets
+        let mut pairs: Vec<(T, u64)> = keys.iter()
+            .zip(values.iter())
+            .map(|(&k, &v)| (k, v))
+            .collect();
+
+        if descending {
+            pairs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        } else {
+            pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        }
+
+        let (sorted_keys, sorted_values): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+        return Ok((sorted_keys, sorted_values));
+    }
+
+    let n = keys.len();
+
+    // Create device buffers for input and output
+    let d_keys_in = DeviceBuffer::from_host_slice(keys)?;
+    let mut d_keys_out = DeviceBuffer::<T>::new(n)?;
+    let d_values_in = DeviceBuffer::from_host_slice(values)?;
+    let mut d_values_out = DeviceBuffer::<u64>::new(n)?;
+
+    // Perform two-phase allocation to get required temp storage size
+    let mut temp_storage_size: usize = 0;
+
+    // SAFETY:
+    // - temp_storage is null (valid for size query phase)
+    // - temp_storage_size is a valid mutable pointer for output
+    // - All device buffer pointers are valid and properly allocated
+    // - All parameters have correct values and types
+    // - rocprim_ffi functions are properly wrapped FFI calls (unsafe is inside trait methods)
+    let sort_fn = if descending { T::sort_descending } else { T::sort_ascending };
+    let result = sort_fn(
+        std::ptr::null_mut(), // temp storage (null to query size)
+        &mut temp_storage_size,
+        d_keys_in.as_ptr() as *const T,
+        d_keys_out.as_mut_ptr() as *mut T,
+        d_values_in.as_ptr() as *const u64,
+        d_values_out.as_mut_ptr() as *mut u64,
+        n,
+    );
+
+    if result != rocprim_ffi::HipError::Success {
+        return Err(GpuError::from_hip_error_code(result as i32));
+    }
+
+    // Allocate temp storage if needed
+    let d_temp_storage = if temp_storage_size > 0 {
+        Some(DeviceBuffer::<u8>::new(temp_storage_size)?)
+    } else {
+        None
+    };
+
+    // Perform the actual sort
+    // SAFETY:
+    // - temp_ptr is either a valid device pointer or null
+    // - temp_storage_size is a valid mutable pointer for output
+    // - All device buffer pointers are valid and properly allocated
+    // - All parameters have correct values and types
+    // - rocprim_ffi functions are properly wrapped FFI calls (unsafe is inside trait methods)
+    let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
+        d_temp.as_ptr()
+    } else {
+        std::ptr::null_mut()
+    };
+
+    let sort_fn = if descending { T::sort_descending } else { T::sort_ascending };
+    let result = sort_fn(
+        temp_ptr,
+        &mut temp_storage_size,
+        d_keys_in.as_ptr() as *const T,
+        d_keys_out.as_mut_ptr() as *mut T,
+        d_values_in.as_ptr() as *const u64,
+        d_values_out.as_mut_ptr() as *mut u64,
+        n,
+    );
+
+    if result != rocprim_ffi::HipError::Success {
+        return Err(GpuError::from_hip_error_code(result as i32));
+    }
+
+    // Copy results back to host
+    // Initialize vectors to hold the results
+    let mut sorted_keys = vec![T::zero(); n];  // Use the zero() method defined in KeyType trait
+    let mut sorted_values = vec![0u64; n];
+
+    d_keys_out.copy_to_host(&mut sorted_keys)?;
+    d_values_out.copy_to_host(&mut sorted_values)?;
+
+    Ok((sorted_keys, sorted_values))
+}
+
 /// Sorts pairs of f32 keys and u64 values using rocPRIM radix sort in ascending order.
 ///
 /// # Arguments
@@ -21,95 +242,7 @@ pub fn radix_sort_pairs_f32_u64(
     keys: &[f32],
     values: &[u64],
 ) -> Result<(Vec<f32>, Vec<u64>), GpuError> {
-    if keys.len() != values.len() {
-        return Err(GpuError::InvalidParameter(
-            "Keys and values must have the same length".to_string(),
-        ));
-    }
-
-    if keys.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-
-    // Minimum dataset size for GPU efficiency (avoid overhead for tiny datasets)
-    // Also prevents potential null pointer issues with very small allocations
-    if keys.len() < 100 {
-        return Err(GpuError::InvalidParameter(
-            format!("Dataset too small ({} elements) - use CPU fallback for optimal performance", keys.len())
-        ));
-    }
-
-    let n = keys.len();
-
-    // Create device buffers for input and output
-    let d_keys_in = DeviceBuffer::from_host_slice(keys)?;
-    let mut d_keys_out = DeviceBuffer::<f32>::new(n)?;
-    let d_values_in = DeviceBuffer::from_host_slice(values)?;
-    let mut d_values_out = DeviceBuffer::<u64>::new(n)?;
-
-    // Perform two-phase allocation to get required temp storage size
-    let mut temp_storage_size: usize = 0;
-
-    // SAFETY:
-    // - temp_storage is null (valid for size query phase)
-    // - temp_storage_size is a valid mutable pointer for output
-    // - All device buffer pointers are valid and properly allocated
-    // - All parameters have correct values and types
-    // - rocprim_ffi functions are properly wrapped FFI calls
-    unsafe {
-        let result = rocprim_ffi::rocprim_radix_sort_f32_u64(
-            std::ptr::null_mut(), // temp storage (null to query size)
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const f32,
-            d_keys_out.as_mut_ptr() as *mut f32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Allocate temp storage if needed
-    let d_temp_storage = if temp_storage_size > 0 {
-        Some(DeviceBuffer::<u8>::new(temp_storage_size)?)
-    } else {
-        None
-    };
-
-    // Perform the actual sort
-    unsafe {
-        let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr()
-        } else {
-            std::ptr::null_mut()
-        };
-
-        let result = rocprim_ffi::rocprim_radix_sort_f32_u64(
-            temp_ptr,
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const f32,
-            d_keys_out.as_mut_ptr() as *mut f32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Copy results back to host
-    let mut sorted_keys = vec![0.0f32; n];
-    let mut sorted_values = vec![0u64; n];
-    
-    d_keys_out.copy_to_host(&mut sorted_keys)?;
-    d_values_out.copy_to_host(&mut sorted_values)?;
-
-    Ok((sorted_keys, sorted_values))
+    radix_sort_pairs(keys, values, false)  // false = ascending
 }
 
 /// Sorts pairs of f32 keys and u64 values using rocPRIM radix sort in descending order.
@@ -117,81 +250,7 @@ pub fn radix_sort_pairs_f32_u64_desc(
     keys: &[f32],
     values: &[u64],
 ) -> Result<(Vec<f32>, Vec<u64>), GpuError> {
-    if keys.len() != values.len() {
-        return Err(GpuError::InvalidParameter(
-            "Keys and values must have the same length".to_string(),
-        ));
-    }
-
-    if keys.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-
-    let n = keys.len();
-
-    // Create device buffers for input and output
-    let d_keys_in = DeviceBuffer::from_host_slice(keys)?;
-    let mut d_keys_out = DeviceBuffer::<f32>::new(n)?;
-    let d_values_in = DeviceBuffer::from_host_slice(values)?;
-    let mut d_values_out = DeviceBuffer::<u64>::new(n)?;
-
-    // Perform two-phase allocation to get required temp storage size
-    let mut temp_storage_size: usize = 0;
-
-    unsafe {
-        let result = rocprim_ffi::rocprim_radix_sort_f32_u64_desc(
-            std::ptr::null_mut(), // temp storage (null to query size)
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const f32,
-            d_keys_out.as_mut_ptr() as *mut f32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Allocate temp storage if needed
-    let d_temp_storage = if temp_storage_size > 0 {
-        Some(DeviceBuffer::<u8>::new(temp_storage_size)?)
-    } else {
-        None
-    };
-
-    // Perform the actual sort
-    unsafe {
-        let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr()
-        } else {
-            std::ptr::null_mut()
-        };
-
-        let result = rocprim_ffi::rocprim_radix_sort_f32_u64_desc(
-            temp_ptr,
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const f32,
-            d_keys_out.as_mut_ptr() as *mut f32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Copy results back to host
-    let mut sorted_keys = vec![0.0f32; n];
-    let mut sorted_values = vec![0u64; n];
-    
-    d_keys_out.copy_to_host(&mut sorted_keys)?;
-    d_values_out.copy_to_host(&mut sorted_values)?;
-
-    Ok((sorted_keys, sorted_values))
+    radix_sort_pairs(keys, values, true)  // true = descending
 }
 
 /// Sorts pairs of u32 keys and u64 values using rocPRIM radix sort in ascending order.
@@ -199,81 +258,7 @@ pub fn radix_sort_pairs_u32_u64(
     keys: &[u32],
     values: &[u64],
 ) -> Result<(Vec<u32>, Vec<u64>), GpuError> {
-    if keys.len() != values.len() {
-        return Err(GpuError::InvalidParameter(
-            "Keys and values must have the same length".to_string(),
-        ));
-    }
-
-    if keys.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-
-    let n = keys.len();
-
-    // Create device buffers for input and output
-    let d_keys_in = DeviceBuffer::from_host_slice(keys)?;
-    let mut d_keys_out = DeviceBuffer::<u32>::new(n)?;
-    let d_values_in = DeviceBuffer::from_host_slice(values)?;
-    let mut d_values_out = DeviceBuffer::<u64>::new(n)?;
-
-    // Perform two-phase allocation to get required temp storage size
-    let mut temp_storage_size: usize = 0;
-    
-    unsafe {
-        let result = rocprim_ffi::rocprim_radix_sort_u32_u64(
-            std::ptr::null_mut(), // temp storage (null to query size)
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const u32,
-            d_keys_out.as_mut_ptr() as *mut u32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Allocate temp storage if needed
-    let d_temp_storage = if temp_storage_size > 0 {
-        Some(DeviceBuffer::<u8>::new(temp_storage_size)?)
-    } else {
-        None
-    };
-
-    // Perform the actual sort
-    unsafe {
-        let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr()
-        } else {
-            std::ptr::null_mut()
-        };
-
-        let result = rocprim_ffi::rocprim_radix_sort_u32_u64(
-            temp_ptr,
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const u32,
-            d_keys_out.as_mut_ptr() as *mut u32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Copy results back to host
-    let mut sorted_keys = vec![0u32; n];
-    let mut sorted_values = vec![0u64; n];
-    
-    d_keys_out.copy_to_host(&mut sorted_keys)?;
-    d_values_out.copy_to_host(&mut sorted_values)?;
-
-    Ok((sorted_keys, sorted_values))
+    radix_sort_pairs(keys, values, false)  // false = ascending
 }
 
 /// Sorts pairs of u32 keys and u64 values using rocPRIM radix sort in descending order.
@@ -281,81 +266,7 @@ pub fn radix_sort_pairs_u32_u64_desc(
     keys: &[u32],
     values: &[u64],
 ) -> Result<(Vec<u32>, Vec<u64>), GpuError> {
-    if keys.len() != values.len() {
-        return Err(GpuError::InvalidParameter(
-            "Keys and values must have the same length".to_string(),
-        ));
-    }
-
-    if keys.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-
-    let n = keys.len();
-
-    // Create device buffers for input and output
-    let d_keys_in = DeviceBuffer::from_host_slice(keys)?;
-    let mut d_keys_out = DeviceBuffer::<u32>::new(n)?;
-    let d_values_in = DeviceBuffer::from_host_slice(values)?;
-    let mut d_values_out = DeviceBuffer::<u64>::new(n)?;
-
-    // Perform two-phase allocation to get required temp storage size
-    let mut temp_storage_size: usize = 0;
-    
-    unsafe {
-        let result = rocprim_ffi::rocprim_radix_sort_u32_u64_desc(
-            std::ptr::null_mut(), // temp storage (null to query size)
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const u32,
-            d_keys_out.as_mut_ptr() as *mut u32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Allocate temp storage if needed
-    let d_temp_storage = if temp_storage_size > 0 {
-        Some(DeviceBuffer::<u8>::new(temp_storage_size)?)
-    } else {
-        None
-    };
-
-    // Perform the actual sort
-    unsafe {
-        let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr()
-        } else {
-            std::ptr::null_mut()
-        };
-
-        let result = rocprim_ffi::rocprim_radix_sort_u32_u64_desc(
-            temp_ptr,
-            &mut temp_storage_size,
-            d_keys_in.as_ptr() as *const u32,
-            d_keys_out.as_mut_ptr() as *mut u32,
-            d_values_in.as_ptr() as *const u64,
-            d_values_out.as_mut_ptr() as *mut u64,
-            n,
-        );
-
-        if result != rocprim_ffi::HipError::Success {
-            return Err(GpuError::from_hip_error_code(result as i32));
-        }
-    }
-
-    // Copy results back to host
-    let mut sorted_keys = vec![0u32; n];
-    let mut sorted_values = vec![0u64; n];
-    
-    d_keys_out.copy_to_host(&mut sorted_keys)?;
-    d_values_out.copy_to_host(&mut sorted_values)?;
-
-    Ok((sorted_keys, sorted_values))
+    radix_sort_pairs(keys, values, true)  // true = descending
 }
 
 /// A high-level sorting utility that automatically selects the appropriate sorting algorithm
@@ -388,6 +299,11 @@ impl RocPrimSorter {
         // For now, we'll just return true if the AMD ROCm backend can be initialized
         // In the future, we could run a small test kernel to verify functionality
         use crate::acceleration::amd_rocm;
+        // SAFETY:
+        // - hipInit(0) initializes the HIP runtime
+        // - The flags parameter is 0, which is valid for initialization
+        // - This is only used to test GPU availability, not for actual computation
+        // - No other HIP functions are called concurrently
         unsafe {
             // Try initializing HIP to see if GPU is accessible
             let result = amd_rocm::hipInit(0);
