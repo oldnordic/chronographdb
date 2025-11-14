@@ -38,7 +38,7 @@ impl<T> DeviceBuffer<T> {
         unsafe {
             let result = amd_rocm::hipMalloc(&mut device_ptr, size);
             if result != amd_rocm::HIP_SUCCESS {
-                return Err(GpuError::AllocationFailed(result.into()));
+                return Err(GpuError::AllocationFailed(result));
             }
         }
 
@@ -104,11 +104,11 @@ impl<T> DeviceBuffer<T> {
             let result = amd_rocm::hipMemcpy(
                 self.ptr,
                 data.as_ptr() as *const std::ffi::c_void,
-                data.len() * std::mem::size_of::<T>(),
+                std::mem::size_of_val(data),
                 HIP_MEMCPY_HOST_TO_DEVICE,
             );
             if result != amd_rocm::HIP_SUCCESS {
-                return Err(GpuError::MemcpyFailed(result.into()));
+                return Err(GpuError::MemcpyFailed(result));
             }
         }
 
@@ -134,11 +134,11 @@ impl<T> DeviceBuffer<T> {
             let result = amd_rocm::hipMemcpy(
                 data.as_mut_ptr() as *mut std::ffi::c_void,
                 self.ptr,
-                data.len() * std::mem::size_of::<T>(),
+                std::mem::size_of_val(data),
                 HIP_MEMCPY_DEVICE_TO_HOST,
             );
             if result != amd_rocm::HIP_SUCCESS {
-                return Err(GpuError::MemcpyFailed(result.into()));
+                return Err(GpuError::MemcpyFailed(result));
             }
         }
 
@@ -150,9 +150,9 @@ impl<T> DeviceBuffer<T> {
     where
         T: Clone,
     {
-        let mut dst = Self::new(src.len())?;
+        let dst = Self::new(src.len())?;
 
-        if src.len() == 0 {
+        if src.is_empty() {
             return Ok(dst);
         }
 
@@ -164,7 +164,7 @@ impl<T> DeviceBuffer<T> {
                 HIP_MEMCPY_DEVICE_TO_DEVICE,
             );
             if result != amd_rocm::HIP_SUCCESS {
-                return Err(GpuError::MemcpyFailed(result.into()));
+                return Err(GpuError::MemcpyFailed(result));
             }
         }
 
