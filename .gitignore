@@ -5,6 +5,11 @@ Cargo.lock
 # Database data directories
 /data/
 *.db
+*.db-shm
+*.db-wal
+*.db_cache/
+syncore.db*
+test_history.json
 *.mmap
 
 # IDE and editor files
