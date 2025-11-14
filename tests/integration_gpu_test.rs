@@ -72,7 +72,6 @@ fn test_gpu_integration_end_to_end() {
     println!("AMD optimization: {}", has_amd);
 
     // Context should always work (either GPU or CPU fallback)
-    assert!(true, "Context works in some mode");
 }
 
 #[test]

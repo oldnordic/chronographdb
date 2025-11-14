@@ -37,21 +37,21 @@ impl ReadSnapshot {
     /// This reads the node as it existed at the time the snapshot was created,
     /// ignoring any modifications made after that time.
     pub fn get_node(&self, node_id: u64) -> Option<NodeRec> {
-        // In a full MVCC implementation, we would check for node versions
-        // that are visible in this snapshot. For now, we'll just read the
-        // current version, but in a real implementation we would:
-        //
-        // 1. Check if there's a newer version that's not visible to this snapshot
-        // 2. Check for older versions that are visible to this snapshot
-        // 3. Return the appropriate version based on visibility
+        // Check for node versions visible to this snapshot based on MVCC visibility rules
+        // A node version is visible if: begin_ts <= snapshot_ts AND (end_ts == 0 OR end_ts > snapshot_ts)
+        let snapshot_ts = self.inner.epoch().as_u64();
 
         match self.storage.get_node_record(node_id) {
             Ok(node) => {
-                // Check if node is marked as deleted (tombstoned)
-                if node.flags & NODE_FLAG_TOMBSTONE != 0 {
-                    None
-                } else {
+                // Check MVCC visibility and whether node is tombstoned
+                let is_visible =
+                    node.begin_ts <= snapshot_ts && (node.end_ts == 0 || node.end_ts > snapshot_ts);
+                let is_not_tombstoned = node.flags & NODE_FLAG_TOMBSTONE == 0;
+
+                if is_visible && is_not_tombstoned {
                     Some(node)
+                } else {
+                    None
                 }
             }
             Err(_) => None,
@@ -63,18 +63,22 @@ impl ReadSnapshot {
     /// This reads the edges as they existed at the time the snapshot was created,
     /// ignoring any modifications made after that time.
     pub fn get_edges(&self, node: &NodeRec) -> Vec<EdgeRec> {
-        // Similar to get_node, in a full MVCC implementation we would check
-        // for edge versions visible to this snapshot. For now, we'll read the
-        // current version.
+        // Check for edge versions visible to this snapshot based on MVCC visibility rules
+        let snapshot_ts = self.inner.epoch().as_u64();
 
         // Create an EdgeStore instance to access the read_adjacency method
         let edge_store = crate::storage::edge_store::EdgeStore::new();
         match edge_store.read_adjacency(&self.storage, node) {
             Ok(edges) => {
-                // Filter out tombstoned edges
+                // Filter edges based on MVCC visibility and tombstone status
                 edges
                     .into_iter()
-                    .filter(|edge| edge.flags & EDGE_FLAG_TOMBSTONE == 0)
+                    .filter(|edge| {
+                        let is_visible = edge.begin_ts <= snapshot_ts
+                            && (edge.end_ts == 0 || edge.end_ts > snapshot_ts);
+                        let is_not_tombstoned = edge.flags & EDGE_FLAG_TOMBSTONE == 0;
+                        is_visible && is_not_tombstoned
+                    })
                     .collect()
             }
             Err(_) => Vec::new(),

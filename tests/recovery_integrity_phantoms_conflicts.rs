@@ -212,7 +212,7 @@ fn b2_phantom_read_after_partial_commit() {
     for id in &[1, 2, 3, 5] {
         let node = storage
             .get_node_record(*id)
-            .expect(&format!("[B2] Node {} should exist after recovery", id));
+            .unwrap_or_else(|_| panic!("[B2] Node {} should exist after recovery", id));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "[B2] Node {} should be committed",

@@ -103,6 +103,7 @@ impl Wal {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&path_buf)
             .context("Failed to open WAL file")?;
 
@@ -389,7 +390,6 @@ impl WalBuilder {
 }
 
 /// Convenience functions for creating WAL entries
-
 pub fn create_node_entry(node: &NodeRec, timestamp: u64) -> WalEntry {
     WalEntry {
         timestamp,

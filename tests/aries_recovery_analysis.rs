@@ -9,9 +9,7 @@
 //! TDD RED Phase: These tests will fail until RecoveryAnalyzer is implemented.
 
 use geographdb_prototype::concurrency::epoch::EpochManager;
-use geographdb_prototype::concurrency::recovery::{
-    AnalysisResult, RecoveryAnalyzer, TransactionState,
-};
+use geographdb_prototype::concurrency::recovery::{RecoveryAnalyzer, TransactionState};
 use geographdb_prototype::concurrency::transaction_manager::TransactionManager;
 use geographdb_prototype::storage::data_structures::{NodeRec, VERSION_UNCOMMITTED};
 use geographdb_prototype::storage::manager::StorageManager;

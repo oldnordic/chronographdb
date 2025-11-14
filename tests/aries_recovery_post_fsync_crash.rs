@@ -138,7 +138,7 @@ fn test_redo_is_idempotent() {
     let analysis = analyzer.analyze().expect("Analysis should succeed");
 
     let redo = RecoveryRedo::new(Arc::clone(&storage));
-    let result1 = redo
+    let _result1 = redo
         .perform_redo(&analysis)
         .expect("First redo should succeed");
     let result2 = redo
@@ -285,7 +285,7 @@ fn test_redo_with_multiple_operations() {
     for i in 1..=5 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("Node {} should exist", i));
+            .unwrap_or_else(|_| panic!("Node {} should exist", i));
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
             "Node {} should be committed",
@@ -309,17 +309,17 @@ fn test_concurrent_transactions_with_mixed_outcomes() {
 
     // Start 3 concurrent transactions
     let mut tx1 = tx_manager.begin_transaction().expect("Begin Tx1");
-    let tx1_id = tx1.get_transaction_id();
+    let _tx1_id = tx1.get_transaction_id();
     tx1.create_node(create_test_node(1, 10.0, 20.0, 30.0))
         .expect("Tx1 create");
 
     let mut tx2 = tx_manager.begin_transaction().expect("Begin Tx2");
-    let tx2_id = tx2.get_transaction_id();
+    let _tx2_id = tx2.get_transaction_id();
     tx2.create_node(create_test_node(2, 15.0, 25.0, 35.0))
         .expect("Tx2 create");
 
     let mut tx3 = tx_manager.begin_transaction().expect("Begin Tx3");
-    let tx3_id = tx3.get_transaction_id();
+    let _tx3_id = tx3.get_transaction_id();
     tx3.create_node(create_test_node(3, 20.0, 30.0, 40.0))
         .expect("Tx3 create");
 

@@ -6,16 +6,16 @@
 //! - rollback(): Remove uncommitted deltas
 //! - gc_aborted_versions(): Garbage collect aborted deltas
 
-use geographdb_prototype::acceleration::ad_mvcc::{AdMvcc, PropertyDelta};
+use geographdb_prototype::acceleration::ad_mvcc::AdMvcc;
 use geographdb_prototype::concurrency::epoch::EpochManager;
 use geographdb_prototype::spatial::octree::BoundingBox;
 use glam::Vec3;
 use std::sync::Arc;
 
 // Visibility constants
-const VERSION_UNCOMMITTED: u8 = 0;
+const _VERSION_UNCOMMITTED: u8 = 0;
 const VERSION_COMMITTED: u8 = 1;
-const VERSION_ABORTED: u8 = 2;
+const _VERSION_ABORTED: u8 = 2;
 
 fn setup_ad_mvcc() -> (Arc<EpochManager>, AdMvcc) {
     let epoch_manager = Arc::new(EpochManager::new());

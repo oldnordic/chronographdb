@@ -52,7 +52,7 @@ fn main() -> Result<()> {
 
     // Step 3: Get kernel function
     println!("Step 3: Getting kernel function...");
-    let kernel = backend.get_kernel(module, "geometric_sqrt")?;
+    let kernel = unsafe { backend.get_kernel(module, "geometric_sqrt")? };
     println!("✓ Kernel function retrieved: geometric_sqrt\n");
 
     // Step 4: Prepare test data
@@ -72,7 +72,7 @@ fn main() -> Result<()> {
     println!("Step 6: Copying data to GPU...");
     let data_bytes =
         unsafe { std::slice::from_raw_parts(test_data.as_ptr() as *const u8, data_size) };
-    backend.copy_to_device(data_bytes, device_ptr)?;
+    unsafe { backend.copy_to_device(data_bytes, device_ptr)? };
     println!("✓ Data copied to GPU (Host → Device)\n");
 
     // Step 7: Launch kernel
@@ -80,23 +80,22 @@ fn main() -> Result<()> {
 
     let n = test_data.len() as i32;
     let block_size = 256u32;
-    let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
+    let grid_size = (n as u32).div_ceil(block_size);
 
     println!("Grid size: {}, Block size: {}", grid_size, block_size);
 
     // Kernel parameters: geometric_sqrt(float* data, int n)
     let mut n_param = n;
-    let kernel_params = vec![
-        device_ptr as *mut c_void,
-        &mut n_param as *mut i32 as *mut c_void,
-    ];
+    let kernel_params = vec![device_ptr, &mut n_param as *mut i32 as *mut c_void];
 
-    backend.launch_kernel(
-        kernel,
-        (grid_size, 1, 1),
-        (block_size, 1, 1),
-        &kernel_params,
-    )?;
+    unsafe {
+        backend.launch_kernel(
+            kernel,
+            (grid_size, 1, 1),
+            (block_size, 1, 1),
+            &kernel_params,
+        )?
+    };
     println!("✓ Kernel launched on GPU\n");
 
     // Step 8: Synchronize - wait for GPU to complete
@@ -109,12 +108,12 @@ fn main() -> Result<()> {
     let mut result_data = vec![0.0_f32; test_data.len()];
     let result_bytes =
         unsafe { std::slice::from_raw_parts_mut(result_data.as_mut_ptr() as *mut u8, data_size) };
-    backend.copy_from_device(device_ptr, result_bytes)?;
+    unsafe { backend.copy_from_device(device_ptr, result_bytes)? };
     println!("✓ Results copied from GPU (Device → Host)\n");
 
     // Step 10: Free GPU memory
     println!("Step 10: Freeing GPU memory...");
-    backend.free_device(device_ptr)?;
+    unsafe { backend.free_device(device_ptr)? };
     println!("✓ GPU memory freed\n");
 
     // Verify results
@@ -123,7 +122,7 @@ fn main() -> Result<()> {
     println!("Output: {:?}", result_data);
     println!("\nExpected: [2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]");
 
-    let expected = vec![2.0_f32, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+    let expected = [2.0_f32, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
     let mut all_correct = true;
     for (i, (&result, &expect)) in result_data.iter().zip(expected.iter()).enumerate() {
         let diff = (result - expect).abs();

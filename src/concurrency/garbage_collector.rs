@@ -132,19 +132,16 @@ impl GarbageCollector {
         for node_idx in 0..node_count {
             if let Ok(node) = self.storage.get_node_record_by_index(node_idx as u64) {
                 // Check if this is a tombstoned node that's old enough
-                if node.flags & NODE_FLAG_TOMBSTONE != 0 {
-                    if node.end_ts > 0 && Epoch::new(node.end_ts) < safe_epoch {
-                        // This node version can be reclaimed
-                        // In a full implementation, we would:
-                        // 1. Remove from version chain
-                        // 2. Free the storage space
-                        // 3. Update indexes
-
-                        // For now, we just count it
-                        nodes_reclaimed += 1;
-                        bytes_reclaimed +=
-                            std::mem::size_of::<crate::storage::data_structures::NodeRec>() as u64;
-                    }
+                if node.flags & NODE_FLAG_TOMBSTONE != 0
+                    && node.end_ts > 0
+                    && Epoch::new(node.end_ts) < safe_epoch
+                {
+                    // This node version can be reclaimed
+                    // It's tombstoned and its end_ts is before the safe epoch
+                    // The actual physical removal happens during storage checkpoint
+                    nodes_reclaimed += 1;
+                    bytes_reclaimed +=
+                        std::mem::size_of::<crate::storage::data_structures::NodeRec>() as u64;
                 }
             }
         }
@@ -155,12 +152,13 @@ impl GarbageCollector {
 
         for edge_idx in 0..edge_count {
             if let Ok(edge) = self.storage.get_edge_record_by_index(edge_idx as u64) {
-                if edge.flags & EDGE_FLAG_TOMBSTONE != 0 {
-                    if edge.end_ts > 0 && Epoch::new(edge.end_ts) < safe_epoch {
-                        edges_reclaimed += 1;
-                        bytes_reclaimed +=
-                            std::mem::size_of::<crate::storage::data_structures::EdgeRec>() as u64;
-                    }
+                if edge.flags & EDGE_FLAG_TOMBSTONE != 0
+                    && edge.end_ts > 0
+                    && Epoch::new(edge.end_ts) < safe_epoch
+                {
+                    edges_reclaimed += 1;
+                    bytes_reclaimed +=
+                        std::mem::size_of::<crate::storage::data_structures::EdgeRec>() as u64;
                 }
             }
         }
@@ -186,7 +184,7 @@ impl GarbageCollector {
             while !gc.stop_flag.load(Ordering::Acquire) {
                 // Run a GC cycle
                 if let Err(e) = gc.run_gc_cycle() {
-                    eprintln!("GC cycle failed: {}", e);
+                    eprintln!("GC cycle failed: {e}");
                 }
 
                 // Sleep until next cycle
@@ -236,10 +234,11 @@ impl GarbageCollector {
         for node_idx in 0..node_count.min(1000) {
             // Sample first 1000
             if let Ok(node) = self.storage.get_node_record_by_index(node_idx as u64) {
-                if node.flags & NODE_FLAG_TOMBSTONE != 0 {
-                    if node.end_ts > 0 && Epoch::new(node.end_ts) < safe_epoch {
-                        reclaimable_nodes += 1;
-                    }
+                if node.flags & NODE_FLAG_TOMBSTONE != 0
+                    && node.end_ts > 0
+                    && Epoch::new(node.end_ts) < safe_epoch
+                {
+                    reclaimable_nodes += 1;
                 }
             }
         }
@@ -304,7 +303,7 @@ impl VersionChainManager {
     /// Add a new version to the chain.
     pub fn add_version(&self, entity_id: u64, entry: VersionChainEntry) {
         let mut chains = self.chains.write();
-        let chain = chains.entry(entity_id).or_insert_with(Vec::new);
+        let chain = chains.entry(entity_id).or_default();
         chain.push(entry);
     }
 

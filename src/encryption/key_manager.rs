@@ -90,7 +90,7 @@ impl KeyManager {
         let key = self
             .keys
             .get(&version)
-            .ok_or_else(|| anyhow::anyhow!("Key version {} not found", version))?;
+            .ok_or_else(|| anyhow::anyhow!("Key version {version} not found"))?;
         Ok(&key.key)
     }
 
@@ -137,7 +137,7 @@ impl KeyManager {
         }
 
         if !self.keys.contains_key(&version) {
-            anyhow::bail!("Key version {} not found", version);
+            anyhow::bail!("Key version {version} not found");
         }
 
         self.keys.remove(&version);
@@ -149,7 +149,7 @@ impl KeyManager {
         let key = self
             .keys
             .get(&version)
-            .ok_or_else(|| anyhow::anyhow!("Key version {} not found", version))?;
+            .ok_or_else(|| anyhow::anyhow!("Key version {version} not found"))?;
 
         Ok(KeyMetadata {
             version: key.version,
@@ -167,11 +167,11 @@ impl KeyManager {
     /// Import key from backup
     pub fn import_key(&mut self, version: u32, key: Vec<u8>) -> Result<()> {
         if key.len() != KEY_SIZE {
-            anyhow::bail!("Key must be {} bytes", KEY_SIZE);
+            anyhow::bail!("Key must be {KEY_SIZE} bytes");
         }
 
         if self.keys.contains_key(&version) {
-            anyhow::bail!("Key version {} already exists", version);
+            anyhow::bail!("Key version {version} already exists");
         }
 
         self.keys.insert(

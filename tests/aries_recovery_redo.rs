@@ -271,7 +271,7 @@ fn test_multiple_committed_transactions_redo() {
     for i in 0..5 {
         let node = storage
             .get_node_record(i)
-            .expect(&format!("Node {} should exist", i));
+            .unwrap_or_else(|_| panic!("Node {} should exist", i));
         assert_eq!(node.x, 10.0 * i as f32, "Node {} data should match", i);
         assert_eq!(
             node.visibility, VERSION_COMMITTED,
