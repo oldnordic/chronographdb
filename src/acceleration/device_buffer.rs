@@ -35,6 +35,11 @@ impl<T> DeviceBuffer<T> {
         let mut device_ptr: amd_rocm::hipDeviceptr_t = ptr::null_mut();
         let size = len * std::mem::size_of::<T>();
 
+        // SAFETY:
+        // - device_ptr is a valid mutable pointer to a hipDeviceptr_t
+        // - size is the total number of bytes to allocate
+        // - hipMalloc allocates GPU memory and stores the pointer in device_ptr
+        // - The allocation is valid for the lifetime of the DeviceBuffer
         unsafe {
             let result = amd_rocm::hipMalloc(&mut device_ptr, size);
             if result != amd_rocm::HIP_SUCCESS {
@@ -100,6 +105,12 @@ impl<T> DeviceBuffer<T> {
             return Ok(());
         }
 
+        // SAFETY:
+        // - self.ptr is a valid device pointer allocated by hipMalloc
+        // - data.as_ptr() is a valid host pointer to the source data
+        // - size is the correct size of the data in bytes
+        // - HIP_MEMCPY_HOST_TO_DEVICE specifies the correct copy direction
+        // - Both pointers remain valid during the copy operation
         unsafe {
             let result = amd_rocm::hipMemcpy(
                 self.ptr,
@@ -130,6 +141,12 @@ impl<T> DeviceBuffer<T> {
             return Ok(());
         }
 
+        // SAFETY:
+        // - data.as_mut_ptr() is a valid mutable host pointer for writing
+        // - self.ptr is a valid device pointer allocated by hipMalloc
+        // - size is the correct size of the data in bytes
+        // - HIP_MEMCPY_DEVICE_TO_HOST specifies the correct copy direction
+        // - Both pointers remain valid during the copy operation
         unsafe {
             let result = amd_rocm::hipMemcpy(
                 data.as_mut_ptr() as *mut std::ffi::c_void,
@@ -156,6 +173,12 @@ impl<T> DeviceBuffer<T> {
             return Ok(dst);
         }
 
+        // SAFETY:
+        // - dst.ptr is a valid device pointer allocated by hipMalloc
+        // - src.ptr is a valid device pointer allocated by hipMalloc
+        // - size is the correct number of bytes to copy
+        // - HIP_MEMCPY_DEVICE_TO_DEVICE specifies the correct copy direction
+        // - Both device pointers remain valid during the copy operation
         unsafe {
             let result = amd_rocm::hipMemcpy(
                 dst.ptr,
@@ -175,8 +198,16 @@ impl<T> DeviceBuffer<T> {
 impl<T> Drop for DeviceBuffer<T> {
     fn drop(&mut self) {
         if !self.ptr.is_null() && self.capacity > 0 {
+            // SAFETY:
+            // - self.ptr is a valid device pointer previously allocated by hipMalloc
+            // - The pointer is not null and has capacity > 0
+            // - hipFree releases the GPU memory without taking ownership
+            // - This is called from Drop, so no double-free can occur
             unsafe {
-                let _ = amd_rocm::hipFree(self.ptr);
+                let result = amd_rocm::hipFree(self.ptr);
+                if result != amd_rocm::HIP_SUCCESS {
+                    eprintln!("hipFree failed with code {}", result);
+                }
             }
         }
     }
