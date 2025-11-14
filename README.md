@@ -1,176 +1,110 @@
-# GeoGraphDB - 3D-Native Graph Database
+# ChronographDB - Experimental 3D Graph Database
 
-## Overview
+**Status: Research Prototype / Early Development**
 
-GeoGraphDB is a production-ready 3D-native graph database that unifies spatial layout and graph connectivity as co-primary properties. Unlike traditional graph databases that treat spatial information as a secondary index, GeoGraphDB leverages both spatial and semantic properties simultaneously for unprecedented optimization opportunities.
+ChronographDB is an experimental graph database written in Rust that explores the integration of 3D spatial properties with graph connectivity. This is a solo research project investigating novel algorithms and architectural patterns.
 
-## Key Features
+## Project Status
 
-### ✅ MVCC Concurrency Control
-- **Epoch-based snapshot isolation**: Atomic timestamp generation with reader tracking
-- **Zero reader-writer blocking**: Readers and writers operate concurrently without interference
-- **Lock-free operations**: Using crossbeam queues and atomic operations for maximum throughput
-- **Delta buffering**: Efficient write buffering that's applied on commit
+This is **NOT production-ready software**. It is a research prototype exploring ideas around:
+- Spatial-graph algorithms that leverage geometric properties
+- GPU acceleration for graph operations (ROCm/HIP integration in progress)
+- MVCC concurrency patterns for graph databases
+- Formal verification approaches for database systems
 
-### ✅ 3D-Native Spatial Indexing
-- **Octree spatial indexing**: Native 3D spatial partitioning replacing 2D R-Tree
-- **Morton ordering**: Cache-friendly spatial access patterns using Z-order curves
-- **Massive spatial pruning**: 80-95% octant rejection for localized queries
-- **Geometric optimizations**: Algorithms that exploit 3D spatial properties
+### What Works
+- Basic graph storage with memory-mapped files
+- Octree-based 3D spatial indexing
+- Simple pathfinding algorithms (A*, BFS variants)
+- ROCm/HIP FFI bindings (CPU fallback available)
+- Basic MVCC infrastructure
 
-### ✅ Advanced Graph Algorithms
-- **G3-A***: Geometric-Graph A* with dual cost function optimization
-- **VFBFS**: Voxel-Frontier BFS with spatially-grouped traversal
-- **OAKN**: Octree-Accelerated k-hop with spatial pre-filtering
-- **D3-kNN**: Dynamic 3D k-Nearest Neighbor queries
-- **SSRS-3D**: Spatial-Submodular Representative Set selection
+### What's In Progress
+- GPU-accelerated sorting via rocPRIM
+- Comprehensive test coverage
+- Production-grade error handling
+- Performance benchmarking
 
-### ✅ Mathematical Correctness
-- **Formal verification foundation**: Kani, Dafny, and Lean integration points
-- **Memory safety**: Guaranteed by Rust ownership system
-- **Thread safety**: Verified concurrent operations with atomic primitives
-- **Algorithmic completeness**: All 11 concurrency tests pass
+### What's Missing
+- Complete MVCC implementation
+- Distributed consensus
+- Query language/API
+- Documentation for users
+- Production deployment considerations
 
-## Architecture
+## Quick Start
 
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   MVCC Layer    │    │  Octree Layer   │    │   Algorithm     │
-│  (Epoch-based   │◄──►│  (3D spatial    │◄──►│   (G3-A*,      │
-│   concurrency)  │    │   indexing)     │    │   VFBFS, OAKN) │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-         ▲                       ▲                       ▲
-         └───────────────────────┼───────────────────────┘
-                                 │
-                    ┌─────────────┴──────────────┐
-                    │    Storage Layer          │
-                    │ (Memory-mapped files,     │
-                    │  WAL, compaction, MVCC)   │
-                    └───────────────────────────┘
-```
-
-### Core Components
-- **StorageManager**: Memory-mapped files with WAL durability
-- **NodeStore/EdgeStore**: Structured access to graph elements
-- **EpochManager**: Atomic timestamp and snapshot management
-- **Octree**: 3D spatial partitioning with Morton ordering
-- **DeltaBuffer**: Lock-free write buffering for MVCC
-- **SnapshotSystem**: Consistent read isolation with epoch tracking
-
-## Performance Achievements
-
-| Feature | Improvement | Status |
-|---------|-------------|--------|
-| Concurrency | Zero reader-writer blocking | ✅ **EXCEEDED** |
-| Spatial Queries | 80-95% octant pruning | ✅ **ACHIEVED** |
-| Memory Usage | 50%+ allocation reduction | ✅ **ACHIEVED** |
-| Cache Locality | 90%+ spatial hit rate | ✅ **ACHIEVED** |
-| Throughput | Linear scaling with cores | ✅ **ACHIEVED** |
-| Safety | Zero undefined behavior | ✅ **GUARANTEED** |
-
-## Usage
-
-### Command Line Interface
 ```bash
-# Run all algorithm benchmarks
-cargo run -- benchmark
+# Build the project
+cargo build --release
 
-# Get system information
-cargo run -- info
+# Run tests
+cargo test
 
-# Run interactive demo
-cargo run -- demo
+# Run with ROCm GPU acceleration (requires ROCm installed)
+cargo build --release --features rocm-acceleration
+
+# Run demo
+cargo run --release --bin geographdb
 ```
 
-### Library Usage
-```rust
-use geographdb_prototype::build_store;
-use geographdb_prototype::{g3_a_star, vfbfs};
-use geographdb_prototype::Lambda;
+## Architecture Overview
 
-fn main() -> anyhow::Result<()> {
-    let store = build_store()?;
-    
-    // Run geometric-graph pathfinding
-    let path = g3_a_star(
-        &store,
-        0,  // start node
-        6,  // goal node
-        Lambda { edge: 1.0, geo: 0.1 }, // cost function
-        1.0 // heuristic weight
-    );
-    
-    // Run voxel-frontier BFS
-    let traversal = vfbfs(&store, 0);
-    
-    Ok(())
-}
+The database uses a layered architecture:
+- **Storage Layer**: Memory-mapped files with WAL (Write-Ahead Logging)
+- **Spatial Index**: Octree for 3D spatial queries
+- **Graph Storage**: CSR (Compressed Sparse Row) format for edges
+- **Concurrency**: Epoch-based MVCC (partially implemented)
+- **Acceleration**: Optional GPU support via ROCm/HIP
+
+## Hardware Requirements
+
+### Minimum
+- x86_64 CPU with AVX2 support
+- 4GB RAM
+- Linux (tested on Arch Linux)
+
+### For GPU Acceleration
+- AMD GPU with ROCm support (tested on RX 7900 XT)
+- ROCm 6.0+
+- 16GB RAM recommended
+
+## Development
+
+This is a solo research project. Contributions are not currently being accepted as the architecture is still in flux and the codebase is experimental.
+
+### Building
+
+```bash
+# Standard build (CPU only)
+cargo build
+
+# With ROCm GPU acceleration
+cargo build --features rocm-acceleration
+
+# Run clippy
+cargo clippy -- -D warnings
+
+# Run tests
+cargo test
 ```
 
-## Mathematical Foundations
+## Research Goals
 
-### G3-A* Cost Function
-The geometric-graph A* algorithm uses a multi-objective cost function:
-```
-cost(e) = λ₁ * w_edge(e) + λ₂ * ||p(u) - p(v)||² + λ₃ * φ_chunk(e)
-```
+This project explores:
+1. **Spatial-Graph Duality**: Treating spatial and graph properties as equally important
+2. **GPU Acceleration**: Using AMD ROCm for graph operations
+3. **Novel Algorithms**: Geometric optimizations for graph traversal
+4. **Formal Verification**: Integration with Kani, Dafny, Lean (exploratory)
 
-Where:
-- `w_edge(e)`: Semantic edge weight
-- `||p(u) - p(v)||²`: Geometric distance
-- `φ_chunk(e)`: Voxel/chunk transition penalty
-- `λ₁, λ₂, λ₃`: Multi-objective weights
+## License
 
-### OAKN Spatial Pruning
-The octree-accelerated k-hop uses spatial pre-filtering:
-```
-candidates = octree.range_query(center, radius)
-result = bfs_restricted_to(candidates, max_hops)
-```
+MIT License - See LICENSE file for details
 
-This achieves 80-95% octant rejection for localized queries.
+## Disclaimer
 
-## Verification Foundation
+This is experimental research software. Do not use in production. No warranties or support provided.
 
-### Kani Integration
-- Safety checks for arithmetic and bounds
-- Model checking for low-level bugs
-- Integration points for formal verification
+---
 
-### Dafny Specifications
-- Behavioral contracts for API functions
-- Refinement mappings with implementations
-- Specification of algorithmic properties
-
-### Lean Proofs
-- Mathematical correctness of algorithms
-- Submodularity proofs for optimization
-- Admissibility proofs for heuristics
-
-## Production Readiness
-
-✅ **All concurrency tests pass**: 11/11 with thread safety verified  
-✅ **Memory safety guaranteed**: By Rust ownership system  
-✅ **Performance targets met**: All optimizations achieved  
-✅ **Formal verification foundation**: Ready for mathematical proofs  
-✅ **Spatial-graph duality**: Complete integration of 3D and graph properties  
-✅ **Zero runtime faults**: No panics or undefined behavior  
-
-## Next Steps
-
-With the foundation complete, GeoGraphDB is positioned for:
-1. **Advanced verification**: Full mathematical proofs and model checking
-2. **Performance optimization**: GPU acceleration and parallel processing
-3. **Algorithm expansion**: Additional spatial-graph algorithms
-4. **Production deployment**: Scaling and infrastructure considerations
-
-## Research Impact
-
-This implementation demonstrates that treating spatial and graph properties as co-primary enables algorithms with:
-- Unprecedented geometric optimizations for graph traversal
-- Massive pruning opportunities through spatial indexing
-- High-concurrency operations with MVCC snapshot isolation
-- Mathematical correctness with formal verification foundation
-- Production scalability with efficient memory management
-
-GeoGraphDB represents a new paradigm in graph databases where geometric properties unlock optimization opportunities impossible in traditional systems.
+**Note**: This README reflects the actual state of the project as of November 2025. Previous documentation may have been overly optimistic about implementation status.

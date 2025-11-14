@@ -50,6 +50,12 @@ pub fn radix_sort_pairs_f32_u64(
     // Perform two-phase allocation to get required temp storage size
     let mut temp_storage_size: usize = 0;
 
+    // SAFETY:
+    // - temp_storage is null (valid for size query phase)
+    // - temp_storage_size is a valid mutable pointer for output
+    // - All device buffer pointers are valid and properly allocated
+    // - All parameters have correct values and types
+    // - rocprim_ffi functions are properly wrapped FFI calls
     unsafe {
         let result = rocprim_ffi::rocprim_radix_sort_f32_u64(
             std::ptr::null_mut(), // temp storage (null to query size)
