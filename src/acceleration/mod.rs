@@ -24,13 +24,18 @@ pub mod amd_rocm; // Real ROCm implementation
 pub mod compute_backend;
 pub mod compute_context;
 pub mod compute_pipeline;
+pub mod device_buffer;
+pub mod gpu_error;
 pub mod gpu_layout;
+pub mod gpu_runtime; // Safe abstractions for HIP kernel launches
 pub mod gpu_safety; // GPU safety guards to prevent system freezes
 pub mod lsts_mvcc;
 pub mod mvcc_coordinator;
 pub mod rcu_si;
 pub mod rocm_backend; // ROCm compute backend with thread-confined worker
 pub mod rocm_kernel_manager; // Kernel manager for standard ROCm libraries
+pub mod rocprim_ffi;
+pub mod rocprim_safe;
 pub mod scrdt_mvcc;
 #[cfg(feature = "simd-backend")]
 pub mod simd_backend;
@@ -90,6 +95,9 @@ pub trait GpuGraphOps {
 
     /// Accelerated k-NN search using spatial indexing
     fn gpu_knn_search(&self, center: Vec3, k: usize, candidates: &[NodeRec]) -> Result<Vec<u64>>;
+
+    /// GPU-accelerated sorting of key-value pairs (distances and node IDs)
+    fn gpu_sort_pairs(&self, distances: &[f32], node_ids: &[u64], k: usize) -> Result<Vec<u64>>;
 }
 
 /// Accelerator implementation using CPU operations.
@@ -384,6 +392,23 @@ impl GpuGraphOps for GpuAccelerator {
 
         // Take k nearest
         let result: Vec<u64> = distances.iter().take(k).map(|nd| nd.node_id).collect();
+
+        Ok(result)
+    }
+
+    fn gpu_sort_pairs(&self, distances: &[f32], node_ids: &[u64], k: usize) -> Result<Vec<u64>> {
+        // CPU fallback implementation: zip, sort, and take first k
+        let mut pairs: Vec<(f32, u64)> = distances.iter()
+            .zip(node_ids)
+            .map(|(dist, id)| (*dist, *id))
+            .collect();
+
+        pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        let result: Vec<u64> = pairs.into_iter()
+            .take(k)
+            .map(|(_, id)| id)
+            .collect();
 
         Ok(result)
     }

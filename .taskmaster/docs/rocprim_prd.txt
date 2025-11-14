@@ -1,0 +1,725 @@
+# rocPRIM GPU Acceleration Integration PRD
+
+## Executive Summary
+
+Enable 10-100x faster k-NN sorting by integrating AMD's battle-tested rocPRIM library instead of debugging custom HIP/ROCm kernels. This pragmatic approach uses proven GPU libraries for 80% of operations, reserving custom kernels only for domain-specific algorithms (Morton encoding, octree traversal, G3-A*, VFBFS, OAKN).
+
+**Critical Gap**: No Rust bindings exist for rocPRIM (parallel primitives library essential for GPU-accelerated sorting).
+
+**Solution**: Create thin C++ FFI wrapper exposing rocPRIM's template functions via extern "C" interface.
+
+**Expected Impact**:
+- 10-100x speedup for k-NN sorting (N > 10k elements)
+- Validates GPU acceleration architecture end-to-end
+- Establishes foundation for rocBLAS, rocFFT integration
+- Contributes rocprim-rs crate to Rust ecosystem
+
+**Timeline**: 5-7 days (36-50 hours)
+**Priority**: High (Critical Path - unblocks GPU roadmap)
+
+---
+
+## Task 1: Create rocPRIM C++ FFI Wrapper
+
+**Objective**: Implement thin C wrapper around rocPRIM's C++ template library for Rust FFI integration.
+
+**Why C++ Wrapper is Necessary**:
+rocPRIM is a header-only C++ template library. Templates don't export to C ABI until instantiated. Rust cannot directly include C++ headers or handle template syntax. HIP/ROCm uses C++ extensions (__device__, __host__). Standard practice: create C wrapper that instantiates templates, then call from Rust.
+
+**Implementation Files**:
+- `src/acceleration/rocprim_wrapper.cpp` - C++ wrapper with extern "C" functions
+- `src/acceleration/rocprim_wrapper.h` - C header declarations
+- `build.rs` - hipcc compilation with GPU architecture detection
+
+**Subtasks**:
+
+### 1.1: Write rocprim_wrapper.cpp
+Create C++ wrapper file with radix_sort_pairs function for f32 keys + u64 values.
+
+```cpp
+// src/acceleration/rocprim_wrapper.cpp
+#include <hip/hip_runtime.h>
+#include <rocprim/rocprim.hpp>
+
+extern "C" {
+    hipError_t rocprim_radix_sort_f32_u64(
+        void* temp_storage,
+        size_t* storage_size,
+        float* keys_in,
+        float* keys_out,
+        uint64_t* values_in,
+        uint64_t* values_out,
+        size_t size
+    ) {
+        return rocprim::radix_sort_pairs(
+            temp_storage, *storage_size,
+            keys_in, keys_out,
+            values_in, values_out,
+            size
+        );
+    }
+}
+```
+
+**Estimated**: 2 hours
+
+### 1.2: Create rocprim_wrapper.h
+C header file with function declarations for Rust FFI.
+
+```c
+// src/acceleration/rocprim_wrapper.h
+#ifndef ROCPRIM_WRAPPER_H
+#define ROCPRIM_WRAPPER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum {
+    HIP_SUCCESS = 0,
+    HIP_ERROR_INVALID_VALUE = 1,
+    // ... other error codes
+} hipError_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+hipError_t rocprim_radix_sort_f32_u64(
+    void* temp_storage,
+    size_t* storage_size,
+    float* keys_in,
+    float* keys_out,
+    uint64_t* values_in,
+    uint64_t* values_out,
+    size_t size
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // ROCPRIM_WRAPPER_H
+```
+
+**Estimated**: 1 hour
+
+### 1.3: Update build.rs for hipcc compilation
+Add GPU architecture detection and hipcc compilation.
+
+```rust
+// build.rs additions
+fn compile_rocprim_wrapper(rocm_path: &str) {
+    let arch = detect_gpu_arch().unwrap_or("gfx1100".to_string());
+
+    cc::Build::new()
+        .cpp(true)
+        .file("src/acceleration/rocprim_wrapper.cpp")
+        .include(format!("{}/include", rocm_path))
+        .compiler("hipcc")
+        .flag(&format!("--offload-arch={}", arch))
+        .flag("-std=c++17")
+        .flag("-fPIC")
+        .compile("rocprim_wrapper");
+}
+
+fn detect_gpu_arch() -> Option<String> {
+    let output = std::process::Command::new("rocminfo")
+        .output()
+        .ok()?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if line.contains("gfx") {
+            if let Some(arch) = line.split_whitespace()
+                .find(|s| s.starts_with("gfx")) {
+                return Some(arch.to_string());
+            }
+        }
+    }
+    None
+}
+```
+
+**Estimated**: 3 hours
+
+### 1.4: Test wrapper compilation
+Verify wrapper compiles and links successfully.
+
+```bash
+# Test compilation
+ROCM_PATH=/opt/rocm cargo build --release --features rocm-acceleration
+
+# Verify symbols exported
+nm -D target/release/librocprim_wrapper.a | grep rocprim_radix_sort
+```
+
+**Estimated**: 2 hours
+
+**Acceptance Criteria**:
+- ✅ Wrapper compiles with hipcc without warnings
+- ✅ Links with libamdhip64.so successfully
+- ✅ Exports rocprim_radix_sort_f32_u64 symbol
+- ✅ GPU architecture auto-detected (gfx1100 for RX 7900 XTX)
+- ✅ build.rs handles missing ROCm gracefully
+
+**Total Estimated**: 8 hours
+
+---
+
+## Task 2: Create Rust FFI Bindings for rocPRIM
+
+**Objective**: Write safe Rust wrappers providing memory safety, error handling, and idiomatic API.
+
+**Implementation Files**:
+- `src/acceleration/rocprim_ffi.rs` - Raw FFI declarations
+- `src/acceleration/rocprim_safe.rs` - Safe wrappers
+- `src/acceleration/device_buffer.rs` - GPU memory RAII abstraction
+- `src/acceleration/gpu_error.rs` - Error types
+
+**Subtasks**:
+
+### 2.1: Write raw FFI declarations
+
+```rust
+// src/acceleration/rocprim_ffi.rs
+#[repr(C)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum HipError {
+    Success = 0,
+    InvalidValue = 1,
+    OutOfMemory = 2,
+    // ... other variants
+}
+
+#[link(name = "rocprim_wrapper", kind = "static")]
+#[link(name = "amdhip64", kind = "dylib")]
+extern "C" {
+    pub fn rocprim_radix_sort_f32_u64(
+        temp_storage: *mut std::ffi::c_void,
+        storage_size: *mut usize,
+        keys_in: *const f32,
+        keys_out: *mut f32,
+        values_in: *const u64,
+        values_out: *mut u64,
+        size: usize,
+    ) -> HipError;
+}
+```
+
+**Estimated**: 2 hours
+
+### 2.2: Create DeviceBuffer<T> abstraction
+
+```rust
+// src/acceleration/device_buffer.rs
+pub struct DeviceBuffer<T> {
+    ptr: *mut T,
+    len: usize,
+    _phantom: PhantomData<T>,
+}
+
+impl<T> DeviceBuffer<T> {
+    pub fn new(len: usize) -> Result<Self, GpuError> {
+        let mut ptr: *mut T = std::ptr::null_mut();
+        let size = len * std::mem::size_of::<T>();
+
+        unsafe {
+            let err = hipMalloc(&mut ptr as *mut *mut T as *mut *mut c_void, size);
+            if err != HipError::Success {
+                return Err(GpuError::AllocationFailed(err));
+            }
+        }
+
+        Ok(Self {
+            ptr,
+            len,
+            _phantom: PhantomData,
+        })
+    }
+
+    pub fn copy_from_host(&mut self, data: &[T]) -> Result<(), GpuError> {
+        unsafe {
+            let err = hipMemcpy(
+                self.ptr as *mut c_void,
+                data.as_ptr() as *const c_void,
+                data.len() * std::mem::size_of::<T>(),
+                HipMemcpyKind::HostToDevice,
+            );
+            if err != HipError::Success {
+                return Err(GpuError::MemcpyFailed(err));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<T> Drop for DeviceBuffer<T> {
+    fn drop(&mut self) {
+        unsafe {
+            hipFree(self.ptr as *mut c_void);
+        }
+    }
+}
+```
+
+**Estimated**: 3 hours
+
+### 2.3: Implement GpuError enum
+
+```rust
+// src/acceleration/gpu_error.rs
+#[derive(Debug, thiserror::Error)]
+pub enum GpuError {
+    #[error("GPU memory allocation failed: {0:?}")]
+    AllocationFailed(HipError),
+
+    #[error("GPU memory copy failed: {0:?}")]
+    MemcpyFailed(HipError),
+
+    #[error("rocPRIM operation failed: {0:?}")]
+    RocPrimFailed(HipError),
+}
+
+impl From<HipError> for GpuError {
+    fn from(err: HipError) -> Self {
+        match err {
+            HipError::OutOfMemory => GpuError::AllocationFailed(err),
+            _ => GpuError::RocPrimFailed(err),
+        }
+    }
+}
+```
+
+**Estimated**: 1 hour
+
+### 2.4: Write safe radix_sort wrapper
+
+```rust
+// src/acceleration/rocprim_safe.rs
+pub fn radix_sort_pairs(
+    keys: &[f32],
+    values: &[u64],
+) -> Result<(Vec<f32>, Vec<u64>), GpuError> {
+    // Allocate device buffers
+    let mut d_keys_in = DeviceBuffer::new(keys.len())?;
+    let mut d_keys_out = DeviceBuffer::new(keys.len())?;
+    let mut d_values_in = DeviceBuffer::new(values.len())?;
+    let mut d_values_out = DeviceBuffer::new(values.len())?;
+
+    // Copy input to device
+    d_keys_in.copy_from_host(keys)?;
+    d_values_in.copy_from_host(values)?;
+
+    // Get temp storage size
+    let mut temp_storage_size: usize = 0;
+    unsafe {
+        rocprim_radix_sort_f32_u64(
+            std::ptr::null_mut(),
+            &mut temp_storage_size,
+            d_keys_in.as_ptr(),
+            d_keys_out.as_mut_ptr(),
+            d_values_in.as_ptr(),
+            d_values_out.as_mut_ptr(),
+            keys.len(),
+        )?;
+    }
+
+    // Allocate temp storage
+    let mut d_temp = DeviceBuffer::<u8>::new(temp_storage_size)?;
+
+    // Perform sort
+    unsafe {
+        rocprim_radix_sort_f32_u64(
+            d_temp.as_mut_ptr() as *mut c_void,
+            &mut temp_storage_size,
+            d_keys_in.as_ptr(),
+            d_keys_out.as_mut_ptr(),
+            d_values_in.as_ptr(),
+            d_values_out.as_mut_ptr(),
+            keys.len(),
+        )?;
+    }
+
+    // Copy results back
+    let mut sorted_keys = vec![0.0f32; keys.len()];
+    let mut sorted_values = vec![0u64; values.len()];
+    d_keys_out.copy_to_host(&mut sorted_keys)?;
+    d_values_out.copy_to_host(&mut sorted_values)?;
+
+    Ok((sorted_keys, sorted_values))
+}
+```
+
+**Estimated**: 2 hours
+
+**Acceptance Criteria**:
+- ✅ Raw FFI declarations match C header exactly
+- ✅ DeviceBuffer handles allocation/deallocation (no leaks)
+- ✅ GpuError provides descriptive error messages
+- ✅ Safe API compiles without unsafe blocks (except FFI boundary)
+- ✅ Unit tests pass (test allocation, copy, sort)
+- ✅ No clippy warnings
+
+**Total Estimated**: 8 hours
+
+---
+
+## Task 3: Integrate rocPRIM into k-NN Queries
+
+**Objective**: Replace CPU sorting with GPU-accelerated rocPRIM sorting in k-NN query path.
+
+**Implementation Files**:
+- `src/lib.rs` - Modify knn_query function
+- `src/acceleration/gpu_knn.rs` - GPU k-NN implementation
+- `benches/knn_gpu_vs_cpu.rs` - Performance validation
+
+**Subtasks**:
+
+### 3.1: Add GPU path to knn_query
+
+```rust
+// src/lib.rs
+pub fn knn_query(
+    store: &Store,
+    query_point: (f32, f32, f32),
+    k: usize,
+) -> Result<Vec<(u64, f32)>, GeoGraphError> {
+    // Compute distances (CPU SIMD for now, GPU later)
+    let candidates = store.octree.query_sphere(query_point, initial_radius);
+    let mut distances: Vec<f32> = Vec::with_capacity(candidates.len());
+    let mut node_ids: Vec<u64> = Vec::with_capacity(candidates.len());
+
+    for candidate in candidates {
+        let dist = euclidean_distance_3d(query_point, candidate.pos);
+        distances.push(dist);
+        node_ids.push(candidate.id);
+    }
+
+    // GPU-accelerated sorting
+    #[cfg(feature = "rocm-acceleration")]
+    {
+        if distances.len() > 10_000 {
+            // Use GPU for large datasets
+            let (sorted_dists, sorted_ids) =
+                rocprim_safe::radix_sort_pairs(&distances, &node_ids)?;
+            return Ok(sorted_dists.into_iter()
+                .zip(sorted_ids)
+                .take(k)
+                .collect());
+        }
+    }
+
+    // CPU fallback for small datasets or no GPU
+    let mut pairs: Vec<_> = distances.into_iter()
+        .zip(node_ids)
+        .collect();
+    pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    Ok(pairs.into_iter().take(k).collect())
+}
+```
+
+**Estimated**: 4 hours
+
+### 3.2: Create GPU k-NN benchmark
+
+```rust
+// benches/knn_gpu_vs_cpu.rs
+use criterion::{criterion_group, criterion_main, Criterion, BenchmarkId};
+
+fn benchmark_knn_sorting(c: &mut Criterion) {
+    let mut group = c.benchmark_group("knn_sorting");
+
+    for size in [1_000, 10_000, 100_000, 1_000_000] {
+        let distances: Vec<f32> = (0..size).map(|i| i as f32).collect();
+        let node_ids: Vec<u64> = (0..size).collect();
+
+        group.bench_with_input(
+            BenchmarkId::new("cpu", size),
+            &size,
+            |b, _| {
+                b.iter(|| {
+                    let mut pairs: Vec<_> = distances.iter()
+                        .zip(&node_ids)
+                        .map(|(d, id)| (*d, *id))
+                        .collect();
+                    pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                });
+            },
+        );
+
+        #[cfg(feature = "rocm-acceleration")]
+        group.bench_with_input(
+            BenchmarkId::new("gpu", size),
+            &size,
+            |b, _| {
+                b.iter(|| {
+                    rocprim_safe::radix_sort_pairs(&distances, &node_ids).unwrap();
+                });
+            },
+        );
+    }
+
+    group.finish();
+}
+
+criterion_group!(benches, benchmark_knn_sorting);
+criterion_main!(benches);
+```
+
+**Estimated**: 3 hours
+
+### 3.3: Validate results match CPU exactly
+
+```rust
+// tests/rocprim_correctness.rs
+#[test]
+#[cfg(feature = "rocm-acceleration")]
+fn test_gpu_cpu_parity() {
+    let distances = vec![5.2, 1.3, 9.7, 2.1, 7.4];
+    let node_ids = vec![100, 101, 102, 103, 104];
+
+    // GPU sort
+    let (gpu_dists, gpu_ids) = rocprim_safe::radix_sort_pairs(&distances, &node_ids).unwrap();
+
+    // CPU sort
+    let mut cpu_pairs: Vec<_> = distances.into_iter().zip(node_ids).collect();
+    cpu_pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let (cpu_dists, cpu_ids): (Vec<_>, Vec<_>) = cpu_pairs.into_iter().unzip();
+
+    // Bit-exact comparison
+    assert_eq!(gpu_dists, cpu_dists);
+    assert_eq!(gpu_ids, cpu_ids);
+}
+```
+
+**Estimated**: 2 hours
+
+### 3.4: Add CPU fallback logic
+
+```rust
+// src/acceleration/mod.rs
+pub fn sort_knn_results(
+    distances: &[f32],
+    node_ids: &[u64],
+    k: usize,
+) -> Result<Vec<(f32, u64)>, GeoGraphError> {
+    #[cfg(feature = "rocm-acceleration")]
+    {
+        if distances.len() > 10_000 {
+            match rocprim_safe::radix_sort_pairs(distances, node_ids) {
+                Ok((sorted_dists, sorted_ids)) => {
+                    return Ok(sorted_dists.into_iter()
+                        .zip(sorted_ids)
+                        .take(k)
+                        .collect());
+                }
+                Err(e) => {
+                    eprintln!("GPU sort failed ({}), falling back to CPU", e);
+                    // Fall through to CPU path
+                }
+            }
+        }
+    }
+
+    // CPU fallback
+    let mut pairs: Vec<_> = distances.iter()
+        .zip(node_ids)
+        .map(|(d, id)| (*d, *id))
+        .collect();
+    pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    Ok(pairs.into_iter().take(k).collect())
+}
+```
+
+**Estimated**: 2 hours
+
+**Acceptance Criteria**:
+- ✅ GPU k-NN produces identical results to CPU (bit-exact)
+- ✅ 10x+ speedup for N > 50k elements
+- ✅ Graceful fallback to CPU when GPU unavailable
+- ✅ <5% overhead from memory transfers
+- ✅ All existing k-NN tests pass
+- ✅ No performance regressions for small queries (<10k)
+
+**Total Estimated**: 11 hours
+
+---
+
+## Task 4: Benchmark and Document Integration
+
+**Objective**: Comprehensive performance validation and documentation.
+
+**Implementation Files**:
+- `benches/rocprim_performance.rs`
+- `docs/rocm/ROCPRIM_PERFORMANCE_RESULTS.md`
+- `src/predictive_planner.rs` (cost model updates)
+
+**Subtasks**:
+
+### 4.1: Create comprehensive benchmark suite
+
+```rust
+// benches/rocprim_performance.rs
+fn benchmark_scalability(c: &mut Criterion) {
+    let mut group = c.benchmark_group("rocprim_scalability");
+
+    for size in [1_000, 10_000, 50_000, 100_000, 500_000, 1_000_000] {
+        let distances: Vec<f32> = (0..size)
+            .map(|_| rand::random::<f32>())
+            .collect();
+        let node_ids: Vec<u64> = (0..size).collect();
+
+        group.throughput(criterion::Throughput::Elements(size as u64));
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, _| {
+                b.iter(|| {
+                    rocprim_safe::radix_sort_pairs(&distances, &node_ids).unwrap();
+                });
+            },
+        );
+    }
+
+    group.finish();
+}
+```
+
+**Estimated**: 4 hours
+
+### 4.2: Profile with rocprof
+
+```bash
+# Generate rocprof traces
+rocprof --stats cargo bench rocprim_performance
+
+# Analyze kernel execution time
+rocprof --hsa-trace --sys-trace cargo bench
+
+# Check GPU utilization
+rocprof --hip-trace cargo bench
+```
+
+**Estimated**: 3 hours
+
+### 4.3: Document performance results
+
+Create `docs/rocm/ROCPRIM_PERFORMANCE_RESULTS.md` with:
+- Throughput graphs (elements/sec vs dataset size)
+- Speedup comparison (GPU vs CPU)
+- Crossover point analysis
+- Memory transfer overhead breakdown
+- GPU utilization metrics
+
+**Estimated**: 4 hours
+
+### 4.4: Update cost model
+
+```rust
+// src/predictive_planner.rs
+impl CostModel {
+    pub fn estimate_knn_sort_cost(&self, n: usize) -> Duration {
+        const GPU_CROSSOVER: usize = 10_000;
+        const GPU_THROUGHPUT_ELEM_PER_SEC: f64 = 50_000_000.0; // 50M elements/sec
+        const CPU_THROUGHPUT_ELEM_PER_SEC: f64 = 1_000_000.0;  // 1M elements/sec
+
+        if self.gpu_available && n > GPU_CROSSOVER {
+            // GPU path: transfer overhead + compute
+            let transfer_cost = Duration::from_micros(100); // 100μs overhead
+            let compute_cost = Duration::from_secs_f64(n as f64 / GPU_THROUGHPUT_ELEM_PER_SEC);
+            transfer_cost + compute_cost
+        } else {
+            // CPU path
+            Duration::from_secs_f64(n as f64 / CPU_THROUGHPUT_ELEM_PER_SEC)
+        }
+    }
+}
+```
+
+**Estimated**: 2 hours
+
+**Acceptance Criteria**:
+- ✅ Benchmarks run for 1k, 10k, 100k, 1M elements
+- ✅ 10x+ speedup validated for N > 50k
+- ✅ Crossover point documented (likely 10k-20k elements)
+- ✅ Profiling identifies no major bottlenecks
+- ✅ Cost model updated with real GPU measurements
+- ✅ Performance results documented with graphs
+
+**Total Estimated**: 13 hours
+
+---
+
+## Success Metrics
+
+### Functional
+- ✅ rocPRIM wrapper compiles with hipcc
+- ✅ Rust FFI bindings are memory-safe
+- ✅ GPU k-NN results match CPU exactly
+- ✅ Graceful CPU fallback works
+- ✅ All tests pass (unit + integration)
+
+### Performance
+- ✅ 10-100x speedup for N > 10k elements
+- ✅ <1ms GPU dispatch overhead
+- ✅ <5% memory transfer overhead
+- ✅ Crossover point 10k-20k elements
+
+### Quality
+- ✅ Zero unsafe code outside FFI boundary
+- ✅ No clippy warnings
+- ✅ Comprehensive documentation
+- ✅ Clean feature-gated API
+
+---
+
+## Dependencies
+
+### System Requirements
+- AMD GPU: RDNA3 (RX 7900 series) or CDNA (MI series)
+- ROCm version: 6.3 or later
+- RAM: 32GB+ for large test datasets
+- Storage: 50GB+ for ROCm installation
+
+### Rust Dependencies
+```toml
+[dependencies]
+thiserror = "1.0"
+
+[build-dependencies]
+cc = "1.0"
+
+[dev-dependencies]
+criterion = "0.5"
+rand = "0.8"
+
+[features]
+rocm-acceleration = []
+```
+
+---
+
+## Risk Mitigation
+
+| Risk | Likelihood | Impact | Mitigation |
+|------|-----------|--------|------------|
+| hipcc compilation fails | Low | High | Test on RX 7900 XTX, document ROCm version |
+| Memory leaks in FFI | Medium | High | Comprehensive RAII wrappers, valgrind tests |
+| Performance regression | Low | Medium | Benchmark before/after, require 10x+ speedup |
+| GPU unavailable | Medium | Low | CPU fallback already implemented |
+
+---
+
+## Related Documentation
+
+- **docs/rocm/EXECUTIVE_SUMMARY.md** - 15-minute decision document
+- **docs/rocm/ROCM_LIBRARIES_TECHNICAL_RESEARCH.md** - Full library analysis
+- **docs/rocm/ROCM_INTEGRATION_GUIDE.md** - Code examples and patterns
+- **docs/GPU-PRAGMATIC-APPROACH.md** - Strategy rationale
+
+---
+
+**Document Version**: 1.0
+**Last Updated**: 2025-11-13
+**Author**: Technical Research Team
+**Status**: Ready for Implementation

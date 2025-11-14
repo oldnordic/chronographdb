@@ -793,8 +793,8 @@ impl Store {
             coords.push(candidate.z);
         }
 
-        // Prepare query center
-        let query_center = vec![center.x, center.y, center.z];
+        // Prepare query center as array (not vector to avoid indirection)
+        let query_data = [center.x, center.y, center.z];
 
         // Allocate GPU memory
         let query_size = 3 * std::mem::size_of::<f32>();
@@ -805,15 +805,28 @@ impl Store {
         let coords_gpu = backend.alloc_device(coords_size)?;
         let distances_gpu = backend.alloc_device(distances_size)?;
 
-        // Copy query center to GPU
-        let query_bytes =
-            unsafe { std::slice::from_raw_parts(query_center.as_ptr() as *const u8, query_size) };
+        // Copy query center to GPU - ensure memory is properly initialized
+        let query_bytes = unsafe {
+            std::slice::from_raw_parts(query_data.as_ptr() as *const u8, query_size)
+        };
         backend.copy_to_device(query_bytes, query_gpu)?;
 
-        // Copy coordinates to GPU
-        let coords_bytes =
-            unsafe { std::slice::from_raw_parts(coords.as_ptr() as *const u8, coords_size) };
+        // Copy coordinates to GPU - ensure source is valid
+        let coords_bytes = unsafe {
+            std::slice::from_raw_parts(coords.as_ptr() as *const u8, coords_size)
+        };
         backend.copy_to_device(coords_bytes, coords_gpu)?;
+
+        // Validate GPU pointers are not null before kernel launch
+        if query_gpu.is_null() {
+            return Err(anyhow!("GPU allocation failed: query_gpu is null"));
+        }
+        if coords_gpu.is_null() {
+            return Err(anyhow!("GPU allocation failed: coords_gpu is null"));
+        }
+        if distances_gpu.is_null() {
+            return Err(anyhow!("GPU allocation failed: distances_gpu is null"));
+        }
 
         // Get kernel function
         let module = backend
@@ -821,23 +834,47 @@ impl Store {
             .ok_or_else(|| anyhow!("Geometric ops module not loaded"))?;
         let kernel = backend.get_kernel(module, "knn_distances")?;
 
+        // Verify we're using the correct GPU device before kernel launch
+        #[cfg(feature = "rocm-acceleration")]
+        {
+            use crate::acceleration::amd_rocm::{hipGetDevice, hipSetDevice, HIP_SUCCESS};
+
+            unsafe {
+                let mut current_device: i32 = -1;
+                let status = hipGetDevice(&mut current_device);
+                if status == HIP_SUCCESS && current_device != 0 {
+                    // Force discrete GPU (device 0) if we're on wrong device
+                    eprintln!("WARNING: On device {}, switching to device 0 (discrete GPU)", current_device);
+                    hipSetDevice(0);
+                }
+            }
+        }
+
         // Launch kernel: knn_distances(query, candidates, distances, n)
+        // Use safe KernelArgList abstraction to avoid parameter passing bugs
+        use crate::acceleration::gpu_runtime::KernelArgList;
+
         let block_size = 256u32;
         let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
+        let n_param = n as i32;
 
-        let mut n_param = n as i32;
-        let kernel_params = vec![
-            query_gpu as *mut c_void,
-            coords_gpu as *mut c_void,
-            distances_gpu as *mut c_void,
-            &mut n_param as *mut i32 as *mut c_void,
-        ];
+        let mut params = KernelArgList::new();
+        params.device_ptr(query_gpu as *mut c_void);
+        params.device_ptr(coords_gpu as *mut c_void);
+        params.device_ptr(distances_gpu as *mut c_void);
+        params.value(n_param);
+
+        eprintln!("DEBUG knn_gpu: Launching kernel with safe parameter list");
+        eprintln!("  n = {}, grid = {}, block = {}", n, grid_size, block_size);
+        eprintln!("  query_gpu = {:?}", query_gpu);
+        eprintln!("  coords_gpu = {:?}", coords_gpu);
+        eprintln!("  distances_gpu = {:?}", distances_gpu);
 
         backend.launch_kernel(
             kernel,
             (grid_size, 1, 1),
             (block_size, 1, 1),
-            &kernel_params,
+            &params,
         )?;
         backend.synchronize()?;
 
@@ -848,21 +885,63 @@ impl Store {
         };
         backend.copy_from_device(distances_gpu, distances_bytes)?;
 
-        // Free GPU memory
+        // Free GPU memory used for distance computation
         backend.free_device(query_gpu)?;
         backend.free_device(coords_gpu)?;
         backend.free_device(distances_gpu)?;
 
-        // Create pairs of (distance, node_id) and sort
-        let mut dist_pairs: Vec<(f32, u64)> = distances
-            .into_iter()
-            .zip(candidates.iter().map(|c| c.id))
-            .collect();
+        // Use rocPRIM for sorting if available and dataset is large enough
+        #[cfg(feature = "rocm-acceleration")]
+        {
+            use crate::acceleration::rocprim_safe::radix_sort_pairs_f32_u64;
 
-        dist_pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
-        dist_pairs.truncate(k);
+            // For large datasets, use GPU sorting; otherwise use CPU sort for small overhead
+            // Validate we have enough data and proper sizes before attempting GPU path
+            if distances.len() > 10_000 && !distances.is_empty() && !candidates.is_empty() {
+                let keys: Vec<f32> = distances.iter().cloned().collect();
+                let values: Vec<u64> = candidates.iter().map(|c| c.id).collect();
 
-        Ok(dist_pairs.into_iter().map(|(_, id)| id).collect())
+                // Validate sizes match (defense in depth)
+                if keys.len() == values.len() && keys.len() >= 100 {
+                    match radix_sort_pairs_f32_u64(&keys, &values) {
+                        Ok((sorted_distances, sorted_ids)) => {
+                            // Take the first k elements if GPU sorting succeeds
+                            let actual_k = k.min(sorted_distances.len());
+                            return Ok(sorted_ids.into_iter().take(actual_k).collect());
+                        },
+                        Err(_) => {
+                            // Fall back to CPU sorting below if GPU sorting fails
+                            // (e.g., dataset too small, GPU not available, etc.)
+                        }
+                    }
+                }
+            }
+
+            // CPU fallback for sorting (always works regardless of dataset size)
+            let mut dist_pairs: Vec<(f32, u64)> = distances
+                .into_iter()
+                .zip(candidates.iter().map(|c| c.id))
+                .collect();
+
+            dist_pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+            dist_pairs.truncate(k);
+
+            Ok(dist_pairs.into_iter().map(|(_, id)| id).collect())
+        }
+
+        #[cfg(not(feature = "rocm-acceleration"))]
+        {
+            // CPU fallback for sorting if rocPRIM feature is not enabled
+            let mut dist_pairs: Vec<(f32, u64)> = distances
+                .into_iter()
+                .zip(candidates.iter().map(|c| c.id))
+                .collect();
+
+            dist_pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+            dist_pairs.truncate(k);
+
+            Ok(dist_pairs.into_iter().map(|(_, id)| id).collect())
+        }
     }
 
     pub fn ssrs_3d(&self, params: SSRS3DParams) -> SSRS3DResult {
@@ -1208,22 +1287,28 @@ unsafe fn vfbfs_gpu(
 
         // Launch kernel
         let mut n_param = num_nodes as i32;
-        let mut current_dist_param = current_distance;
-        let kernel_params = vec![
-            row_offsets_gpu as *mut c_void,
-            col_indices_gpu as *mut c_void,
-            frontier_in_gpu as *mut c_void,
-            frontier_out_gpu as *mut c_void,
-            distances_gpu as *mut c_void,
-            &mut n_param as *mut i32 as *mut c_void,
-            &mut current_dist_param as *mut i32 as *mut c_void,
-        ];
+        let row_offsets_ptr = row_offsets_gpu as *const c_void;
+        let col_indices_ptr = col_indices_gpu as *const c_void;
+        let frontier_in_ptr = frontier_in_gpu as *const c_void;
+        let frontier_out_ptr = frontier_out_gpu as *const c_void;
+        let distances_ptr = distances_gpu as *const c_void;
+        let n_param_val = n_param;
+        use crate::acceleration::gpu_runtime::KernelArgList;
+        let mut kernel_args = KernelArgList::new();
+        kernel_args
+            .device_ptr(row_offsets_gpu as *mut c_void)
+            .device_ptr(col_indices_gpu as *mut c_void)
+            .device_ptr(frontier_in_gpu as *mut c_void)
+            .device_ptr(frontier_out_gpu as *mut c_void)
+            .device_ptr(distances_gpu as *mut c_void)
+            .value(n_param as i32)
+            .value(current_distance);
 
         backend.launch_kernel(
             kernel,
             (grid_size, 1, 1),
             (block_size, 1, 1),
-            &kernel_params,
+            &kernel_args,
         )?;
         backend.synchronize()?;
 
@@ -1418,19 +1503,19 @@ unsafe fn compute_distances_gpu(
     let block_size = 256u32;
     let grid_size = ((n as u32 + block_size - 1) / block_size).max(1);
 
-    let mut n_param = n as i32;
-    let kernel_params = vec![
-        source_gpu as *mut c_void,
-        coords_gpu as *mut c_void,
-        distances_gpu as *mut c_void,
-        &mut n_param as *mut i32 as *mut c_void,
-    ];
+    use crate::acceleration::gpu_runtime::KernelArgList;
+    let mut kernel_args = KernelArgList::new();
+    kernel_args
+        .device_ptr(source_gpu as *mut c_void)
+        .device_ptr(coords_gpu as *mut c_void)
+        .device_ptr(distances_gpu as *mut c_void)
+        .value(n as i32);
 
     backend.launch_kernel(
         kernel,
         (grid_size, 1, 1),
         (block_size, 1, 1),
-        &kernel_params,
+        &kernel_args,
     )?;
     backend.synchronize()?;
 

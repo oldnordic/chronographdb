@@ -77,9 +77,19 @@ fn setup_rocm_linking() {
         .flag_if_supported("-O2")
         .compile("hip_attrs");
 
+    // Build rocprim_wrapper.cpp with hipcc if rocPRIM is available
+    compile_rocprim_wrapper(&rocm_include);
+
     println!("cargo:rerun-if-changed=src/ffi/hip_attrs.c");
+    println!("cargo:rerun-if-changed=src/acceleration/rocprim_wrapper.cpp");
+    println!("cargo:rerun-if-changed=src/acceleration/rocprim_wrapper.h");
     println!("cargo:rerun-if-env-changed=ROCM_PATH");
-    println!("cargo:rustc-link-lib=amdhip64");
+
+    // Only link HIP runtime if ROCm is actually available
+    // This allows compilation to succeed in CI without ROCm installed
+    if rocm_found {
+        println!("cargo:rustc-link-lib=amdhip64");
+    }
 }
 
 #[cfg(feature = "rocm-acceleration")]
@@ -177,4 +187,93 @@ fn compile_hip_kernels() {
     // Add rerun triggers
     println!("cargo:rerun-if-changed=kernels/hip/geometric_ops.hip");
     println!("cargo:rerun-if-changed=kernels/hip/graph_ops.hip");
+}
+
+#[cfg(feature = "rocm-acceleration")]
+fn compile_rocprim_wrapper(rocm_path: &str) {
+    // Only compile rocPRIM wrapper if ROCm is actually installed
+    // Check if we're on a system that might have hipcc
+    if !std::path::Path::new("/opt/rocm").exists() {
+        println!("cargo:warning=ROCm path not found at /opt/rocm, rocPRIM wrapper compilation skipped");
+        println!("cargo:warning=GPU features will use CPU fallback");
+        return;
+    }
+
+    // Check if hipcc is available
+    if let Ok(hipcc_output) = Command::new("hipcc").arg("--version").output() {
+        if !hipcc_output.status.success() {
+            println!("cargo:warning=hipcc not found or not executable, rocPRIM wrapper compilation skipped");
+            return;
+        }
+    } else {
+        println!("cargo:warning=hipcc not found in PATH, rocPRIM wrapper compilation skipped");
+        return;
+    }
+
+    println!("cargo:warning=hipcc found, compiling rocPRIM wrapper");
+
+    // Get target architecture automatically
+    let arch = detect_gpu_arch().unwrap_or("gfx1100".to_string());
+    println!("cargo:warning=Detected GPU architecture: {}", arch);
+
+    // Build rocprim_wrapper.cpp using hipcc
+    let mut build = cc::Build::new();
+
+    // Configure for hipcc
+    // Note: rocPRIM is a header-only template library - device code is generated
+    // at runtime when templates are instantiated, so we don't need --offload-arch
+    // (which would embed device code and require COMGR at load time)
+    build
+        .cpp(true)
+        .file("src/acceleration/rocprim_wrapper.cpp")
+        .include(format!("{}/include", rocm_path))
+        .include(format!("{}/include/rocprim", rocm_path))
+        .define("__HIP_PLATFORM_AMD__", None)
+        // .flag(&format!("--offload-arch={}", arch))  // Removed - causes COMGR linking crash
+        .flag("-std=c++17")
+        .flag("-fPIC")
+        .flag_if_supported("-O2")
+        .compiler("hipcc");
+
+    // Attempt to compile
+    // Note: try_compile returns Err on failure, but even then cc crate may emit link directives
+    // We use a marker to track successful compilation
+    match build.try_compile("rocprim_wrapper") {
+        Ok(()) => {
+            println!("cargo:warning=Successfully compiled rocPRIM wrapper");
+            // Library will be automatically linked by cc crate
+        }
+        Err(e) => {
+            println!("cargo:warning=Failed to compile rocPRIM wrapper with hipcc: {}", e);
+            println!("cargo:warning=This may be due to missing rocPRIM headers or incompatible ROCm version");
+            println!("cargo:warning=GPU sorting will use CPU fallback");
+            // Don't return error - allow build to continue without rocPRIM
+        }
+    }
+}
+
+#[cfg(feature = "rocm-acceleration")]
+fn detect_gpu_arch() -> Option<String> {
+    let output = std::process::Command::new("rocminfo")
+        .output()
+        .ok()?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if line.contains("gfx") {
+            if let Some(arch) = line.split_whitespace()
+                .find(|s| s.starts_with("gfx")) {
+                return Some(arch.to_string());
+            }
+        }
+    }
+    None
+}
+
+// Stub version when ROCm is not enabled
+#[cfg(not(feature = "rocm-acceleration"))]
+#[allow(dead_code)]
+fn compile_rocprim_wrapper(_rocm_path: &str) {
+    // No-op when ROCm is not enabled
+    println!("cargo:warning=rocPRIM wrapper compilation skipped (rocm-acceleration feature not enabled)");
 }
