@@ -82,6 +82,12 @@ impl KernelArgList {
         let size = std::mem::size_of::<T>();
         self.data.resize(start_pos + size, 0);
 
+        // SAFETY:
+        // - &val as *const T is a valid pointer to the value to be copied
+        // - self.data.as_mut_ptr().add(start_pos) is a valid mutable pointer within our buffer
+        // - size is the correct size of the value (std::mem::size_of::<T>())
+        // - Memory is properly allocated and there's enough space in the buffer
+        // - The copied data remains valid as long as KernelArgList exists
         unsafe {
             std::ptr::copy_nonoverlapping(
                 &val as *const T as *const u8,
