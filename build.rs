@@ -272,6 +272,7 @@ fn detect_gpu_arch() -> Option<String> {
 
 // Stub version when ROCm is not enabled
 #[cfg(not(feature = "rocm-acceleration"))]
+#[allow(dead_code)]
 fn compile_rocprim_wrapper(_rocm_path: &str) {
     // No-op when ROCm is not enabled
     println!("cargo:warning=rocPRIM wrapper compilation skipped (rocm-acceleration feature not enabled)");

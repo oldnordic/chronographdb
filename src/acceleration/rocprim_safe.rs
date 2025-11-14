@@ -76,7 +76,7 @@ pub fn radix_sort_pairs_f32_u64(
     // Perform the actual sort
     unsafe {
         let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr() as *mut std::ffi::c_void
+            d_temp.as_ptr()
         } else {
             std::ptr::null_mut()
         };
@@ -158,7 +158,7 @@ pub fn radix_sort_pairs_f32_u64_desc(
     // Perform the actual sort
     unsafe {
         let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr() as *mut std::ffi::c_void
+            d_temp.as_ptr()
         } else {
             std::ptr::null_mut()
         };
@@ -206,9 +206,9 @@ pub fn radix_sort_pairs_u32_u64(
     let n = keys.len();
 
     // Create device buffers for input and output
-    let mut d_keys_in = DeviceBuffer::from_host_slice(keys)?;
+    let d_keys_in = DeviceBuffer::from_host_slice(keys)?;
     let mut d_keys_out = DeviceBuffer::<u32>::new(n)?;
-    let mut d_values_in = DeviceBuffer::from_host_slice(values)?;
+    let d_values_in = DeviceBuffer::from_host_slice(values)?;
     let mut d_values_out = DeviceBuffer::<u64>::new(n)?;
 
     // Perform two-phase allocation to get required temp storage size
@@ -240,7 +240,7 @@ pub fn radix_sort_pairs_u32_u64(
     // Perform the actual sort
     unsafe {
         let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr() as *mut std::ffi::c_void
+            d_temp.as_ptr()
         } else {
             std::ptr::null_mut()
         };
@@ -288,9 +288,9 @@ pub fn radix_sort_pairs_u32_u64_desc(
     let n = keys.len();
 
     // Create device buffers for input and output
-    let mut d_keys_in = DeviceBuffer::from_host_slice(keys)?;
+    let d_keys_in = DeviceBuffer::from_host_slice(keys)?;
     let mut d_keys_out = DeviceBuffer::<u32>::new(n)?;
-    let mut d_values_in = DeviceBuffer::from_host_slice(values)?;
+    let d_values_in = DeviceBuffer::from_host_slice(values)?;
     let mut d_values_out = DeviceBuffer::<u64>::new(n)?;
 
     // Perform two-phase allocation to get required temp storage size
@@ -322,7 +322,7 @@ pub fn radix_sort_pairs_u32_u64_desc(
     // Perform the actual sort
     unsafe {
         let temp_ptr = if let Some(ref d_temp) = d_temp_storage {
-            d_temp.as_ptr() as *mut std::ffi::c_void
+            d_temp.as_ptr()
         } else {
             std::ptr::null_mut()
         };
