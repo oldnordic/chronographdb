@@ -8,7 +8,7 @@ ChronographDB is an experimental graph database written in Rust that explores th
 
 This is **NOT production-ready software**. It is a research prototype exploring ideas around:
 - Spatial-graph algorithms that leverage geometric properties
-- GPU acceleration for graph operations (experimental)
+- GPU acceleration for graph operations (ROCm/HIP integration in progress)
 - MVCC concurrency patterns for graph databases
 - Formal verification approaches for database systems
 
@@ -16,10 +16,11 @@ This is **NOT production-ready software**. It is a research prototype exploring 
 - Basic graph storage with memory-mapped files
 - Octree-based 3D spatial indexing
 - Simple pathfinding algorithms (A*, BFS variants)
+- ROCm/HIP FFI bindings (CPU fallback available)
 - Basic MVCC infrastructure
 
 ### What's In Progress
-- GPU acceleration exploration
+- GPU-accelerated sorting via rocPRIM
 - Comprehensive test coverage
 - Production-grade error handling
 - Performance benchmarking
@@ -40,6 +41,9 @@ cargo build --release
 # Run tests
 cargo test
 
+# Run with ROCm GPU acceleration (requires ROCm installed)
+cargo build --release --features rocm-acceleration
+
 # Run demo
 cargo run --release --bin geographdb
 ```
@@ -51,6 +55,7 @@ The database uses a layered architecture:
 - **Spatial Index**: Octree for 3D spatial queries
 - **Graph Storage**: CSR (Compressed Sparse Row) format for edges
 - **Concurrency**: Epoch-based MVCC (partially implemented)
+- **Acceleration**: Optional GPU support via ROCm/HIP
 
 ## Hardware Requirements
 
@@ -59,6 +64,11 @@ The database uses a layered architecture:
 - 4GB RAM
 - Linux (tested on Arch Linux)
 
+### For GPU Acceleration
+- AMD GPU with ROCm support (tested on RX 7900 XT)
+- ROCm 6.0+
+- 16GB RAM recommended
+
 ## Development
 
 This is a solo research project. Contributions are not currently being accepted as the architecture is still in flux and the codebase is experimental.
@@ -66,8 +76,11 @@ This is a solo research project. Contributions are not currently being accepted 
 ### Building
 
 ```bash
-# Standard build
+# Standard build (CPU only)
 cargo build
+
+# With ROCm GPU acceleration
+cargo build --features rocm-acceleration
 
 # Run clippy
 cargo clippy -- -D warnings
@@ -80,9 +93,9 @@ cargo test
 
 This project explores:
 1. **Spatial-Graph Duality**: Treating spatial and graph properties as equally important
-2. **GPU Acceleration**: Exploring GPU use for graph operations
+2. **GPU Acceleration**: Using AMD ROCm for graph operations
 3. **Novel Algorithms**: Geometric optimizations for graph traversal
-4. **Formal Verification**: Integration with verification tools (exploratory)
+4. **Formal Verification**: Integration with Kani, Dafny, Lean (exploratory)
 
 ## License
 
