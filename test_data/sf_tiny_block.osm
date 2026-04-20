@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="test_data">
+  <bounds minlat="37.7749" minlon="-122.4194" maxlat="37.7759" maxlon="-122.4184"/>
+  <node id="1" lat="37.7749" lon="-122.4194" version="1" timestamp="2023-01-01T00:00:00Z"/>
+  <node id="2" lat="37.7749" lon="-122.4184" version="1" timestamp="2023-01-01T00:00:00Z"/>
+  <node id="3" lat="37.7759" lon="-122.4184" version="1" timestamp="2023-01-01T00:00:00Z"/>
+  <node id="4" lat="37.7759" lon="-122.4194" version="1" timestamp="2023-01-01T00:00:00Z"/>
+  <node id="5" lat="37.7750" lon="-122.4190" version="1" timestamp="2023-01-01T00:00:00Z"/>
+  <node id="6" lat="37.7750" lon="-122.4188" version="1" timestamp="2023-01-01T00:00:00Z"/>
+  <node id="7" lat="37.7752" lon="-122.4188" version="1" timestamp="2023-01-01T00:00:00Z"/>
+  <node id="8" lat="37.7752" lon="-122.4190" version="1" timestamp="2023-01-01T00:00:00Z"/>
+
+  <way id="100" version="1" timestamp="2023-01-01T00:00:00Z">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <nd ref="4"/>
+    <nd ref="1"/>
+    <tag k="building" v="yes"/>
+    <tag k="height" v="25.5"/>
+    <tag k="building:levels" v="7"/>
+    <tag k="name" v="Test Building 1"/>
+  </way>
+
+  <way id="101" version="1" timestamp="2023-01-01T00:00:00Z">
+    <nd ref="5"/>
+    <nd ref="6"/>
+    <nd ref="7"/>
+    <nd ref="8"/>
+    <nd ref="5"/>
+    <tag k="building" v="yes"/>
+    <tag k="levels" v="3"/>
+    <tag k="name" v="Test Building 2"/>
+  </way>
+</osm>
