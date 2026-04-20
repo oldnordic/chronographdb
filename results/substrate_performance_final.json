@@ -1,0 +1,245 @@
+[
+  {
+    "name": "chunk_assignment_10000",
+    "p50_ns": 20.0,
+    "p90_ns": 20.0,
+    "p95_ns": 20.0,
+    "p99_ns": 20.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 50000000.0
+  },
+  {
+    "name": "chunk_assignment_100000",
+    "p50_ns": 20.0,
+    "p90_ns": 20.0,
+    "p95_ns": 20.0,
+    "p99_ns": 20.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 50000000.0
+  },
+  {
+    "name": "chunk_assignment_1000000",
+    "p50_ns": 20.0,
+    "p90_ns": 20.0,
+    "p95_ns": 20.0,
+    "p99_ns": 20.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 50000000.0
+  },
+  {
+    "name": "node_to_chunk_lookup_10000",
+    "p50_ns": 40.0,
+    "p90_ns": 110.0,
+    "p95_ns": 120.0,
+    "p99_ns": 170.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 25000000.0
+  },
+  {
+    "name": "node_to_chunk_lookup_100000",
+    "p50_ns": 50.0,
+    "p90_ns": 120.0,
+    "p95_ns": 130.0,
+    "p99_ns": 310.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 20000000.0
+  },
+  {
+    "name": "node_to_chunk_lookup_1000000",
+    "p50_ns": 50.0,
+    "p90_ns": 120.0,
+    "p95_ns": 120.0,
+    "p99_ns": 240.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 20000000.0
+  },
+  {
+    "name": "single_chunk_retrieval_10000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "single_chunk_retrieval_100000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "single_chunk_retrieval_1000000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "neighborhood_retrieval_3x3x3_10000",
+    "p50_ns": 580.0,
+    "p90_ns": 590.0,
+    "p95_ns": 600.0,
+    "p99_ns": 610.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 1724137.9310344828
+  },
+  {
+    "name": "neighborhood_retrieval_3x3x3_100000",
+    "p50_ns": 3920.0,
+    "p90_ns": 3960.0,
+    "p95_ns": 3970.0,
+    "p99_ns": 5760.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 255102.04081632654
+  },
+  {
+    "name": "neighborhood_retrieval_3x3x3_1000000",
+    "p50_ns": 19830.0,
+    "p90_ns": 20350.0,
+    "p95_ns": 22780.0,
+    "p99_ns": 26200.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 50428.64346949067
+  },
+  {
+    "name": "physical_layout_retrieval_10000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "physical_layout_retrieval_100000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "physical_layout_retrieval_1000000",
+    "p50_ns": 40.0,
+    "p90_ns": 40.0,
+    "p95_ns": 50.0,
+    "p99_ns": 50.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 25000000.0
+  },
+  {
+    "name": "node_data_colocation_retrieval_10000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "node_data_colocation_retrieval_100000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "node_data_colocation_retrieval_1000000",
+    "p50_ns": 30.0,
+    "p90_ns": 40.0,
+    "p95_ns": 40.0,
+    "p99_ns": 40.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 33333333.333333332
+  },
+  {
+    "name": "chunk_index_build_10000",
+    "p50_ns": 605000.0,
+    "p90_ns": 620000.0,
+    "p95_ns": 621000.0,
+    "p99_ns": 632000.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 1652.892561983471
+  },
+  {
+    "name": "chunk_index_build_100000",
+    "p50_ns": 5755000.0,
+    "p90_ns": 5855000.0,
+    "p95_ns": 5903000.0,
+    "p99_ns": 6023000.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 173.7619461337967
+  },
+  {
+    "name": "chunk_index_build_1000000",
+    "p50_ns": 74487000.0,
+    "p90_ns": 78047000.0,
+    "p95_ns": 78693000.0,
+    "p99_ns": 79618000.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 13.425161437566286
+  },
+  {
+    "name": "physical_layout_build_10000",
+    "p50_ns": 7000.0,
+    "p90_ns": 7000.0,
+    "p95_ns": 7000.0,
+    "p99_ns": 8000.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 142857.14285714287
+  },
+  {
+    "name": "physical_layout_build_100000",
+    "p50_ns": 57000.0,
+    "p90_ns": 63000.0,
+    "p95_ns": 74000.0,
+    "p99_ns": 79000.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 17543.859649122805
+  },
+  {
+    "name": "physical_layout_build_1000000",
+    "p50_ns": 580000.0,
+    "p90_ns": 596000.0,
+    "p95_ns": 598000.0,
+    "p99_ns": 604000.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 1724.1379310344828
+  },
+  {
+    "name": "node_data_colocation_build_10000",
+    "p50_ns": 147000.0,
+    "p90_ns": 150000.0,
+    "p95_ns": 151000.0,
+    "p99_ns": 159000.0,
+    "sample_size": 10000,
+    "throughput_ops_per_sec": 6802.721088435374
+  },
+  {
+    "name": "node_data_colocation_build_100000",
+    "p50_ns": 1428000.0,
+    "p90_ns": 1455000.0,
+    "p95_ns": 1468000.0,
+    "p99_ns": 1485000.0,
+    "sample_size": 100000,
+    "throughput_ops_per_sec": 700.2801120448179
+  },
+  {
+    "name": "node_data_colocation_build_1000000",
+    "p50_ns": 14271000.0,
+    "p90_ns": 14457000.0,
+    "p95_ns": 14587000.0,
+    "p99_ns": 14713000.0,
+    "sample_size": 1000000,
+    "throughput_ops_per_sec": 70.07217433956976
+  }
+]

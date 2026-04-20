@@ -36,7 +36,10 @@ fn test_kernel_launch_detects_async_errors() {
         Err(e) => {
             println!("✓ Module load failed with proper error: {}", e);
             // Error should be descriptive, not a hang
-            assert!(!e.to_string().is_empty(), "Error message should not be empty");
+            assert!(
+                !e.to_string().is_empty(),
+                "Error message should not be empty"
+            );
         }
     }
 }
@@ -97,10 +100,10 @@ fn test_error_messages_are_descriptive() {
 
             // Should mention the file or failure type
             assert!(
-                error_msg.contains("nonexistent") ||
-                error_msg.contains("failed") ||
-                error_msg.contains("error") ||
-                error_msg.contains("INVALID"),
+                error_msg.contains("nonexistent")
+                    || error_msg.contains("failed")
+                    || error_msg.contains("error")
+                    || error_msg.contains("INVALID"),
                 "Error message should describe the problem: '{}'",
                 error_msg
             );
@@ -182,7 +185,10 @@ fn test_backend_remains_usable_after_error() {
     let _first = backend.load_module("possibly_nonexistent.co");
 
     // Backend should still be usable (not in broken state)
-    assert!(backend.is_gpu_ready(), "Backend should still be ready after error");
+    assert!(
+        backend.is_gpu_ready(),
+        "Backend should still be ready after error"
+    );
 
     // Try another operation
     let second = backend.synchronize();

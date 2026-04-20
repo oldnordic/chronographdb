@@ -1,0 +1,37 @@
+TASK: Replace panic-prone unwrap() calls with proper error handling in GeoGraphDB
+
+CONTEXT:
+- GeoGraphDB has 140 unwrap() calls that can cause panics
+- Most are mutex.lock().unwrap() patterns in production code
+- Project path: /home/feanor/Projects/geometric_db_concept/src
+
+PRIORITY FILES (by unwrap count):
+1. src/test_utils/oracle.rs - 7 unwraps (all mutex locks)
+2. src/tls/server.rs - 16 unwraps  
+3. src/tls/rotation.rs - 12 unwraps
+4. src/cluster_telemetry.rs - 9 unwraps
+5. src/predictive_planner.rs - 2 unwraps
+6. src/perf/runtime.rs - 3 unwraps
+
+REPLACEMENT PATTERNS:
+
+1. For mutex.lock().unwrap() in production code:
+   BEFORE: let mut data = self.data.lock().unwrap();
+   AFTER:  let mut data = self.data.lock().map_err(|e| MyError::LockPoisoned(e.to_string()))?;
+
+2. For infallible operations, add context:
+   BEFORE: morton_encode([ix, iy, iz]).try_into().unwrap()
+   AFTER:  morton_encode([ix, iy, iz]).try_into().expect("Morton code always fits in u64")
+
+3. For test code only, leave unwrap() but add comment:
+   // Test code: unwrap is acceptable here
+
+INSTRUCTIONS:
+1. Start with src/predictive_planner.rs (only 2 unwraps, good test case)
+2. Replace mutex.lock().unwrap() with proper error propagation
+3. Add Result return types where needed
+4. Run cargo check after each file to ensure compilation
+5. Do NOT modify test_utils/ files (test code can keep unwrap)
+6. Focus on production code quality
+
+GOAL: Eliminate unwrap() from production code paths, replacing with explicit error handling or .expect() with clear reasoning.

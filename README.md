@@ -1,110 +1,162 @@
-# ChronographDB - Experimental 3D Graph Database
+# GeoMetriDB - 3D-Native Graph Database
 
-**Status: Research Prototype / Early Development**
+**Status:** Research Prototype - Storage Layer Hardened
 
-ChronographDB is an experimental graph database written in Rust that explores the integration of 3D spatial properties with graph connectivity. This is a solo research project investigating novel algorithms and architectural patterns.
+GeoMetriDB is an experimental graph database written in Rust that explores the integration of 3D spatial properties with graph connectivity. This is a research project investigating novel algorithms and architectural patterns.
 
-## Project Status
+## What This Project Provides
 
-This is **NOT production-ready software**. It is a research prototype exploring ideas around:
-- Spatial-graph algorithms that leverage geometric properties
-- GPU acceleration for graph operations (ROCm/HIP integration in progress)
-- MVCC concurrency patterns for graph databases
-- Formal verification approaches for database systems
+- **Graph Storage:** Node and edge storage with 3D spatial indexing (Octree)
+- **Storage New:** Hardened storage primitives (KV cache, blobs, properties, symbols)
+- **Pathfinding:** G3-A* algorithm balancing graph connectivity and geometric distance
+- **Concurrent Access:** Thread-safe reads on storage_new (writes require exclusive access)
+- **MVCC:** Epoch-based snapshot isolation (partial implementation)
 
-### What Works
-- Basic graph storage with memory-mapped files
-- Octree-based 3D spatial indexing
-- Simple pathfinding algorithms (A*, BFS variants)
-- ROCm/HIP FFI bindings (CPU fallback available)
-- Basic MVCC infrastructure
+## Current Status
 
-### What's In Progress
-- GPU-accelerated sorting via rocPRIM
-- Comprehensive test coverage
-- Production-grade error handling
-- Performance benchmarking
+**Storage Layer:** Logically hardened, tested, benchmarked
+- 110 storage tests passing
+- 18 integration tests passing
+- Concurrent KV read support verified
+- BlobStore deadlock fixed
+- GC logic corrected
 
-### What's Missing
-- Complete MVCC implementation
-- Distributed consensus
-- Query language/API
-- Documentation for users
-- Production deployment considerations
+**API Layer:** Stable, properly aligned
+- GeoGraph API unblocked
+- No bypass of Store internals
+- Concurrent property access supported
+
+**See:**
+- [`MANUAL.md`](MANUAL.md) - Practical usage guide
+- [`docs/API.md`](docs/API.md) - Complete API reference
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) - System architecture
+- [`docs/INVARIANTS.md`](docs/INVARIANTS.md) - Engineering invariants
+- [`CHANGELOG.md`](CHANGELOG.md) - Recent changes
 
 ## Quick Start
 
 ```bash
-# Build the project
+# Build
 cargo build --release
 
 # Run tests
-cargo test
+cargo test --lib storage_new  # Storage tests (110)
+cargo test --test storage_new_integration  # Integration tests (18)
 
-# Run with ROCm GPU acceleration (requires ROCm installed)
-cargo build --release --features rocm-acceleration
+# Run CLI
+cargo run --bin geographdb
 
-# Run demo
-cargo run --release --bin geographdb
+# Run benchmark
+cargo bench --bench kv_contention_benchmarks
 ```
+
+## Documentation
+
+| Document | Purpose |
+|----------|---------|
+| [MANUAL.md](MANUAL.md) | Operator/developer manual |
+| [docs/API.md](docs/API.md) | Public API reference |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture |
+| [docs/INVARIANTS.md](docs/INVARIANTS.md) | Invariants and contracts |
+| [docs/ALGORITHMS.md](docs/ALGORITHMS.md) | Algorithm inventory |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Benchmark documentation |
+| [CHANGELOG.md](CHANGELOG.md) | Change history |
 
 ## Architecture Overview
 
-The database uses a layered architecture:
-- **Storage Layer**: Memory-mapped files with WAL (Write-Ahead Logging)
-- **Spatial Index**: Octree for 3D spatial queries
-- **Graph Storage**: CSR (Compressed Sparse Row) format for edges
-- **Concurrency**: Epoch-based MVCC (partially implemented)
-- **Acceleration**: Optional GPU support via ROCm/HIP
+```
+Application → GeoGraph API → Store → storage_new
+                    ↓
+              Storage Manager (WAL, MVCC, Octree)
+```
+
+- **storage_new:** Hardened storage (KV, blob, property, symbol)
+- **Store:** Main database handle, proper public interface
+- **GeoGraph API:** Ergonomic high-level API
+- **Consumers:** CLI, examples, applications
+
+## What's Working
+
+- **storage_new:** All modules hardened and tested
+  - KV cache with concurrent-safe reads
+  - Blob store with deduplication and GC
+  - Property store with blob-backed values
+  - Symbol store for code entities
+  
+- **API:** Properly layered, no bypasses
+  - `insert_node`, `insert_edge`, property storage
+  - Pathfinding (G3-A*, VFBFS)
+  - Spatial and temporal queries
+  - Concurrent KV cache access
+
+- **Tests:** 110 storage + 18 integration passing
+
+## Current Limits
+
+- **MVCC:** Partial implementation
+- **Concurrent Writes:** Not supported (by design)
+- **Distributed:** Single-node only
+- **GPU:** ROCm only (optional feature)
+- **Query Language:** Rust API only (no SQL-like language)
 
 ## Hardware Requirements
 
 ### Minimum
-- x86_64 CPU with AVX2 support
+- x86_64 CPU with AVX2
 - 4GB RAM
-- Linux (tested on Arch Linux)
+- Linux
 
 ### For GPU Acceleration
-- AMD GPU with ROCm support (tested on RX 7900 XT)
-- ROCm 6.0+
+- AMD GPU with ROCm support
+- ROCm 5.0+
 - 16GB RAM recommended
 
 ## Development
 
-This is a solo research project. Contributions are not currently being accepted as the architecture is still in flux and the codebase is experimental.
+This is a research project. See [MANUAL.md](MANUAL.md) for development guidelines.
 
-### Building
+### Build
 
 ```bash
-# Standard build (CPU only)
-cargo build
+# Standard build
+cargo build --release
 
 # With ROCm GPU acceleration
-cargo build --features rocm-acceleration
-
-# Run clippy
-cargo clippy -- -D warnings
+cargo build --release --features rocm-acceleration
 
 # Run tests
 cargo test
 ```
 
+## Capability Matrix
+
+| Capability | Status | Notes |
+|------------|--------|-------|
+| KV Cache Store | Implemented | Concurrent reads supported |
+| Blob Store | Implemented | Deduplication, GC |
+| Property Store | Implemented | Blob-backed values |
+| Symbol Store | Implemented | Code entity storage |
+| Concurrent KV Reads | Implemented | Via `RwLock` |
+| Concurrent Writes | Deferred | Requires `&mut self` |
+| G3-A* Pathfinding | Implemented | Graph + spatial cost |
+| Octree Spatial Index | Implemented | 3D queries |
+| MVCC | Partial | Epoch-based snapshots |
+| GPU Acceleration | Experimental | ROCm feature flag |
+
 ## Research Goals
 
-This project explores:
-1. **Spatial-Graph Duality**: Treating spatial and graph properties as equally important
-2. **GPU Acceleration**: Using AMD ROCm for graph operations
-3. **Novel Algorithms**: Geometric optimizations for graph traversal
-4. **Formal Verification**: Integration with Kani, Dafny, Lean (exploratory)
+1. **Spatial-Graph Duality:** Treating spatial and graph properties as equally important
+2. **Novel Algorithms:** Geometric optimizations for graph traversal
+3. **Formal Verification:** Integration with Kani, Dafny, Lean (exploratory)
 
 ## License
 
-MIT License - See LICENSE file for details
+MIT License - See LICENSE file
 
 ## Disclaimer
 
-This is experimental research software. Do not use in production. No warranties or support provided.
+This is experimental research software. Not for production use. No warranties.
 
 ---
 
-**Note**: This README reflects the actual state of the project as of November 2025. Previous documentation may have been overly optimistic about implementation status.
+**Note:** This README was updated during the documentation hardening phase. Previous documentation may have been overly optimistic about implementation status. Current docs reflect actual code state.

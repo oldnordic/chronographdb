@@ -76,10 +76,7 @@ fn test_complete_gpu_safety_pipeline() {
     match sync_result {
         Ok(_) => {
             println!("   Sync succeeded in {:?}", elapsed);
-            assert!(
-                elapsed < Duration::from_secs(2),
-                "Idle sync should be fast"
-            );
+            assert!(elapsed < Duration::from_secs(2), "Idle sync should be fast");
         }
         Err(e) => {
             println!("   Sync failed/timed out in {:?}: {}", elapsed, e);
@@ -152,11 +149,7 @@ fn test_integrated_gpu_complete_rejection() {
 
         for size in workloads {
             let should_use = backend.should_use_gpu_for_work(size);
-            assert!(
-                !should_use,
-                "iGPU should reject workload of size {}",
-                size
-            );
+            assert!(!should_use, "iGPU should reject workload of size {}", size);
             println!("  ✓ Workload size {} correctly rejected", size);
         }
 
@@ -204,7 +197,10 @@ fn test_timeout_prevents_hang_integration() {
 
         match result {
             Ok(_) => println!("  ✓ Timeout {:?}: Completed in {:?}", timeout, elapsed),
-            Err(_) => println!("  ✓ Timeout {:?}: Failed in {:?} (no hang)", timeout, elapsed),
+            Err(_) => println!(
+                "  ✓ Timeout {:?}: Failed in {:?} (no hang)",
+                timeout, elapsed
+            ),
         }
     }
 
@@ -242,11 +238,7 @@ fn test_discrete_gpu_threshold_behavior() {
 
     for (size, expected_gpu, label) in test_cases {
         let actual = backend.should_use_gpu_for_work(size);
-        assert_eq!(
-            actual, expected_gpu,
-            "Threshold logic failed for {}",
-            label
-        );
+        assert_eq!(actual, expected_gpu, "Threshold logic failed for {}", label);
         let backend_type = if actual { "GPU" } else { "CPU" };
         println!("  ✓ {}: {}", label, backend_type);
     }
@@ -283,7 +275,10 @@ fn test_end_to_end_safety_guarantees() {
             let _result = backend.synchronize();
             let elapsed = start.elapsed();
             assert!(elapsed < Duration::from_secs(10));
-            println!("  ✓ Guarantee 4: Operations complete within timeout ({:?})", elapsed);
+            println!(
+                "  ✓ Guarantee 4: Operations complete within timeout ({:?})",
+                elapsed
+            );
 
             // Guarantee 5: Backend remains usable after errors
             let _r1 = backend.synchronize_with_timeout(Duration::from_millis(50));

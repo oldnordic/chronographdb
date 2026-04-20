@@ -1,0 +1,38 @@
+TASK: Add SAFETY comments to unsafe blocks in src/acceleration/amd_rocm.rs
+
+CONTEXT:
+- This file has 73 unsafe blocks (highest in codebase)
+- Contains HIP FFI calls for AMD ROCm GPU operations
+- You already completed src/lib.rs successfully
+
+REQUIREMENTS:
+For each unsafe block, add a SAFETY comment explaining:
+1. Why unsafe is necessary (FFI boundary, raw pointer, etc.)
+2. What invariants must be upheld
+3. How safety is guaranteed by the caller/surrounding code
+
+EXAMPLE FORMAT:
+```rust
+// SAFETY: hipMalloc is an FFI call that requires a valid pointer to store the result.
+// Invariant: device_ptr is null-initialized and will be set by the HIP runtime.
+// The result is checked before using the pointer, ensuring valid memory.
+unsafe {
+    hip_sys::hipMalloc(&mut device_ptr, size_bytes);
+}
+```
+
+COMMON PATTERNS IN THIS FILE:
+1. hipMalloc/hipFree - GPU memory allocation
+2. hipMemcpy - Host<->Device transfers
+3. hipLaunchKernel - Kernel execution
+4. hipStreamCreate/Destroy - Stream management
+5. hipDeviceSynchronize - Synchronization barriers
+
+INSTRUCTIONS:
+1. Read src/acceleration/amd_rocm.rs
+2. Add SAFETY comments to ALL 73 unsafe blocks
+3. Focus on HIP-specific invariants (device init, null checks, sync requirements)
+4. Run cargo clippy after to verify no new warnings
+5. Do NOT modify the unsafe code itself, only add documentation
+
+GOAL: Document all GPU unsafe operations so maintainers understand the safety requirements.

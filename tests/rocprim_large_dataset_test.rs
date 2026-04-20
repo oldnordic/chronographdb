@@ -20,17 +20,19 @@ mod rocprim_large_dataset_tests {
         assert_eq!(sorted_values.len(), n);
 
         // Verify sorted correctly (ascending order)
-        for i in 0..n-1 {
+        for i in 0..n - 1 {
             assert!(
-                sorted_keys[i] <= sorted_keys[i+1],
+                sorted_keys[i] <= sorted_keys[i + 1],
                 "Keys not sorted at index {}: {} > {}",
-                i, sorted_keys[i], sorted_keys[i+1]
+                i,
+                sorted_keys[i],
+                sorted_keys[i + 1]
             );
         }
 
         // Verify first and last elements
         assert_eq!(sorted_keys[0], 1.0);
-        assert_eq!(sorted_keys[n-1], n as f32);
+        assert_eq!(sorted_keys[n - 1], n as f32);
 
         println!("rocPRIM large dataset test PASSED");
     }
@@ -52,11 +54,13 @@ mod rocprim_large_dataset_tests {
         assert_eq!(sorted_values.len(), n);
 
         // Verify sorted correctly
-        for i in 0..n-1 {
+        for i in 0..n - 1 {
             assert!(
-                sorted_keys[i] <= sorted_keys[i+1],
+                sorted_keys[i] <= sorted_keys[i + 1],
                 "Keys not sorted at index {}: {} > {}",
-                i, sorted_keys[i], sorted_keys[i+1]
+                i,
+                sorted_keys[i],
+                sorted_keys[i + 1]
             );
         }
 
@@ -105,8 +109,8 @@ mod rocprim_large_dataset_tests {
         assert_eq!(sorted_keys.len(), n);
 
         // Verify sorted
-        for i in 0..n-1 {
-            assert!(sorted_keys[i] <= sorted_keys[i+1]);
+        for i in 0..n - 1 {
+            assert!(sorted_keys[i] <= sorted_keys[i + 1]);
         }
 
         println!("rocPRIM minimum threshold test PASSED");
@@ -142,7 +146,8 @@ mod rocprim_large_dataset_tests {
         let (gpu_keys, gpu_values) = result_gpu.unwrap();
 
         // CPU sort for comparison
-        let mut cpu_pairs: Vec<(f32, u64)> = keys.iter()
+        let mut cpu_pairs: Vec<(f32, u64)> = keys
+            .iter()
             .zip(values.iter())
             .map(|(k, v)| (*k, *v))
             .collect();

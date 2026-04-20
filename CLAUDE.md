@@ -2,320 +2,236 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## **CRITICAL: Quality Standards & Development Philosophy**
-
-### **"No Shortcuts" Means "Implement Real Working Code"**
-
-These quality standards exist to ensure we build a REAL, FUNCTIONAL 3D database, not to game metrics or pass audits:
-
-**✅ CORRECT INTERPRETATION:**
-- Implement missing features with production-quality code
-- Replace placeholder implementations with real algorithms
-- Build actual functionality that works end-to-end
-- Add features, don't remove them
-- When code is incomplete, complete it - don't hide it
-
-**❌ WRONG INTERPRETATION (Deceptive Behavior):**
-- Deleting features or modules to eliminate TODOs
-- Rewriting comments to hide incomplete implementations
-- Marking simple stubs as "complete" by changing documentation
-- Removing functionality to pass quality checks
-- Optimizing for audit metrics instead of real functionality
-
-**Quality Standard Enforcement:**
-- ❌ `unimplemented!()` - Implement the actual function
-- ❌ `todo!()` - Complete the work, don't delete it
-- ❌ `TODO`/`FIXME` comments - Fix the issue, don't remove the comment
-- ❌ Placeholder implementations - Write real implementations
-- ❌ Mock/stub code - Build the actual feature
-
-**When You Find Incomplete Code:**
-1. **NEVER delete features** - Implement them or create concrete implementation plans
-2. **NEVER hide shortcuts** - Make them visible so they can be fixed
-3. **ALWAYS add functionality** - Build toward the complete vision
-4. **ALWAYS preserve user's work** - Don't remove features they created
-
-**The Goal:** Build the world's first real 3D-native graph database with ALL the novel algorithms and features designed. Every line of code should move us toward that goal, not away from it.
-
----
-
-## **CRITICAL: CPU Optimization Requirements**
-
-### **Native CPU Compilation is MANDATORY (Not Optional)**
-
-**This is a correctness requirement, not a performance optimization.**
-
-GeoGraphDB **REQUIRES** CPU-native optimizations to function correctly on high-performance CPUs. Generic x86_64 builds cause **futex deadlocks** on AMD Ryzen 7000+ (3D V-Cache) and potentially other modern processors.
-
-**✅ CORRECT (Automatic via .cargo/config.toml):**
-```bash
-cargo build --release  # Uses native CPU features automatically
-cargo bench            # Native optimization enforced
-```
-
-**❌ INCORRECT (Will Cause Deadlocks):**
-```bash
-# DO NOT USE - WILL DEADLOCK
-RUSTFLAGS="-C target-cpu=generic" cargo build
-cargo build --target x86_64-unknown-linux-gnu  # Without native flags
-```
-
-**Why This Matters:**
-- Generic x86_64 code causes futex deadlocks on modern CPUs
-- Memory ordering issues on 3D V-Cache architectures
-- Sub-optimal atomic instructions for `parking_lot::Mutex`
-- Discovered: 2025-11-07 (Session 3)
-
-**Documentation:**
-- **[CPU-OPTIMIZATION-GUARDRAILS.md](docs/CPU-OPTIMIZATION-GUARDRAILS.md)** - Engineering standards (READ THIS!)
-- **[CPU-OPTIMIZATION-BREAKTHROUGH.md](docs/CPU-OPTIMIZATION-BREAKTHROUGH.md)** - Detailed investigation
-- **[tests/cpu_optimization_regression.rs](tests/cpu_optimization_regression.rs)** - Regression tests
-
-**Enforcement:**
-- ✅ `.cargo/config.toml` enforces `target-cpu=native` automatically
-- ✅ Regression tests detect deadlocks (`cargo test cpu_optimization_regression`)
-- ✅ CI pipeline checks for futex hangs
-
-**NEVER:**
-- Remove or modify `.cargo/config.toml` CPU settings
-- Build with generic x86_64 target
-- Disable native CPU optimizations
-
----
-
 ## Project Overview
 
-GeoGraphDB is a production-ready 3D-native graph database written in Rust that unifies spatial layout and graph connectivity as co-primary properties. Unlike traditional graph databases that treat spatial information as secondary, GeoGraphDB leverages both spatial and semantic properties simultaneously for unprecedented optimization opportunities.
+GeoMetriDB is a **3D-native graph database research prototype** that treats spatial layout and graph connectivity as co-primary properties. It combines graph storage with octree-based spatial indexing and the G3-A* pathfinding algorithm.
 
-**Key Innovation:** This is a novel architecture where graph nodes exist within a 3D coordinate system, enabling geometric optimizations for graph algorithms that are impossible in traditional systems.
+**Status:** Research prototype - Storage layer hardened (110 storage tests + 18 integration tests passing)
 
-## Essential Build Commands
+## Workspace Structure
+
+This is a Cargo workspace with 5 crates:
+
+```
+geometric_db_concept/
+├── crates/
+│   ├── geographdb_prototype/     # Main database implementation
+│   ├── memoria_spatial_core/     # Spatial types (chunk, octree, Morton encoding)
+│   ├── memoria_geodb_core/       # Memoria-specific wrapper around GeoMetriDB storage
+│   ├── geometridb_swarm_infrastructure/  # P2P/swarm infrastructure
+│   └── geographdb_ffi/           # FFI bindings
+```
+
+**Primary crate:** `crates/geographdb_prototype` - Contains the Store, GeoGraph API, and storage_new layer
+
+## Architecture Layers
+
+```
+Application → GeoGraph API → Store → Storage Manager → storage_new
+```
+
+- **storage_new:** Hardened storage primitives (KV cache, blob store, property store, symbol store)
+- **Store:** Main database handle, owns storage components, provides public interface
+- **GeoGraph API:** High-level API (`GeoGraph::open()`, `insert_node()`, `query()`)
+- **Spatial indexing:** Octree (variable-depth) and chunk partitioning (fixed-size 64³ cubes)
+
+**Key invariant:** API layer must use Store public methods only - no bypass to internals
+
+## Common Commands
+
+### Building
 
 ```bash
-# Build the project
+# Standard build
 cargo build --release
 
-# Run the benchmark demo (default behavior)
-cargo run --bin geographdb -- benchmark
+# With ROCm GPU acceleration (requires ROCm 5.0+)
+cargo build --release --features rocm-acceleration
 
-# Run tests (each test uses isolated data directories)
+# Check only (fast)
+cargo check
+
+# Clean build from scratch
+cargo clean
+```
+
+### Testing
+
+```bash
+# All tests
 cargo test
 
-# Run a specific test
-cargo test test_knn_query
+# Storage layer tests (110 tests)
+cargo test --lib storage_new
 
-# Show system information
-cargo run --bin geographdb -- info
+# Integration tests (18 tests)
+cargo test --test storage_new_integration
 
-# Environment variables for testing
-GEODB_BASE_PATH=./data/custom_path  # Custom database path
-GEODB_RESET=1                       # Reset/clean database on startup
+# API tests
+cargo test --lib api
+
+# Single test with output
+cargo test test_name -- --nocapture
+
+# Release mode tests (faster, better backtraces)
+cargo test --release
+
+# Isolated target directory (avoid cache conflicts)
+CARGO_TARGET_DIR=target_test cargo test --lib storage_new
 ```
 
-## Core Architecture Concepts
+### Benchmarking
 
-### 1. **Spatial-Graph Duality**
-The system treats spatial (3D coordinates) and graph (edges/relationships) properties as equally important:
-- **Octree** provides 3D spatial indexing (replaced R-Tree in earlier versions)
-- **Morton encoding** (Z-order curves) enables cache-friendly spatial traversal
-- **Storage manager** uses memory-mapped files for zero-copy access
+```bash
+# All benchmarks
+cargo bench
 
-### 2. **MVCC Concurrency Model**
-Epoch-based snapshot isolation enables zero reader-writer blocking:
-- **EpochManager** (`src/concurrency/epoch.rs`) - Atomic timestamp generation
-- **DeltaBuffer** (`src/concurrency/delta.rs`) - Lock-free write buffering
-- **SnapshotSystem** (`src/concurrency/snapshot.rs`) - Consistent read isolation
+# Specific benchmark
+cargo bench --bench storage_new_benchmarks
+cargo bench --bench kv_contention_benchmarks
 
-Writers buffer changes in deltas, readers operate on snapshots. No locks block reads.
-
-### 3. **Storage Layer Architecture**
-Located in `src/storage/`:
-- **StorageManager** (`manager.rs`) - Memory-mapped file management with WAL
-- **NodeStore** (`node_store.rs`) - Fixed-width node records with spatial coordinates
-- **EdgeStore** (`edge_store.rs`) - CSR-style edge adjacency lists
-- **Data structures** (`data_structures.rs`) - `NodeRec`, `EdgeRec`, `NodePoint` definitions
-
-### 4. **Novel Algorithms**
-Five geometric-graph algorithms that exploit 3D spatial properties:
-
-**G3-A*** (`src/lib.rs::g3_a_star`) - Geometric-Graph A* pathfinding
-- Cost function: `λ₁*w_edge + λ₂*euclidean_distance + λ₃*chunk_penalty`
-- Balances semantic and geometric costs dynamically
-
-**VFBFS** (`src/lib.rs::vfbfs`) - Voxel-Frontier BFS
-- Groups BFS frontier by Morton-ordered voxels for cache locality
-- Preserves BFS level guarantees while improving memory access patterns
-
-**OAKN** (`src/lib.rs::oank_k_hops`) - Octree-Accelerated k-Hop Neighborhood
-- Pre-filters candidate nodes using spatial radius before graph traversal
-- Achieves 80-95% octant pruning for localized queries
-
-**D3-kNN** (`src/lib.rs::knn_query`) - Dynamic 3D k-Nearest Neighbor
-- Uses Octree spatial pruning for efficient k-NN queries
-
-**SSRS-3D** (`src/lib.rs::ssrs_3d`) - Spatial-Submodular Representative Set
-- Selects diverse representatives balancing graph topology and spatial distribution
-- Uses greedy submodular optimization with `(1 - 1/e)` approximation guarantee
-
-## Module Organization
-
-```
-src/
-├── lib.rs                    # Main algorithms (G3-A*, VFBFS, OAKN, etc.)
-├── bin/geographdb.rs         # CLI entry point
-├── storage/                  # Storage layer (memory-mapped files, WAL)
-│   ├── manager.rs           # File management, checkpointing
-│   ├── node_store.rs        # Node storage and indexing
-│   ├── edge_store.rs        # Edge adjacency storage
-│   └── data_structures.rs   # Core data structures (NodeRec, EdgeRec)
-├── concurrency/              # MVCC implementation
-│   ├── epoch.rs             # Epoch-based timestamps
-│   ├── delta.rs             # Lock-free delta buffering
-│   └── snapshot.rs          # Snapshot isolation
-├── spatial/                  # Spatial indexing
-│   └── octree.rs            # 3D Octree implementation
-├── cache/                    # Multi-level caching
-│   ├── l1_spatial_cache.rs  # Hot octree cells
-│   ├── l2_property_cache.rs # Node properties
-│   └── l3_neighbor_cache.rs # Edge adjacency
-├── geometric/                # Geometric operations
-│   └── mod.rs
-└── acceleration/             # GPU acceleration (future)
-    ├── vulkan_compute.rs
-    ├── amd_rocm.rs
-    └── compute_context.rs
+# Single benchmark
+cargo bench --bench storage_new_benchmarks "kv_append/1024"
 ```
 
-## Development Patterns
+### Running
 
-### Working with the Store
-The `Store` struct is the main entry point:
+```bash
+# Main CLI
+cargo run --bin geographdb
+
+# Optimized binary (lower memory)
+cargo run --bin geographdb_optimized
+
+# Import CSV data
+cargo run --bin geographdb -- import --nodes data/nodes.csv --db-path ./data/my_db
+```
+
+## Key Source Locations
+
+**Entry points:**
+- `crates/geographdb_prototype/src/lib.rs` - Main library, Store struct
+- `crates/geographdb_prototype/src/api/mod.rs` - GeoGraph public API
+
+**Storage layer:**
+- `crates/geographdb_prototype/src/storage_new/` - Hardened storage primitives
+  - `kv_store.rs` - KV cache for transformer inference
+  - `blob_store.rs` - Content-addressed blob storage with GC
+  - `property_store.rs` - Node property storage
+  - `symbol_store.rs` - Code symbol storage
+
+**Spatial indexing:**
+- `crates/geographdb_prototype/src/spatial/octree.rs` - Octree spatial index
+- `crates/memoria_spatial_core/src/` - Canonical spatial types (chunk, Morton encoding)
+
+**Pathfinding:**
+- `crates/geographdb_prototype/src/graph_algorithms.rs` - G3-A* implementation
+
+**Tests:**
+- `crates/geographdb_prototype/src/storage_new/hardening_tests.rs` - 110 storage tests
+- `crates/geographdb_prototype/tests/storage_new_integration.rs` - 18 integration tests
+
+## Concurrency Model
+
+**Read operations:** Most are concurrent-safe via internal `RwLock`
+- `KvCacheStore::get_block()` - Concurrent reads
+- `KvCacheStore::read_block_payload()` - Concurrent reads
+- `Store::node_count()` / `edge_count()` - Atomic operations
+
+**Write operations:** Require exclusive access (`&mut self`)
+- `Store::add_test_node()` - `&mut self`
+- `KvCacheStore::append_block()` - `&mut self`
+
+**Thread sharing:** Storage components exposed via `Arc<T>` for sharing across threads
+
+## Code Conventions
+
+**Naming:**
+- Files: `snake_case.rs`
+- Functions: `snake_case`
+- Types: `PascalCase`
+- Constants: `SCREAMING_SNAKE_CASE`
+
+**Error handling:**
+- Primary pattern: `anyhow::Result<T>`
+- Use `.context()` for adding error context
+- `?` operator for error propagation
+
+**Re-exports:** Every module's `mod.rs` re-exports public types
+
+**Lock ordering (debug builds):**
+```
+TxManager (0) -> WAL (1) -> Manifest (2) -> MVCC (3) -> Stores (4) -> Spatial (5)
+```
+
+## Storage New Layer
+
+The storage_new layer provides specialized storage:
+
+| Component | Purpose | Concurrency |
+|-----------|---------|-------------|
+| `KvCacheStore` | Transformer KV cache with prefix sharing | Read: concurrent via RwLock, Write: exclusive |
+| `BlobStore` | Content-addressed blob storage with GC | Read: concurrent, Write: exclusive |
+| `PropertyStore` | Node property storage | Read: concurrent, Write: exclusive |
+| `SymbolStore` | Code symbol storage | Read: concurrent, Write: exclusive |
+
+**Configuration:**
 ```rust
-let store = build_store()?;  // Initializes storage, octree, and indices
+use geographdb_prototype::storage_new::StorageConfig;
 
-// Access nodes (by index)
-let node = store.node_at(idx);
-
-// Access edges for a node
-let edges = store.edges_for(&node);
-
-// Spatial queries
-let nearby = store.near_query(center, radius);
-let neighbors = store.knn_query(node_id, k);
+let config = StorageConfig::high_performance();
+let store = build_store(Some(config))?;
 ```
 
-### Memory-Mapped File Lifecycle
-1. **Open**: `StorageManager::open()` creates/opens memory-mapped files
-2. **Write**: Use `append()` methods on NodeStore/EdgeStore
-3. **Sync**: `storage_manager.sync_all()` flushes changes
-4. **Checkpoint**: `storage_manager.checkpoint()` creates recovery point
+## API Usage
 
-### Testing Isolation
-Tests use environment variables for isolation:
 ```rust
-std::env::set_var("GEODB_BASE_PATH", "./data/test_specific_name");
-std::env::set_var("GEODB_RESET", "1");
+use geographdb_prototype::GeoGraph;
+use std::collections::HashMap;
+
+// Open database
+let mut graph = GeoGraph::open("./data/my_db")?;
+
+// Insert node
+let node_id = graph.insert_node(1.0, 2.0, 3.0, HashMap::new())?;
+
+// Get properties
+let props = graph.get_node_properties(node_id)?;
+
+// Spatial query
+let results = graph.query()
+    .spatial_radius([0.0, 0.0, 0.0], 100.0)
+    .execute()?;
 ```
 
-### Morton Encoding
-Morton codes (Z-order curves) map 3D coordinates to 1D for cache-friendly access:
-```rust
-let morton = get_morton_code((x, y, z), world_size, grid_resolution);
-```
+## Documentation
 
-## Key Implementation Details
+- `MANUAL.md` - Operator/developer manual
+- `docs/ARCHITECTURE.md` - System architecture
+- `docs/API.md` - API reference
+- `docs/INVARIANTS.md` - Engineering invariants
+- `docs/ALGORITHMS.md` - Algorithm inventory
 
-### Node Records (Fixed-Width)
-```rust
-pub struct NodeRec {
-    pub id: u64,
-    pub x, y, z: f32,           // 3D coordinates
-    pub edge_off: u64,          // Offset into edge array
-    pub edge_len: u32,          // Number of edges
-    pub morton_code: u64,       // Z-order curve value
-    pub flags: u8,              // Status flags
-    pub begin_ts, end_ts: u64,  // MVCC timestamps
-}
-```
+## Hardware Requirements
 
-### Edge Records (CSR Format)
-```rust
-pub struct EdgeRec {
-    pub dst: u64,               // Destination node ID
-    pub w: f32,                 // Edge weight
-    pub flags: u8,              // Tombstone and status flags
-    pub begin_ts, end_ts: u64,  // MVCC timestamps
-}
-```
+**Minimum:**
+- x86_64 CPU with AVX2
+- 4GB RAM
+- Linux
 
-### Octree Structure
-The Octree is the primary spatial index, replacing earlier R-Tree implementations:
-- Subdivides 3D space into eight octants recursively
-- Stores `NodePoint` references for rapid spatial queries
-- Used by all spatial algorithms (OAKN, k-NN, NEAR queries)
+**For GPU:**
+- AMD GPU with ROCm support
+- ROCm 5.0+
+- 16GB RAM recommended
 
-## Important Architectural Decisions
+## Current Limits
 
-### Why Octree over R-Tree?
-- Native 3D partitioning (R-Tree optimized for 2D)
-- Simpler spatial queries with massive pruning (80-95%)
-- Better cache locality with Morton ordering
-- See `docs/ADR-001-3D-Native-Graph-Engine.md` for full rationale
+- MVCC: Partial implementation
+- Concurrent writes: Not supported (by design)
+- Distributed: Single-node only
+- GPU: ROCm only (no CUDA)
+- Query language: Rust API only (no SQL-like language)
 
-### MVCC Design Choices
-- **Epoch-based** rather than per-transaction timestamps for lower overhead
-- **Delta buffering** with crossbeam queues for lock-free writes
-- **Snapshot isolation** with epoch tracking for consistent reads
-- Zero reader-writer blocking enables high concurrency
+## Version
 
-### Storage Format
-- **Memory-mapped files** for zero-copy access and OS-level caching
-- **Fixed-width records** for O(1) indexed access
-- **CSR adjacency** for cache-friendly edge traversal
-- **WAL for durability** with periodic checkpointing
-
-## Verification and Correctness
-
-The codebase includes formal verification integration points:
-- **Kani proofs** in `*_kani_proofs.rs` files (arithmetic safety, bounds checking)
-- **Test modules** validate concurrency, spatial indexing, and algorithm correctness
-- **11/11 concurrency tests pass** with thread safety verified
-
-## Performance Characteristics
-
-- **Spatial pruning**: 80-95% octant rejection for localized queries
-- **Memory efficiency**: 50%+ allocation reduction via smallvec
-- **Cache locality**: 90%+ spatial hit rate with Morton ordering
-- **Concurrency**: Linear scaling with cores (zero reader-writer blocking)
-- **Throughput**: Lock-free operations using crossbeam primitives
-
-## Documentation Resources
-
-Key documents in `docs/`:
-- `ADR-001-3D-Native-Graph-Engine.md` - Core architectural decisions
-- `02-Algorithms.md` - Detailed algorithm specifications
-- `03-Storage-Engine-Architecture.md` - Storage layer design
-- `04-Verification-Strategy.md` - Formal verification approach
-- `FINAL_IMPLEMENTATION_SUMMARY.md` - Complete implementation status
-
-## Development Workflow
-
-When adding features:
-1. Consider spatial-graph duality implications
-2. Maintain MVCC timestamp tracking for new operations
-3. Update Octree when modifying spatial properties
-4. Test with isolated `GEODB_BASE_PATH` directories
-5. Verify concurrent access patterns if touching shared state
-6. Consider Morton ordering impact on cache locality
-
-When modifying storage:
-1. Preserve fixed-width record layouts for memory-mapping
-2. Maintain CSR adjacency format for edges
-3. Update WAL and checkpoint logic as needed
-4. Test recovery from checkpoint scenarios
-
-When adding algorithms:
-1. Leverage Octree for spatial pruning opportunities
-2. Consider Morton ordering for cache-friendly traversal
-3. Use existing cost functions (G3-A* multi-objective model)
-4. Validate with both small test graphs and larger datasets
+This documents GeoMetriDB as of 2026-04-20. Storage layer hardened, API stable, 128 total tests passing.

@@ -1,22 +1,9 @@
 // Manual test runner to avoid COMGR crash from test framework
-// This test uses a custom harness that doesn't trigger COMGR early loading
-
-#![cfg_attr(test, feature(custom_test_frameworks))]
-#![cfg_attr(test, test_runner(manual_test_runner))]
+// This test uses a normal test function
 
 use geographdb_prototype::build_store;
 
-#[cfg(test)]
-fn manual_test_runner(_tests: &[&dyn Fn()]) {
-    println!("=== Manual Test Runner (Avoiding COMGR Early Load) ===");
-
-    // Run test manually without test framework overhead
-    test_knn_query_manual();
-
-    println!("=== All Tests Passed ===");
-}
-
-#[test_case]
+#[test]
 fn test_knn_query_manual() {
     println!("Running manual k-NN test...");
 
@@ -24,7 +11,7 @@ fn test_knn_query_manual() {
     std::env::set_var("GEODB_BASE_PATH", "./data/rocprim_manual_test");
     std::env::set_var("GEODB_RESET", "1");
 
-    let store = build_store().expect("Failed to build store");
+    let store = build_store(None).expect("Failed to build store");
 
     // Run a basic k-NN query
     let result = store.knn_query(0, 3);

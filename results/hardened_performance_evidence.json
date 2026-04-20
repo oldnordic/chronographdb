@@ -1,0 +1,8 @@
+{
+  "audit_version": "1.2.0-full-scale",
+  "lookup_p50_ns": 50.0,
+  "lookup_p99_ns": 80.0,
+  "nodes": 1000000,
+  "pathfinding_avg_us": 36,
+  "pathfinding_max_us": 58
+}

@@ -1,0 +1,35 @@
+[package]
+name = "memoria_geodb_core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+# This is a PRIVATE INTERNAL crate for Memoria DB substrate.
+# It wraps GeoMetriDB storage and provides a focused Memoria API.
+# NOT for public release. NOT for crates.io.
+publish = false
+
+license = "Private"
+description = "Internal Memoria DB substrate - wraps GeoMetriDB storage for Memoria use"
+repository = "Internal"
+readme = "README.md"
+
+[dependencies]
+# Geometric spatial substrate - canonical owner of spatial types
+memoria_spatial_core = { path = "../memoria_spatial_core" }
+
+# Full storage capabilities from the prototype
+geographdb_prototype = { path = "../geographdb_prototype" }
+
+# Minimal external dependencies used directly
+anyhow = { workspace = true }
+tracing = { workspace = true }
+glam = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.10"
+serde = { workspace = true }
+
+[[example]]
+name = "basic_usage"
+path = "examples/basic_usage.rs"

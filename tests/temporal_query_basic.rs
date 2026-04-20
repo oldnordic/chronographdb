@@ -13,7 +13,7 @@ fn test_temporal_filtering_by_timestamp() -> anyhow::Result<()> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_temporal_basic");
     std::env::set_var("GEODB_RESET", "1");
 
-    let store = build_store()?; // Creates nodes with IDs 1-8
+    let store = build_store(None)?; // Creates nodes with IDs 1-8
 
     // Test 1: Query node 1 in range [0, 100) - should find the original node 1
     let results = store.query_range(1, 0, 100)?;
@@ -54,7 +54,7 @@ fn test_empty_temporal_range() -> anyhow::Result<()> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_temporal_empty");
     std::env::set_var("GEODB_RESET", "1");
 
-    let store = build_store()?;
+    let store = build_store(None)?;
 
     // Query a time range with no matching nodes
     let results = store.query_range(1, 1000, 2000)?;

@@ -1,0 +1,7 @@
+{
+  "total_tokens_processed": 44,
+  "total_attention_connections": 0,
+  "avg_attention_per_token": 0.0,
+  "max_attention": 0.0,
+  "min_attention": 1.0
+}

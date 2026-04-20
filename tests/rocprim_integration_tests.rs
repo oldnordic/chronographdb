@@ -31,7 +31,7 @@ mod rocprim_tests {
 
                 assert_eq!(sorted_keys, expected_keys);
                 assert_eq!(sorted_values, expected_values);
-            },
+            }
             Err(e) => {
                 // If GPU is not available, this is acceptable - just make sure we get a proper error
                 eprintln!("rocPRIM sort failed (expected if no GPU available): {}", e);
@@ -58,7 +58,7 @@ mod rocprim_tests {
             Ok((sorted_keys, sorted_values)) => {
                 assert!(sorted_keys.is_empty());
                 assert!(sorted_values.is_empty());
-            },
+            }
             Err(e) => {
                 // If GPU is not available, this is acceptable
                 eprintln!("rocPRIM sort failed (expected if no GPU available): {}", e);
@@ -79,7 +79,7 @@ mod rocprim_tests {
             Ok((sorted_keys, sorted_values)) => {
                 assert_eq!(sorted_keys, vec![42.0]);
                 assert_eq!(sorted_values, vec![123]);
-            },
+            }
             Err(e) => {
                 // If GPU is not available, this is acceptable
                 eprintln!("rocPRIM sort failed (expected if no GPU available): {}", e);

@@ -1,0 +1,38 @@
+TASK: Add SAFETY comments to all unsafe blocks in GeoGraphDB
+
+CONTEXT:
+- GeoGraphDB has 208 unsafe blocks across 17 files
+- Most are in GPU acceleration code (amd_rocm.rs has 73)
+- Rust best practice requires documenting unsafe invariants
+
+PRIORITY FILES (by unsafe block count):
+1. src/acceleration/amd_rocm.rs - 73 unsafe blocks
+2. src/lib.rs - 22 unsafe blocks
+3. src/acceleration/compute_pipeline.rs - 19 unsafe blocks
+4. src/acceleration/vulkan_impl.rs - 16 unsafe blocks
+5. src/acceleration/simd_backend.rs - 15 unsafe blocks
+
+REQUIREMENTS:
+For each unsafe block, add a comment explaining:
+1. Why unsafe is necessary
+2. What invariants must be upheld
+3. How safety is guaranteed
+
+EXAMPLE FORMAT:
+```rust
+// SAFETY: hipMalloc requires valid pointer to receive allocation.
+// Invariant: device_ptr is initialized to null and will be set by hipMalloc.
+// The pointer is only used after successful allocation check.
+unsafe {
+    hipMalloc(&mut device_ptr, size);
+}
+```
+
+INSTRUCTIONS:
+1. Start with src/lib.rs (22 blocks - manageable size)
+2. For each unsafe block, add a SAFETY comment above it
+3. Focus on FFI calls (hip*, vk*), raw pointer operations, and transmutes
+4. Run cargo clippy after changes to ensure no new warnings
+5. Do NOT modify the unsafe code itself, only add comments
+
+GOAL: Document all unsafe blocks with clear safety justifications so future maintainers understand the invariants.

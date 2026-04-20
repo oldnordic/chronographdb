@@ -17,7 +17,7 @@ fn setup_temporal_store() -> anyhow::Result<Store> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_temporal_query_properties");
     std::env::set_var("GEODB_RESET", "1");
 
-    let mut store = build_store()?;
+    let mut store = build_store(None)?;
 
     // Create entity with ID 8 (after the 8 nodes created by build_store: IDs 0-7)
     // Use sequential ID so it's within node_count range
@@ -167,8 +167,8 @@ fn property_completeness_excludes_uncommitted() -> anyhow::Result<()> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_temporal_uncommitted");
     std::env::set_var("GEODB_RESET", "1");
 
-    let mut store = build_store()?;
-    let entity_id = 9; // Sequential ID after the 8 nodes from build_store()
+    let mut store = build_store(None)?;
+    let entity_id = 9; // Sequential ID after the 8 nodes from build_store(None)
 
     // Add committed and uncommitted versions
     let versions = vec![

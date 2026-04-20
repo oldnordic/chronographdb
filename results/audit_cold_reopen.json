@@ -1,0 +1,8 @@
+{
+  "audit_version": "1.3.0-final",
+  "benchmark_iterations": 10,
+  "cache_state": "cold_reopen",
+  "lookup_p99_ns": 90.0,
+  "nodes": 1000000,
+  "pathfinding_avg_us": 82542
+}

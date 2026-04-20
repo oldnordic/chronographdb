@@ -22,7 +22,7 @@ fn setup_test_store() -> anyhow::Result<Store> {
     std::env::set_var("GEODB_EDGE_SIZE", "1048576"); // 1MB for edges
     std::env::set_var("GEODB_WAL_SIZE", "4194304"); // 4MB for WAL (125 nodes × 10 versions = 1250 node records)
 
-    let mut store = build_store()?;
+    let mut store = build_store(None)?;
 
     // Create nodes with temporal versions at known positions
     // Grid: 5×5×5 = 125 nodes, each with 10 temporal versions
@@ -161,7 +161,7 @@ fn prop_edge_endpoint_consistency() -> anyhow::Result<()> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_edge_endpoint_consistency");
     std::env::set_var("GEODB_RESET", "1");
 
-    let mut store = build_store()?;
+    let mut store = build_store(None)?;
 
     // Create a small graph: 4 nodes in a square
     let positions = vec![
@@ -263,7 +263,7 @@ fn prop_snapshot_isolation_4d() -> anyhow::Result<()> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_snapshot_isolation_4d");
     std::env::set_var("GEODB_RESET", "1");
 
-    let mut store = build_store()?;
+    let mut store = build_store(None)?;
 
     // Create initial node at t=100
     let node_v1 = NodeRec {

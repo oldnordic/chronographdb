@@ -21,7 +21,7 @@ fn create_test_store_with_spatial_data() -> anyhow::Result<Store> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_spatial_joins");
     std::env::set_var("GEODB_RESET", "1");
 
-    let mut store = build_store()?;
+    let mut store = build_store(None)?;
 
     // Create a small grid of nodes with known spatial relationships
     // Grid: 3x3x1 = 9 nodes, spaced 10 units apart (using sequential IDs 8-16)
@@ -280,7 +280,7 @@ fn test_temporal_consistency_with_gaps() -> anyhow::Result<()> {
     );
     std::env::set_var("GEODB_RESET", "1");
 
-    let mut store = build_store()?;
+    let mut store = build_store(None)?;
 
     // Create nodes with temporal gaps
     // Nodes 8-10: valid at timestamp 1000
@@ -434,7 +434,7 @@ fn test_distance_accuracy() -> anyhow::Result<()> {
     std::env::set_var("GEODB_BASE_PATH", "./data/test_distance_accuracy");
     std::env::set_var("GEODB_RESET", "1");
 
-    let mut store = build_store()?;
+    let mut store = build_store(None)?;
 
     // Create nodes at known distances
     // Node 8 at (0, 0, 0)

@@ -194,7 +194,9 @@ fn compile_rocprim_wrapper(rocm_path: &str) {
     // Only compile rocPRIM wrapper if ROCm is actually installed
     // Check if we're on a system that might have hipcc
     if !std::path::Path::new("/opt/rocm").exists() {
-        println!("cargo:warning=ROCm path not found at /opt/rocm, rocPRIM wrapper compilation skipped");
+        println!(
+            "cargo:warning=ROCm path not found at /opt/rocm, rocPRIM wrapper compilation skipped"
+        );
         println!("cargo:warning=GPU features will use CPU fallback");
         return;
     }
@@ -247,7 +249,10 @@ fn compile_rocprim_wrapper(rocm_path: &str) {
             // Library will be automatically linked by cc crate
         }
         Err(e) => {
-            println!("cargo:warning=Failed to compile rocPRIM wrapper with hipcc: {}", e);
+            println!(
+                "cargo:warning=Failed to compile rocPRIM wrapper with hipcc: {}",
+                e
+            );
             println!("cargo:warning=This may be due to missing rocPRIM headers or incompatible ROCm version");
             println!("cargo:warning=GPU sorting will use CPU fallback");
             // Don't return error - allow build to continue without rocPRIM
@@ -257,15 +262,12 @@ fn compile_rocprim_wrapper(rocm_path: &str) {
 
 #[cfg(feature = "rocm-acceleration")]
 fn detect_gpu_arch() -> Option<String> {
-    let output = std::process::Command::new("rocminfo")
-        .output()
-        .ok()?;
+    let output = std::process::Command::new("rocminfo").output().ok()?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in stdout.lines() {
         if line.contains("gfx") {
-            if let Some(arch) = line.split_whitespace()
-                .find(|s| s.starts_with("gfx")) {
+            if let Some(arch) = line.split_whitespace().find(|s| s.starts_with("gfx")) {
                 return Some(arch.to_string());
             }
         }
@@ -278,5 +280,7 @@ fn detect_gpu_arch() -> Option<String> {
 #[allow(dead_code)]
 fn compile_rocprim_wrapper(_rocm_path: &str) {
     // No-op when ROCm is not enabled
-    println!("cargo:warning=rocPRIM wrapper compilation skipped (rocm-acceleration feature not enabled)");
+    println!(
+        "cargo:warning=rocPRIM wrapper compilation skipped (rocm-acceleration feature not enabled)"
+    );
 }

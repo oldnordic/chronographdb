@@ -1,0 +1,13 @@
+{
+  "test_name": "RESCUE_DRONE_25mps_50Hz",
+  "velocity_mps": 25.0,
+  "telemetry_hz": 50,
+  "distance_m": 500.0,
+  "tolerance_m": 0.5,
+  "flight_duration_sec": 20.0,
+  "telemetry_interval_ms": 20,
+  "expected_points": 1000,
+  "start_time_unix_ms": 1773759998791,
+  "git_commit": "ba0a31d5",
+  "rust_version": "rustc 1.93.0 (254b59607 2026-01-19)"
+}

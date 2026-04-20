@@ -1,0 +1,13 @@
+{
+  "test_name": "HYPERSONIC_50mps_200Hz",
+  "velocity_mps": 50.0,
+  "telemetry_hz": 200,
+  "distance_m": 2000.0,
+  "tolerance_m": 1.0,
+  "flight_duration_sec": 40.0,
+  "telemetry_interval_ms": 5,
+  "expected_points": 8000,
+  "start_time_unix_ms": 1773759998780,
+  "git_commit": "ba0a31d5",
+  "rust_version": "rustc 1.93.0 (254b59607 2026-01-19)"
+}

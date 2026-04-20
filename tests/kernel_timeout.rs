@@ -53,9 +53,9 @@ fn test_synchronize_has_timeout() {
             // Error should mention timeout or GPU failure
             let error_msg = e.to_string().to_lowercase();
             assert!(
-                error_msg.contains("timeout") ||
-                error_msg.contains("error") ||
-                error_msg.contains("failed"),
+                error_msg.contains("timeout")
+                    || error_msg.contains("error")
+                    || error_msg.contains("failed"),
                 "Error should mention timeout or failure: '{}'",
                 e
             );
@@ -123,12 +123,11 @@ fn test_timeout_error_message_clarity() {
 
             // Should mention the problem
             let lower = error_msg.to_lowercase();
-            let is_informative =
-                lower.contains("timeout") ||
-                lower.contains("gpu") ||
-                lower.contains("kernel") ||
-                lower.contains("cpu") ||
-                lower.contains("fallback");
+            let is_informative = lower.contains("timeout")
+                || lower.contains("gpu")
+                || lower.contains("kernel")
+                || lower.contains("cpu")
+                || lower.contains("fallback");
 
             assert!(
                 is_informative,

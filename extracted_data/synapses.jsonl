@@ -1,0 +1,6 @@
+{"from": "neural", "to": "neural", "strength": 1}
+{"from": "data", "to": "data", "strength": 1}
+{"from": "on", "to": "on", "strength": 0.99999994}
+{"from": "neural", "to": "neural", "strength": 1}
+{"from": "on", "to": "on", "strength": 0.99999994}
+{"from": "data", "to": "data", "strength": 1}

@@ -107,7 +107,7 @@
         "id": 7,
         "title": "Add RCU-SI Verification (Loom/Lean)",
         "description": "Create Loom tests for atomic swap vs. read pinning races. Implement Lean proofs for monotone generation visibility. Verify lock-free properties and memory ordering guarantees.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 2.1: RCU-SI",
         "dependencies": [
@@ -211,7 +211,7 @@
         "id": 13,
         "title": "Implement Cold/Hot Storage Tiering",
         "description": "Build tiering system where immutable slices migrate to cold/historical storage. Active logs remain in hot/fast storage. Implement transparent storage migration. Use memory-mapped files for slices, append-only files for logs.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "phase": "Phase 2.2: LSTS-MVCC",
         "dependencies": [
@@ -486,7 +486,7 @@
         "id": 29,
         "title": "Add Coordinator Verification (Kani/Loom)",
         "description": "Create Kani tests for timestamp arithmetic overflow/underflow. Implement Loom/Shuttle tests for cross-mode coordination races. Verify happens-before ordering across all modes.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 2.4: MVCC Coordinator",
         "dependencies": [
@@ -538,7 +538,7 @@
         "id": 32,
         "title": "Memory Profiling and Leak Detection",
         "description": "Run valgrind/heaptrack on all modes. Check for memory leaks in GC systems (RCU-SI, LSTS, coordinator). Verify epoch-based reclamation correctness. Profile allocation patterns under high load.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 2.5: Integration",
         "dependencies": [
@@ -555,7 +555,7 @@
         "id": 33,
         "title": "Crash Recovery Testing (All Modes)",
         "description": "Test crash recovery for RCU-SI (generation recovery), LSTS (slice/log recovery), sCRDT (merge state recovery). Verify WAL and checkpointing work across all modes. Test recovery from various failure points.",
-        "status": "pending",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 2.5: Integration",
         "dependencies": [
@@ -572,7 +572,7 @@
         "id": 34,
         "title": "Verification Coverage Analysis",
         "description": "Analyze Kani verification coverage (arithmetic, bounds, clock math). Review Loom/Shuttle concurrency test coverage. Check Dafny behavioral specs completeness. Validate Lean mathematical proof coverage. Aim for 90%+ critical path coverage.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 2.5: Integration",
         "dependencies": [
@@ -1742,7 +1742,7 @@
         "id": 63,
         "title": "Phase 4: Crash Recovery Edge Case Tests",
         "description": "Test empty transaction (BEGIN→COMMIT with no ops), large transaction (1000+ ops), WAL full during commit, corrupt WAL entry (CRC mismatch).",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -1758,25 +1758,25 @@
           {
             "id": 1,
             "description": "Test empty transaction recovery",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 2
           },
           {
             "id": 2,
             "description": "Test large transaction (1000+ ops) recovery",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 3,
             "description": "Test WAL full during commit",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           },
           {
             "id": 4,
             "description": "Test corrupt WAL entry (CRC mismatch)",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -1785,7 +1785,7 @@
         "id": 64,
         "title": "Phase 4: Kani Formal Verification Proofs",
         "description": "Prove: publish() called iff COMMIT_TX exists AND fsync succeeded. Prove: version visibility state machine correctness. Prove: no visibility without matching commit record. Prove: arithmetic safety in LSN calculations.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -1801,25 +1801,25 @@
           {
             "id": 1,
             "description": "Kani proof: publish() iff COMMIT_TX + fsync",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 5
           },
           {
             "id": 2,
             "description": "Kani proof: version visibility state machine",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 3,
             "description": "Kani proof: no visibility without commit record",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 4,
             "description": "Kani proof: LSN arithmetic safety",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -1828,7 +1828,7 @@
         "id": 65,
         "title": "Phase 4: Loom Concurrency Verification Tests",
         "description": "Loom test: concurrent commit of 2 txs with shared entities. Race between commit and abort. Race between crash and publish. Interleaved fsync operations.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 4: Testing & Verification",
         "dependencies": [
@@ -1845,25 +1845,25 @@
           {
             "id": 1,
             "description": "Loom test: concurrent commit with shared entities",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 5
           },
           {
             "id": 2,
             "description": "Loom test: commit vs abort race",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 3,
             "description": "Loom test: crash vs publish race",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 4
           },
           {
             "id": 4,
             "description": "Loom test: interleaved fsync operations",
-            "status": "pending",
+            "status": "done",
             "estimatedHours": 3
           }
         ]
@@ -2136,7 +2136,7 @@
         "id": 72,
         "title": "Public API Layer (src/api/mod.rs)",
         "description": "Transform GeoGraphDB from internal research kernel into usable programmatic interface. Expose Store and QueryEngine methods through safe, documented Rust API. Create public wrappers with doc comments and type-safe return structs. Enable external code to: open databases, insert nodes/edges, run temporal+spatial queries, and retrieve results safely.",
-        "status": "pending",
+        "status": "done",
         "priority": "critical",
         "phase": "Phase 3: Public API & Usability",
         "dependencies": [
@@ -2155,25 +2155,25 @@
             "id": 1,
             "title": "Design GeoGraph public API struct",
             "description": "Create src/api/mod.rs with GeoGraph::open(), insert_node(), insert_edge() methods. Hide internal Store complexity behind safe interface.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 2,
             "title": "Implement QueryBuilder pattern",
             "description": "Add fluent query interface: db.query().temporal_range(start, end).spatial_radius(r).execute(). Return type-safe result structs instead of internal NodeRec/EdgeRec.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 3,
             "title": "Add comprehensive doc comments",
             "description": "Document all public API methods with examples, explain temporal semantics, spatial units, error conditions. Make API discoverable via cargo doc.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 4,
             "title": "Create basic usage example",
             "description": "Write examples/api_usage.rs demonstrating: open database, insert Paris/Berlin nodes, create edge, run spatiotemporal query, print results.",
-            "status": "pending"
+            "status": "done"
           }
         ]
       },
@@ -2181,7 +2181,7 @@
         "id": 73,
         "title": "Data Ingestion (CSV/JSON Loader)",
         "description": "Enable bulk data loading from CSV/JSON files via CLI and programmatic API. Support geographdb import nodes.csv edges.csv command and GeoGraph::from_csv() API. Use WAL batching for fast ingestion. Makes GeoGraphDB practical for real-world datasets.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "phase": "Phase 3: Public API & Usability",
         "dependencies": [
@@ -2200,25 +2200,25 @@
             "id": 1,
             "title": "Add CSV parsing with csv crate",
             "description": "Parse node CSV (id, x, y, z, metadata) and edge CSV (src, dst, weight). Handle headers, type conversion, error reporting.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 2,
             "title": "Implement GeoGraph::from_csv() API",
             "description": "Create programmatic CSV loader: GeoGraph::from_csv(nodes_path, edges_path). Use WAL batching for fast bulk inserts. Return Result with detailed error context.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 3,
             "title": "Add CLI import command",
             "description": "Extend src/bin/geographdb.rs with: geographdb import nodes.csv edges.csv --base-path ./data/imported. Show progress bar, final stats.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 4,
             "title": "Create ingestion example with real data",
             "description": "Write examples/bulk_import.rs with sample geographic dataset (cities, airports, etc). Document CSV schema format in examples/README.md.",
-            "status": "pending"
+            "status": "done"
           }
         ]
       },
@@ -2438,7 +2438,7 @@
       "version": "1.0.0",
       "created": "2025-11-06T22:24:07.507Z",
       "description": "Tasks for master context",
-      "updated": "2025-11-09T01:48:23.864Z"
+      "updated": "2025-11-16T17:20:06.480Z"
     }
   }
 }
