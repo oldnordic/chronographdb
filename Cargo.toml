@@ -5,6 +5,7 @@ members = [
     "crates/memoria_geodb_core",
     "crates/geometridb_swarm_infrastructure",
     "crates/geographdb_ffi",
+    "crates/flight-simulation",
 ]
 resolver = "2"
 

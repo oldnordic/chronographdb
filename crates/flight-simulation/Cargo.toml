@@ -1,0 +1,10 @@
+[package]
+name = "flight-simulation"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+geographdb_prototype = { path = "../geographdb_prototype" }
+nalgebra = { version = "0.32", features = ["serde-serialize"] }
+serde = { version = "1.0", features = ["derive"] }
+rand = "0.8"
