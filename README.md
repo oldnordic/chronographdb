@@ -41,7 +41,17 @@ GeoMetriDB is an experimental graph database written in Rust that explores the i
 - EKF2 covariance interface for uncertainty-aware planning
 - Flight simulation crate for asteroid environment
 - Integration tests (3 tests passing)
-- [Phase 1 Documentation](crates/geographdb_prototype/docs/phase1_gps_denied_navigation.md)
+- [Phase 1 Documentation](docs/phase1_gps_denied_navigation.md)
+
+**Swarm Coordination:** Phase 2 complete (2026-04-22)
+- Multi-drone collaborative mapping via gossip protocols
+- Formation control with potential fields (V-formation, grid, column, circle)
+- 4D spatiotemporal octree for temporal landmark queries
+- Swarm topology management (peer discovery, health monitoring)
+- Conflict resolution strategies (highest confidence, most recent, weighted average)
+- Integration tests (5 tests passing)
+- Performance benchmarks (5 benchmarks, all passing)
+- [Phase 2 Documentation](docs/phase2_swarm_coordination.md)
 
 **See:**
 - [`MANUAL.md`](MANUAL.md) - Practical usage guide
