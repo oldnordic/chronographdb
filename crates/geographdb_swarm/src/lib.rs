@@ -5,6 +5,10 @@ pub mod collaborative_mapping;
 pub mod spatiotemporal;
 
 pub use error::*;
+pub use swarm_topology::*;
+pub use formation_control::*;
+pub use collaborative_mapping::*;
+pub use spatiotemporal::*;
 
 #[cfg(test)]
 mod tests {
