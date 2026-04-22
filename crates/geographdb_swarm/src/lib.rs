@@ -11,4 +11,5 @@ mod tests {
     pub mod error_tests;
     pub mod topology_tests;
     pub mod formation_tests;
+    pub mod mapping_tests;
 }
