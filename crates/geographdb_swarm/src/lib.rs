@@ -10,4 +10,5 @@ pub use error::*;
 mod tests {
     pub mod error_tests;
     pub mod topology_tests;
+    pub mod formation_tests;
 }

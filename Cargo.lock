@@ -686,6 +686,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "52051878f80a721bb68ebfbc930e07b65ba72f2da88968ea5c06fd6ca3d3a127"
 
 [[package]]
+name = "flight-simulation"
+version = "0.1.0"
+dependencies = [
+ "geographdb_prototype",
+ "nalgebra 0.32.6",
+ "rand 0.8.5",
+ "serde",
+]
+
+[[package]]
 name = "float-cmp"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -858,7 +868,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "geographdb_prototype",
- "glam",
+ "glam 0.27.0",
  "memoria_spatial_core",
  "once_cell",
  "parking_lot",
@@ -881,10 +891,11 @@ dependencies = [
  "criterion",
  "crossbeam",
  "ctor",
+ "flight-simulation",
  "float-cmp",
  "futures",
  "fxhash",
- "glam",
+ "glam 0.27.0",
  "gpu-allocator",
  "hkdf",
  "jsonwebtoken",
@@ -893,6 +904,7 @@ dependencies = [
  "memmap2",
  "memoria_spatial_core",
  "morton-encoding",
+ "nalgebra 0.32.6",
  "nix",
  "num_cpus",
  "once_cell",
@@ -930,6 +942,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "geographdb_swarm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.25.0",
+ "memoria_spatial_core",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "geometridb_swarm_infrastructure"
 version = "0.1.0"
 dependencies = [
@@ -939,7 +965,7 @@ dependencies = [
  "criterion",
  "crossbeam",
  "geographdb_prototype",
- "glam",
+ "glam 0.27.0",
  "memmap2",
  "memoria_spatial_core",
  "parking_lot",
@@ -986,6 +1012,12 @@ dependencies = [
  "opaque-debug",
  "polyval",
 ]
+
+[[package]]
+name = "glam"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "151665d9be52f9bb40fc7966565d39666f2d1e69233571b71b87791c7e0528b3"
 
 [[package]]
 name = "glam"
@@ -1550,7 +1582,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "geographdb_prototype",
- "glam",
+ "glam 0.27.0",
  "memoria_spatial_core",
  "serde",
  "tempfile",
@@ -1564,7 +1596,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "criterion",
- "glam",
+ "glam 0.27.0",
  "parking_lot",
  "serde",
  "tempfile",
@@ -1612,13 +1644,30 @@ checksum = "d506eb7e08d6329505faa8a3a00a5dcc6de9f76e0c77e4b75763ae3c770831ff"
 dependencies = [
  "approx",
  "matrixmultiply",
- "nalgebra-macros",
+ "nalgebra-macros 0.1.0",
  "num-complex 0.4.6",
  "num-rational 0.4.2",
  "num-traits",
  "rand 0.8.5",
  "rand_distr",
- "simba",
+ "simba 0.6.0",
+ "typenum",
+]
+
+[[package]]
+name = "nalgebra"
+version = "0.32.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b5c17de023a86f59ed79891b2e5d5a94c705dbe904a5b5c9c952ea6221b03e4"
+dependencies = [
+ "approx",
+ "matrixmultiply",
+ "nalgebra-macros 0.2.2",
+ "num-complex 0.4.6",
+ "num-rational 0.4.2",
+ "num-traits",
+ "serde",
+ "simba 0.8.1",
  "typenum",
 ]
 
@@ -1631,6 +1680,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 1.0.109",
+]
+
+[[package]]
+name = "nalgebra-macros"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "254a5372af8fc138e36684761d3c0cdb758a4410e938babcff1c860ce14ddbfc"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.108",
 ]
 
 [[package]]
@@ -1742,6 +1802,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
 dependencies = [
  "num-traits",
+ "serde",
 ]
 
 [[package]]
@@ -2712,6 +2773,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "simba"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "061507c94fc6ab4ba1c9a0305018408e312e17c041eb63bef8aa726fa33aceae"
+dependencies = [
+ "approx",
+ "num-complex 0.4.6",
+ "num-traits",
+ "paste",
+ "wide",
+]
+
+[[package]]
 name = "simple_asn1"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2759,7 +2833,7 @@ checksum = "b35a062dbadac17a42e0fc64c27f419b25d6fae98572eb43c8814c9e873d7721"
 dependencies = [
  "approx",
  "lazy_static",
- "nalgebra",
+ "nalgebra 0.29.0",
  "num-traits",
  "rand 0.8.5",
 ]
