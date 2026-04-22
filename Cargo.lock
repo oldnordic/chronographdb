@@ -946,6 +946,7 @@ name = "geographdb_swarm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "criterion",
  "glam 0.25.0",
  "memoria_spatial_core",
  "serde",
