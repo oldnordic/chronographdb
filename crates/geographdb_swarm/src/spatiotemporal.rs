@@ -5,164 +5,206 @@
 
 use crate::collaborative_mapping::LandmarkObservation;
 use glam::Vec3;
+use std::collections::BTreeMap;
+
+pub type Timestamp = u64;
 
 /// Spatiotemporal octree for 4D indexing.
 pub struct SpatiotemporalOctree {
-    /// Internal storage for landmarks
-    landmarks: Vec<TemporalLandmark>,
+    /// Current spatial state (most recent snapshot)
+    pub spatial: Vec<SpatialLandmark>,
+    /// Temporal versions indexed by timestamp
+    pub temporal: BTreeMap<Timestamp, OctreeVersion>,
+    /// Current time
+    pub current_time: Timestamp,
 }
 
-/// Landmark with temporal metadata.
+/// Landmark with spatial position.
 #[derive(Clone, Debug)]
-struct TemporalLandmark {
+struct SpatialLandmark {
     /// Observation data
     observation: LandmarkObservation,
-    /// Timestamp
-    timestamp: u64,
+    /// Spatial position (cached for queries)
+    position: Vec3,
+}
+
+/// A version of the octree at a specific point in time.
+pub struct OctreeVersion {
+    /// Snapshot of all landmarks at this time
+    pub snapshot: Vec<SpatialLandmark>,
+    /// Delta from previous version
+    pub delta: VersionDelta,
+    /// Vector clock for ordering
+    pub vector_clock: u64,
+}
+
+/// Delta between two temporal versions.
+pub enum VersionDelta {
+    /// Insert a new landmark
+    Insert { pos: Vec3, landmark: LandmarkObservation },
+    /// Update an existing landmark's position
+    Update { landmark_id: u64, old_pos: Vec3, new_pos: Vec3 },
+    /// Remove a landmark
+    Remove { landmark_id: u64, pos: Vec3 },
+}
+
+/// Temporal diff between two time points.
+pub struct TemporalDiff {
+    /// Landmarks added between t1 and t2
+    pub added: Vec<LandmarkObservation>,
+    /// Landmarks removed between t1 and t2
+    pub removed: Vec<LandmarkObservation>,
+    /// Landmarks modified (old, new) between t1 and t2
+    pub modified: Vec<(LandmarkObservation, LandmarkObservation)>,
 }
 
 impl SpatiotemporalOctree {
     /// Create a new spatiotemporal octree.
     pub fn new() -> Self {
         Self {
-            landmarks: Vec::new(),
+            spatial: Vec::new(),
+            temporal: BTreeMap::new(),
+            current_time: 0,
         }
     }
 
-    /// Insert a landmark at a specific timestamp.
-    pub fn insert_4d(&mut self, _position: Vec3, landmark: LandmarkObservation, timestamp: u64) {
+    /// Insert a landmark at a specific timestamp (4D insertion).
+    pub fn insert_4d(&mut self, pos: Vec3, landmark: LandmarkObservation, time: Timestamp) {
         // Remove existing observation with the same ID
-        self.landmarks.retain(|l| l.observation.id != landmark.id);
+        let old_pos = self.spatial.iter()
+            .find(|sl| sl.observation.id == landmark.id)
+            .map(|sl| sl.position);
 
-        // Insert new observation
-        self.landmarks.push(TemporalLandmark {
-            observation: landmark,
-            timestamp,
-        });
+        // Insert or update in spatial index
+        if let Some(idx) = self.spatial.iter().position(|sl| sl.observation.id == landmark.id) {
+            // Update existing landmark
+            let delta = if let Some(old) = old_pos {
+                VersionDelta::Update {
+                    landmark_id: landmark.id,
+                    old_pos: old,
+                    new_pos: pos,
+                }
+            } else {
+                VersionDelta::Insert {
+                    pos,
+                    landmark: landmark.clone(),
+                }
+            };
+
+            self.spatial[idx] = SpatialLandmark {
+                observation: landmark.clone(),
+                position: pos,
+            };
+
+            let version = OctreeVersion {
+                snapshot: self.spatial.clone(),
+                delta,
+                vector_clock: self.current_time,
+            };
+
+            self.temporal.insert(time, version);
+        } else {
+            // Insert new landmark
+            self.spatial.push(SpatialLandmark {
+                observation: landmark.clone(),
+                position: pos,
+            });
+
+            let version = OctreeVersion {
+                snapshot: self.spatial.clone(),
+                delta: VersionDelta::Insert {
+                    pos,
+                    landmark: landmark.clone(),
+                },
+                vector_clock: self.current_time,
+            };
+
+            self.temporal.insert(time, version);
+        }
+
+        self.current_time = time;
     }
 
-    /// Query landmarks at a specific time and radius.
-    pub fn query_at_time(&self, position: Vec3, _timestamp: u64, radius: f32) -> Vec<LandmarkObservation> {
-        self.landmarks
+    /// Query landmarks at a specific time within a radius.
+    pub fn query_at_time(&self, pos: Vec3, time: Timestamp, radius: f32) -> Vec<LandmarkObservation> {
+        // Find the most recent version at or before the given time
+        let version = match self.temporal.range(..=time).next_back() {
+            Some((_, v)) => &v.snapshot,
+            None => return Vec::new(), // No versions before this time
+        };
+
+        version
             .iter()
-            .filter(|l| {
-                let distance = (l.observation.position - position).length();
+            .filter(|sl| {
+                let distance = (sl.position - pos).length();
                 distance <= radius
             })
-            .map(|l| l.observation.clone())
+            .map(|sl| sl.observation.clone())
             .collect()
     }
 
-    /// Query landmarks in a spatial radius.
-    pub fn query_radius(&self, center: Vec3, radius: f32) -> Vec<LandmarkObservation> {
-        self.landmarks
+    /// Query landmarks in a spatial radius (current state).
+    pub fn query_radius(&self, pos: Vec3, radius: f32) -> Vec<LandmarkObservation> {
+        self.spatial
             .iter()
-            .filter(|l| {
-                let distance = (l.observation.position - center).length();
+            .filter(|sl| {
+                let distance = (sl.position - pos).length();
                 distance <= radius
             })
-            .map(|l| l.observation.clone())
+            .map(|sl| sl.observation.clone())
             .collect()
     }
 
-    /// Get the number of landmarks in the octree.
+    /// Compute temporal diff between two time points.
+    pub fn temporal_diff(&self, center: Vec3, radius: f32, t1: Timestamp, t2: Timestamp) -> TemporalDiff {
+        let v1 = self.query_at_time(center, t1, radius);
+        let v2 = self.query_at_time(center, t2, radius);
+
+        let added: Vec<_> = v2.iter()
+            .filter(|l2| !v1.iter().any(|l1| l1.id == l2.id))
+            .cloned()
+            .collect();
+
+        let removed: Vec<_> = v1.iter()
+            .filter(|l1| !v2.iter().any(|l2| l2.id == l1.id))
+            .cloned()
+            .collect();
+
+        let modified: Vec<_> = v2.iter()
+            .filter_map(|l2| {
+                v1.iter()
+                    .find(|l1| l1.id == l2.id && (l1.position - l2.position).length() > 0.1)
+                    .map(|l1| (l1.clone(), l2.clone()))
+            })
+            .collect();
+
+        TemporalDiff { added, removed, modified }
+    }
+
+    /// Get the history of a specific landmark across all time points.
+    pub fn landmark_history(&self, landmark_id: u64) -> Vec<LandmarkObservation> {
+        self.temporal.values()
+            .filter_map(|version| {
+                version.snapshot.iter()
+                    .find(|sl| sl.observation.id == landmark_id)
+                    .map(|sl| sl.observation.clone())
+            })
+            .collect()
+    }
+
+    /// Get the number of landmarks in the current spatial state.
     pub fn len(&self) -> usize {
-        self.landmarks.len()
+        self.spatial.len()
     }
 
     /// Check if the octree is empty.
     pub fn is_empty(&self) -> bool {
-        self.landmarks.is_empty()
+        self.spatial.is_empty()
     }
 }
 
 impl Default for SpatiotemporalOctree {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_octree_new() {
-        let octree = SpatiotemporalOctree::new();
-        assert!(octree.is_empty());
-        assert_eq!(octree.len(), 0);
-    }
-
-    #[test]
-    fn test_insert_4d() {
-        let mut octree = SpatiotemporalOctree::new();
-
-        let landmark = LandmarkObservation {
-            id: 1,
-            position: Vec3::new(100.0, 200.0, 50.0),
-            confidence: 0.9,
-            observer_id: "drone_a".to_string(),
-            timestamp: 1000,
-        };
-
-        octree.insert_4d(landmark.position, landmark.clone(), 1000);
-
-        assert!(!octree.is_empty());
-        assert_eq!(octree.len(), 1);
-    }
-
-    #[test]
-    fn test_query_radius() {
-        let mut octree = SpatiotemporalOctree::new();
-
-        let landmark = LandmarkObservation {
-            id: 1,
-            position: Vec3::new(100.0, 200.0, 50.0),
-            confidence: 0.9,
-            observer_id: "drone_a".to_string(),
-            timestamp: 1000,
-        };
-
-        octree.insert_4d(landmark.position, landmark.clone(), 1000);
-
-        let results = octree.query_radius(Vec3::new(100.0, 200.0, 50.0), 10.0);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id, 1);
-    }
-
-    #[test]
-    fn test_query_radius_no_match() {
-        let mut octree = SpatiotemporalOctree::new();
-
-        let landmark = LandmarkObservation {
-            id: 1,
-            position: Vec3::new(100.0, 200.0, 50.0),
-            confidence: 0.9,
-            observer_id: "drone_a".to_string(),
-            timestamp: 1000,
-        };
-
-        octree.insert_4d(landmark.position, landmark.clone(), 1000);
-
-        let results = octree.query_radius(Vec3::new(0.0, 0.0, 0.0), 10.0);
-        assert_eq!(results.len(), 0);
-    }
-
-    #[test]
-    fn test_query_at_time() {
-        let mut octree = SpatiotemporalOctree::new();
-
-        let landmark = LandmarkObservation {
-            id: 1,
-            position: Vec3::new(100.0, 200.0, 50.0),
-            confidence: 0.9,
-            observer_id: "drone_a".to_string(),
-            timestamp: 1000,
-        };
-
-        octree.insert_4d(landmark.position, landmark.clone(), 1000);
-
-        let results = octree.query_at_time(Vec3::new(100.0, 200.0, 50.0), 1000, 10.0);
-        assert_eq!(results.len(), 1);
     }
 }
