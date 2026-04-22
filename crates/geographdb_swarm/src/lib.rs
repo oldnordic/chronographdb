@@ -9,4 +9,5 @@ pub use error::*;
 #[cfg(test)]
 mod tests {
     pub mod error_tests;
+    pub mod topology_tests;
 }
