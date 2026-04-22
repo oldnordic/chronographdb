@@ -5,3 +5,8 @@ pub mod collaborative_mapping;
 pub mod spatiotemporal;
 
 pub use error::*;
+
+#[cfg(test)]
+mod tests {
+    pub mod error_tests;
+}
