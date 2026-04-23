@@ -4,9 +4,9 @@ pub mod bandwidth;
 pub mod recharge;
 
 // Re-exports
-pub use coordinator::{ResourceCoordinator, ResourceAllocation};
-pub use battery::{BatteryMonitor, BatteryLevel};
-pub use bandwidth::{BandwidthMonitor, BandwidthUsage};
+pub use coordinator::{ResourceCoordinator, DroneResources};
+pub use battery::{BatteryMonitor, BatteryState};
+pub use bandwidth::{BandwidthManager, BandwidthUsage};
 pub use recharge::{RechargeManager, RechargeStation};
 
 // Type aliases
