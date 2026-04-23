@@ -1,16 +1,20 @@
-pub mod auctioneer;
-pub mod consensus;
-pub mod bidding;
-pub mod utility;
+// Task 2: Implement task data structures
 pub mod tasks;
 
-pub use auctioneer::{Auctioneer, AuctioneerRole, AuctionState};
-pub use consensus::{ConsensusState, Proposal, Vote};
-pub use bidding::{TaskBid, BidJustification};
-pub use utility::{compute_utility, compute_vote_weight};
-pub use tasks::{Task, TaskType, TaskRequirements, Priority, Granularity};
+// Future modules (to be implemented in later tasks)
+// pub mod auctioneer;
+// pub mod consensus;
+// pub mod bidding;
+// pub mod utility;
 
-use serde::{Deserialize, Serialize};
+// Re-exports for tasks (implemented in Task 2)
+pub use tasks::{Task, TaskType, TaskRequirements, Priority, Granularity, SpatialZone, SensorType};
+
+// Future re-exports (to be implemented in later tasks)
+// pub use auctioneer::{Auctioneer, AuctioneerRole, AuctionState};
+// pub use consensus::{ConsensusState, Proposal, Vote};
+// pub use bidding::{TaskBid, BidJustification};
+// pub use utility::{compute_utility, compute_vote_weight};
 
 pub type TaskId = String;
 pub type DroneId = String;
