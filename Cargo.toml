@@ -9,6 +9,7 @@ members = [
     "crates/flight-simulation",
     "crates/geographdb_task_distribution",
     "crates/geographdb_mission_orchestration",
+    "crates/geographdb_resource_coordination",
 ]
 resolver = "2"
 
