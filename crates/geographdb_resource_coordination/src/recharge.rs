@@ -1,5 +1,4 @@
 use crate::DroneId;
-use anyhow::Result;
 
 pub struct RechargeManager {
     pub stations: Vec<DroneId>,

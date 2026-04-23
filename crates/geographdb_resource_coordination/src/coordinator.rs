@@ -1,5 +1,4 @@
 use crate::{DroneId, ResourceId};
-use anyhow::Result;
 
 pub struct ResourceCoordinator {
     pub id: DroneId,

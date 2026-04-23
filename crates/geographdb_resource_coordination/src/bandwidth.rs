@@ -1,5 +1,4 @@
 use crate::DroneId;
-use anyhow::Result;
 
 pub struct BandwidthMonitor {
     pub drone_id: DroneId,
