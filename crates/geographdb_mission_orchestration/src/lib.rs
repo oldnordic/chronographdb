@@ -1,0 +1,15 @@
+// Module declarations - modules implemented in Tasks 8-11
+pub mod mission;
+pub mod phases;
+pub mod completion;
+pub mod decomposition;
+
+// Re-exports will be added in Tasks 8-11 when modules are implemented
+// pub use mission::{Mission, MissionStatus, MissionPhase};
+// pub use phases::{Phase, PhaseType, PhaseTransition};
+// pub use completion::{CompletionTracker, CompletionCriteria};
+// pub use decomposition::{MissionDecomposer, TaskGranularity};
+
+// Type aliases
+pub type MissionId = String;
+pub type PhaseId = String;

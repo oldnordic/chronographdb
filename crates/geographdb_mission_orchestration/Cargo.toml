@@ -1,0 +1,11 @@
+[package]
+name = "geographdb_mission_orchestration"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1.40", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+anyhow = "1.0"
+glam = "0.29"
+geographdb_task_distribution = { path = "../geographdb_task_distribution" }
