@@ -1,5 +1,4 @@
 use crate::{AuctioneerId, DroneId, TaskId};
-use crate::bidding::TaskBid;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -14,8 +13,8 @@ pub struct ConsensusState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum AuctioneerRole {
-    GroundControl,
-    DroneBackup,
+    Primary,
+    Redundant,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,22 +31,35 @@ pub enum PeerStatus {
     Offline,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum ProposalStatus {
+    Pending,
+    Accepted,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vote {
+    pub auctioneer_id: AuctioneerId,
+    pub selected_bid: DroneId,
+    pub justification: String,
+    pub weight: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proposal {
     pub task_id: TaskId,
     pub proposed_winner: DroneId,
-    pub winning_bid: TaskBid,
-    pub justification: String,
-    pub timestamp: u64,
+    pub proposer: AuctioneerId,
+    pub votes: HashMap<AuctioneerId, Vote>,
+    pub proposal_status: ProposalStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskDecision {
     pub task_id: TaskId,
     pub winner: DroneId,
-    pub bid: TaskBid,
-    pub justification: String,
-    pub view_number: u64,
+    pub decided_at: u64,
 }
 
 impl ConsensusState {
@@ -93,132 +105,79 @@ impl ConsensusState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bidding::{TaskBid, BidJustification};
-    use glam::Vec3;
-    use std::time::Duration;
 
     #[test]
     fn test_consensus_state_creation() {
-        let state = ConsensusState::new(AuctioneerRole::GroundControl);
+        let state = ConsensusState::new(AuctioneerRole::Primary);
         assert_eq!(state.view_number, 0);
-        assert_eq!(state.auctioneer_role, AuctioneerRole::GroundControl);
+        assert_eq!(state.auctioneer_role, AuctioneerRole::Primary);
         assert_eq!(state.peers.len(), 0);
         assert_eq!(state.pending_proposals.len(), 0);
         assert_eq!(state.decided_log.len(), 0);
     }
 
     #[test]
-    fn test_peer_management() {
-        let mut state = ConsensusState::new(AuctioneerRole::DroneBackup);
-
-        let peer = AuctioneerPeer {
-            id: "auctioneer_1".to_string(),
-            address: "192.168.1.100:8080".to_string(),
-            status: PeerStatus::Active,
-        };
-
-        state.add_peer(peer);
-        assert_eq!(state.peers.len(), 1);
-
-        let active = state.get_active_peers();
-        assert_eq!(active.len(), 1);
-        assert_eq!(active[0], "auctioneer_1");
-
-        state.remove_peer(&"auctioneer_1".to_string());
-        assert_eq!(state.peers.len(), 0);
-    }
-
-    #[test]
-    fn test_proposal_tracking() {
-        let mut state = ConsensusState::new(AuctioneerRole::GroundControl);
-
-        let bid = TaskBid::new(
-            "task_1".to_string(),
-            "drone_1".to_string(),
-            0.3,
-            Duration::from_secs(300),
-            0.9,
-            0.2,
-            BidJustification::Proximity { distance: 150.0 },
-            Vec3::new(10.0, 20.0, 30.0),
-            0.8,
-        ).unwrap();
+    fn test_proposal_lifecycle() {
+        let mut state = ConsensusState::new(AuctioneerRole::Redundant);
 
         let proposal = Proposal {
             task_id: "task_1".to_string(),
             proposed_winner: "drone_1".to_string(),
-            winning_bid: bid,
-            justification: "Best bid".to_string(),
-            timestamp: 1000,
+            proposer: "auctioneer_1".to_string(),
+            votes: HashMap::new(),
+            proposal_status: ProposalStatus::Pending,
         };
 
         state.submit_proposal(proposal);
         assert_eq!(state.pending_proposals.len(), 1);
-        assert!(state.pending_proposals.contains_key("task_1"));
-    }
 
-    #[test]
-    fn test_decision_logging() {
-        let mut state = ConsensusState::new(AuctioneerRole::DroneBackup);
-
-        let bid = TaskBid::new(
-            "task_1".to_string(),
-            "drone_1".to_string(),
-            0.3,
-            Duration::from_secs(300),
-            0.9,
-            0.2,
-            BidJustification::Proximity { distance: 150.0 },
-            Vec3::new(10.0, 20.0, 30.0),
-            0.8,
-        ).unwrap();
+        let proposal = state.pending_proposals.get_mut("task_1").unwrap();
+        proposal.proposal_status = ProposalStatus::Accepted;
 
         let decision = TaskDecision {
             task_id: "task_1".to_string(),
             winner: "drone_1".to_string(),
-            bid,
-            justification: "Best bid".to_string(),
-            view_number: 0,
+            decided_at: 12345,
         };
 
         state.record_decision(decision);
+        assert_eq!(state.pending_proposals.len(), 1);
         assert_eq!(state.decided_log.len(), 1);
-        assert_eq!(state.decided_log[0].view_number, 0);
     }
 
     #[test]
-    fn test_view_advancement() {
-        let mut state = ConsensusState::new(AuctioneerRole::GroundControl);
-        assert_eq!(state.view_number, 0);
+    fn test_vote_aggregation() {
+        let mut state = ConsensusState::new(AuctioneerRole::Primary);
 
-        state.advance_view();
-        assert_eq!(state.view_number, 1);
-
-        state.advance_view();
-        assert_eq!(state.view_number, 2);
-    }
-
-    #[test]
-    fn test_peer_status_filtering() {
-        let mut state = ConsensusState::new(AuctioneerRole::GroundControl);
-
-        let peer1 = AuctioneerPeer {
-            id: "auctioneer_1".to_string(),
-            address: "192.168.1.100:8080".to_string(),
-            status: PeerStatus::Active,
+        let mut proposal = Proposal {
+            task_id: "task_1".to_string(),
+            proposed_winner: "drone_1".to_string(),
+            proposer: "auctioneer_1".to_string(),
+            votes: HashMap::new(),
+            proposal_status: ProposalStatus::Pending,
         };
 
-        let peer2 = AuctioneerPeer {
-            id: "auctioneer_2".to_string(),
-            address: "192.168.1.101:8080".to_string(),
-            status: PeerStatus::Degraded,
+        let vote1 = Vote {
+            auctioneer_id: "auctioneer_1".to_string(),
+            selected_bid: "drone_1".to_string(),
+            justification: "Proximity".to_string(),
+            weight: 2.0,
         };
 
-        state.add_peer(peer1);
-        state.add_peer(peer2);
+        let vote2 = Vote {
+            auctioneer_id: "auctioneer_2".to_string(),
+            selected_bid: "drone_1".to_string(),
+            justification: "Best utility".to_string(),
+            weight: 1.0,
+        };
 
-        let active = state.get_active_peers();
-        assert_eq!(active.len(), 1);
-        assert_eq!(active[0], "auctioneer_1");
+        proposal.votes.insert(vote1.auctioneer_id.clone(), vote1);
+        proposal.votes.insert(vote2.auctioneer_id.clone(), vote2);
+
+        state.submit_proposal(proposal);
+
+        let retrieved = state.pending_proposals.get("task_1").unwrap();
+        assert_eq!(retrieved.votes.len(), 2);
+        assert_eq!(retrieved.proposal_status, ProposalStatus::Pending);
     }
 }

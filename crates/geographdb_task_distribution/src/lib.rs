@@ -23,7 +23,7 @@ pub use bidding::{TaskBid, BidJustification};
 pub use utility::{compute_utility, compute_vote_weight};
 
 // Re-exports for consensus (implemented in Task 5)
-pub use consensus::{ConsensusState, AuctioneerRole, AuctioneerPeer, PeerStatus, Proposal, TaskDecision};
+pub use consensus::{ConsensusState, AuctioneerRole, AuctioneerPeer, PeerStatus, Proposal, TaskDecision, ProposalStatus, Vote};
 
 // Future re-exports (to be implemented in later tasks)
 // pub use auctioneer::{Auctioneer, AuctioneerRole, AuctionState};
