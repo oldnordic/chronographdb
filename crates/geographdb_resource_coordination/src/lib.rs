@@ -7,7 +7,7 @@ pub mod recharge;
 pub use coordinator::{ResourceCoordinator, DroneResources};
 pub use battery::{BatteryMonitor, BatteryState};
 pub use bandwidth::{BandwidthManager, BandwidthUsage};
-pub use recharge::{RechargeManager, RechargeStation};
+pub use recharge::{RechargeCoordinator, ChargingStation, ChargingSurface, RechargeUrgency, StationAvailability};
 
 // Type aliases
 pub type DroneId = String;
