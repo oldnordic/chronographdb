@@ -58,9 +58,9 @@ impl MissionDecomposer {
         match &mission.spec.goal {
             MissionGoal::Survey { resolution, coverage_threshold: _ } => {
                 let zone = &mission.spec.area;
-                let _granularity = self.map_resolution_to_granularity(resolution)?;
+                let granularity = self.map_resolution_to_granularity(resolution)?;
 
-                match self.granularity {
+                match granularity {
                     TaskGranularity::Coarse { spacing } => {
                         tasks.extend(self.decompose_coarse(zone, spacing, &mission.spec.id)?);
                     },
@@ -103,6 +103,11 @@ impl MissionDecomposer {
     }
 
     fn decompose_coarse(&self, zone: &SpatialZone, spacing: f32, mission_id: &str) -> Result<Vec<DecomposedTask>> {
+        // Validate spacing
+        if spacing <= 0.0 {
+            anyhow::bail!("Spacing must be positive, got {}", spacing);
+        }
+
         let mut tasks = Vec::new();
 
         match zone {
@@ -120,13 +125,28 @@ impl MissionDecomposer {
                 tasks.push(task);
             },
             SpatialZone::Sphere { x, y, z, radius } => {
-                // Generate grid points on sphere surface
-                let num_points = ((*radius / spacing).ceil() as usize).max(1);
+                // Validate radius
+                if *radius <= 0.0 {
+                    anyhow::bail!("Radius must be positive, got {}", radius);
+                }
+
+                // Generate 3D points on sphere surface using Fibonacci sphere algorithm
+                // This provides proper 3D coverage instead of 2D circle
+                let surface_area = 4.0 * std::f32::consts::PI * radius * radius;
+                let num_points = ((surface_area) / (spacing * spacing)).ceil() as usize;
+                let num_points = num_points.max(1);
+                let golden_ratio = (1.0 + 5.0_f32.sqrt()) / 2.0;
+
                 for i in 0..num_points {
-                    let angle = 2.0 * std::f32::consts::PI * (i as f32) / (num_points as f32);
-                    let px = x + radius * angle.cos();
-                    let py = y + radius * angle.sin();
-                    let task_zone = SpatialZone::Point { x: px, y: py, z: *z };
+                    // Fibonacci sphere algorithm for uniform 3D distribution
+                    let theta = 2.0 * std::f32::consts::PI * (i as f32) / golden_ratio;
+                    let phi = (1.0 - (1.0 - 2.0 * (i as f32) / ((num_points - 1) as f32)).abs()).acos();
+
+                    let px = x + radius * phi.sin() * theta.cos();
+                    let py = y + radius * phi.sin() * theta.sin();
+                    let pz = z + radius * phi.cos();
+
+                    let task_zone = SpatialZone::Point { x: px, y: py, z: pz };
 
                     let task = DecomposedTask {
                         id: format!("{}_survey_{}", mission_id, i),
@@ -142,6 +162,12 @@ impl MissionDecomposer {
                 }
             },
             SpatialZone::Region { min_x, min_y, min_z, max_x, max_y, max_z } => {
+                // Validate region is non-empty
+                if min_x >= max_x || min_y >= max_y || min_z >= max_z {
+                    anyhow::bail!("Invalid region: min >= max for one or more axes (x: {}>={}, y: {}>={}, z: {}>={})",
+                        min_x, max_x, min_y, max_y, min_z, max_z);
+                }
+
                 // Generate grid points in region
                 let mut count = 0;
                 let mut current_x = *min_x;
@@ -176,6 +202,11 @@ impl MissionDecomposer {
     }
 
     fn decompose_medium(&self, zone: &SpatialZone, chunk_size: f32, mission_id: &str) -> Result<Vec<DecomposedTask>> {
+        // Validate chunk_size
+        if chunk_size <= 0.0 {
+            anyhow::bail!("Chunk size must be positive, got {}", chunk_size);
+        }
+
         let mut tasks = Vec::new();
 
         // For medium granularity, divide space into chunks
@@ -195,6 +226,11 @@ impl MissionDecomposer {
                 tasks.push(task);
             },
             SpatialZone::Sphere { x, y, z, radius } => {
+                // Validate radius
+                if *radius <= 0.0 {
+                    anyhow::bail!("Radius must be positive, got {}", radius);
+                }
+
                 // Divide sphere into chunks
                 let num_chunks = ((*radius / chunk_size).ceil() as usize).max(1);
                 for i in 0..num_chunks {
@@ -223,6 +259,12 @@ impl MissionDecomposer {
                 }
             },
             SpatialZone::Region { min_x, min_y, min_z, max_x, max_y, max_z } => {
+                // Validate region is non-empty
+                if min_x >= max_x || min_y >= max_y || min_z >= max_z {
+                    anyhow::bail!("Invalid region: min >= max for one or more axes (x: {}>={}, y: {}>={}, z: {}>={})",
+                        min_x, max_x, min_y, max_y, min_z, max_z);
+                }
+
                 // Divide region into chunks
                 let mut x = *min_x;
                 let mut count = 0;
@@ -417,5 +459,64 @@ mod tests {
 
         let fine = decomposer.map_resolution_to_granularity(&SurveyResolution::Fine);
         assert!(matches!(fine.unwrap(), TaskGranularity::Fine { resolution: 10.0 }));
+    }
+
+    #[test]
+    fn test_edge_case_validation() {
+        let spec = MissionSpec {
+            id: "mission_1".to_string(),
+            goal: MissionGoal::Survey {
+                resolution: SurveyResolution::Coarse,
+                coverage_threshold: 0.95,
+            },
+            area: SpatialZone::Sphere {
+                x: 100.0,
+                y: 200.0,
+                z: 50.0,
+                radius: -10.0,  // Invalid: negative radius
+            },
+            priorities: vec![],
+            constraints: MissionConstraints {
+                max_duration: None,
+                battery_threshold: 0.2,
+                weather_window: None,
+            },
+        };
+
+        let mission = Mission::new(spec);
+        let decomposer = MissionDecomposer::new(
+            mission.spec.id.clone(),
+            TaskGranularity::Coarse { spacing: 500.0 },
+        );
+
+        let result = decomposer.decompose(&mission);
+        assert!(result.is_err(), "Should fail with negative radius");
+
+        // Test invalid region (min >= max)
+        let spec_invalid_region = MissionSpec {
+            id: "mission_2".to_string(),
+            goal: MissionGoal::Survey {
+                resolution: SurveyResolution::Coarse,
+                coverage_threshold: 0.95,
+            },
+            area: SpatialZone::Region {
+                min_x: 100.0,
+                min_y: 200.0,
+                min_z: 50.0,
+                max_x: 50.0,  // Invalid: max < min
+                max_y: 300.0,
+                max_z: 150.0,
+            },
+            priorities: vec![],
+            constraints: MissionConstraints {
+                max_duration: None,
+                battery_threshold: 0.2,
+                weather_window: None,
+            },
+        };
+
+        let mission_invalid = Mission::new(spec_invalid_region);
+        let result_invalid = decomposer.decompose(&mission_invalid);
+        assert!(result_invalid.is_err(), "Should fail with invalid region");
     }
 }
