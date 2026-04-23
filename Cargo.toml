@@ -10,6 +10,7 @@ members = [
     "crates/geographdb_task_distribution",
     "crates/geographdb_mission_orchestration",
     "crates/geographdb_resource_coordination",
+    "crates/geographdb_oversight_interface",
 ]
 resolver = "2"
 
