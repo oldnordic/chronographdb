@@ -135,21 +135,17 @@ impl MissionDecomposer {
                 let surface_area = 4.0 * std::f32::consts::PI * radius * radius;
                 let num_points = ((surface_area) / (spacing * spacing)).ceil() as usize;
                 let num_points = num_points.max(1);
-                let golden_ratio = (1.0 + 5.0_f32.sqrt()) / 2.0;
 
-                for i in 0..num_points {
-                    // Fibonacci sphere algorithm for uniform 3D distribution
-                    let theta = 2.0 * std::f32::consts::PI * (i as f32) / golden_ratio;
-                    let phi = (1.0 - (1.0 - 2.0 * (i as f32) / ((num_points - 1) as f32)).abs()).acos();
-
-                    let px = x + radius * phi.sin() * theta.cos();
-                    let py = y + radius * phi.sin() * theta.sin();
-                    let pz = z + radius * phi.cos();
-
-                    let task_zone = SpatialZone::Point { x: px, y: py, z: pz };
+                if num_points == 1 {
+                    // Special case: single point at sphere surface
+                    let task_zone = SpatialZone::Point {
+                        x: *x,
+                        y: *y,
+                        z: z + radius,
+                    };
 
                     let task = DecomposedTask {
-                        id: format!("{}_survey_{}", mission_id, i),
+                        id: format!("{}_survey_{}_{}_{}_{}", mission_id, 0, x, y, z + radius),
                         task_type: DecomposedTaskType::Survey { resolution: spacing },
                         zone: task_zone,
                         priority: TaskPriority::Medium,
@@ -159,6 +155,33 @@ impl MissionDecomposer {
                         requirements: HashMap::new(),
                     };
                     tasks.push(task);
+                } else {
+                    // Fibonacci sphere algorithm for multiple points
+                    let golden_ratio = (1.0 + 5.0_f32.sqrt()) / 2.0;
+
+                    for i in 0..num_points {
+                        // Fibonacci sphere algorithm for uniform 3D distribution
+                        let theta = 2.0 * std::f32::consts::PI * (i as f32) / golden_ratio;
+                        let phi = (1.0 - (1.0 - 2.0 * (i as f32) / ((num_points - 1) as f32)).abs()).acos();
+
+                        let px = x + radius * phi.sin() * theta.cos();
+                        let py = y + radius * phi.sin() * theta.sin();
+                        let pz = z + radius * phi.cos();
+
+                        let task_zone = SpatialZone::Point { x: px, y: py, z: pz };
+
+                        let task = DecomposedTask {
+                            id: format!("{}_survey_{}", mission_id, i),
+                            task_type: DecomposedTaskType::Survey { resolution: spacing },
+                            zone: task_zone,
+                            priority: TaskPriority::Medium,
+                            estimated_duration: Some(std::time::Duration::from_secs(600)),
+                            phase: format!("{}_phase_1", mission_id),
+                            granularity: TaskGranularity::Coarse { spacing },
+                            requirements: HashMap::new(),
+                        };
+                        tasks.push(task);
+                    }
                 }
             },
             SpatialZone::Region { min_x, min_y, min_z, max_x, max_y, max_z } => {
@@ -337,7 +360,7 @@ impl MissionDecomposer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mission::{Mission, MissionSpec, MissionGoal, SurveyResolution, MissionConstraints, TaskPriority as MissionTaskPriority};
+    use crate::mission::{Mission, MissionSpec, MissionGoal, SurveyResolution, MissionConstraints};
 
     #[test]
     fn test_decomposer_creation() {
