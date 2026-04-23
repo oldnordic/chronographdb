@@ -10,8 +10,8 @@ pub mod utility;
 // Task 5: Consensus state
 pub mod consensus;
 
-// Future modules (to be implemented in later tasks)
-// pub mod auctioneer;
+// Task 6: Auctioneer implementation
+pub mod auctioneer;
 
 // Re-exports for tasks (implemented in Task 2)
 pub use tasks::{Task, TaskType, TaskRequirements, Priority, Granularity, SpatialZone, SensorType};
@@ -25,8 +25,8 @@ pub use utility::{compute_utility, compute_vote_weight};
 // Re-exports for consensus (implemented in Task 5)
 pub use consensus::{ConsensusState, AuctioneerRole, AuctioneerPeer, PeerStatus, Proposal, TaskDecision, ProposalStatus, Vote};
 
-// Future re-exports (to be implemented in later tasks)
-// pub use auctioneer::{Auctioneer, AuctioneerRole, AuctionState};
+// Re-exports for auctioneer (implemented in Task 6)
+pub use auctioneer::{Auctioneer, AuctionState, AuctionStatus, AuctionResult};
 
 pub type TaskId = String;
 pub type DroneId = String;

@@ -53,6 +53,16 @@ pub struct TaskRequirements {
     pub required_sensors: Vec<SensorType>,
 }
 
+impl Default for TaskRequirements {
+    fn default() -> Self {
+        TaskRequirements {
+            min_battery: 0.0,
+            min_confidence: 0.0,
+            required_sensors: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum SensorType {
     Camera,
