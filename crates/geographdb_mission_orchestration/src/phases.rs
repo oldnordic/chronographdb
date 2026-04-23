@@ -14,6 +14,8 @@ pub struct Phase {
     pub tasks: Vec<TaskId>,
     pub start_time: Option<u64>,
     pub end_time: Option<u64>,
+    pub failure_reason: Option<String>,
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -35,6 +37,8 @@ pub enum PhaseStatus {
     Skipped,
 }
 
+// PhaseTransition struct for future use in transition history tracking
+// Currently not populated in phase lifecycle methods but available for audit trails
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PhaseTransition {
     pub from: PhaseStatus,
@@ -53,6 +57,8 @@ impl Phase {
             tasks: Vec::new(),
             start_time: None,
             end_time: None,
+            failure_reason: None,
+            skip_reason: None,
         }
     }
 
@@ -82,12 +88,13 @@ impl Phase {
         Ok(())
     }
 
-    pub fn fail(&mut self, _reason: String) -> Result<()> {
+    pub fn fail(&mut self, reason: String) -> Result<()> {
         if self.status != PhaseStatus::InProgress {
             anyhow::bail!("Phase not in progress: {:?}", self.status);
         }
 
         self.status = PhaseStatus::Failed;
+        self.failure_reason = Some(reason);
         self.end_time = Some(std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs());
@@ -95,12 +102,16 @@ impl Phase {
         Ok(())
     }
 
-    pub fn skip(&mut self, _reason: String) -> Result<()> {
+    pub fn skip(&mut self, reason: String) -> Result<()> {
         if self.status != PhaseStatus::Pending {
             anyhow::bail!("Phase not pending: {:?}", self.status);
         }
 
         self.status = PhaseStatus::Skipped;
+        self.skip_reason = Some(reason);
+        self.end_time = Some(std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs());
 
         Ok(())
     }
@@ -186,6 +197,7 @@ mod tests {
         phase.fail("Battery low".to_string()).unwrap();
 
         assert_eq!(phase.status, PhaseStatus::Failed);
+        assert_eq!(phase.failure_reason, Some("Battery low".to_string()));
         assert!(phase.end_time.is_some());
     }
 
@@ -199,6 +211,8 @@ mod tests {
 
         phase.skip("Not needed".to_string()).unwrap();
         assert_eq!(phase.status, PhaseStatus::Skipped);
+        assert_eq!(phase.skip_reason, Some("Not needed".to_string()));
+        assert!(phase.end_time.is_some());
     }
 
     #[test]
