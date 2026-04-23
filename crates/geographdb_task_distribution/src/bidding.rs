@@ -42,6 +42,9 @@ impl TaskBid {
     /// # Example
     ///
     /// ```rust
+    /// # use geographdb_task_distribution::bidding::{TaskBid, BidJustification};
+    /// # use std::time::Duration;
+    /// # use glam::Vec3;
     /// let bid = TaskBid::new(
     ///     "task_1".to_string(),
     ///     "drone_1".to_string(),
@@ -53,6 +56,7 @@ impl TaskBid {
     ///     Vec3::new(100.0, 200.0, 50.0),
     ///     0.7,
     /// )?;
+    /// # Ok::<(), anyhow::Error>(())
     /// ```
     pub fn new(
         task_id: TaskId,

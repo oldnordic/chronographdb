@@ -8,6 +8,8 @@ use crate::{
 use anyhow::{Result, Context};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
 /// Auctioneer implements the distributed auction protocol for task allocation.
 ///
@@ -17,12 +19,12 @@ use std::collections::HashMap;
 /// 3. Evaluating bids using utility scores
 /// 4. Running location-weighted voting for consensus
 /// 5. Coordinating with redundant auctioneers for fault tolerance
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Auctioneer {
     pub id: AuctioneerId,
-    pub consensus_state: ConsensusState,
-    pub pending_tasks: HashMap<TaskId, Task>,
-    pub active_auctions: HashMap<TaskId, AuctionState>,
+    pub consensus_state: Arc<RwLock<ConsensusState>>,
+    pub pending_tasks: Arc<RwLock<HashMap<TaskId, Task>>>,
+    pub active_auctions: Arc<RwLock<HashMap<TaskId, AuctionState>>>,
 }
 
 /// Tracks the state of an active auction for a task.
@@ -71,9 +73,9 @@ impl Auctioneer {
     pub fn new(id: AuctioneerId, role: AuctioneerRole) -> Self {
         Auctioneer {
             id: id.clone(),
-            consensus_state: ConsensusState::new(role),
-            pending_tasks: HashMap::new(),
-            active_auctions: HashMap::new(),
+            consensus_state: Arc::new(RwLock::new(ConsensusState::new(role))),
+            pending_tasks: Arc::new(RwLock::new(HashMap::new())),
+            active_auctions: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -86,7 +88,7 @@ impl Auctioneer {
     /// # Returns
     ///
     /// Returns Ok(()) if the task was successfully announced.
-    pub async fn announce_task(&mut self, task: Task) -> Result<()> {
+    pub async fn announce_task(&self, task: Task) -> Result<()> {
         let task_id = task.id.clone();
 
         let auction_state = AuctionState {
@@ -104,9 +106,36 @@ impl Auctioneer {
             }),
         };
 
-        self.active_auctions.insert(task_id.clone(), auction_state);
-        self.pending_tasks.insert(task_id, task);
+        let mut auctions = self.active_auctions.write().await;
+        let mut tasks = self.pending_tasks.write().await;
 
+        auctions.insert(task_id.clone(), auction_state);
+        tasks.insert(task_id, task);
+
+        Ok(())
+    }
+
+    /// Starts the bidding phase for an auction.
+    ///
+    /// # Arguments
+    ///
+    /// * `task_id` - The task to start bidding for
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - The auction is not found
+    /// - The auction is not in Announcing status
+    pub async fn start_bidding(&self, task_id: &TaskId) -> Result<()> {
+        let mut auctions = self.active_auctions.write().await;
+        let auction = auctions.get_mut(task_id)
+            .context("Auction not found")?;
+
+        if auction.status != AuctionStatus::Announcing {
+            anyhow::bail!("Auction not in announcing state: {:?}", auction.status);
+        }
+
+        auction.status = AuctionStatus::Collecting;
         Ok(())
     }
 
@@ -122,13 +151,42 @@ impl Auctioneer {
     /// Returns an error if:
     /// - The auction is not found
     /// - The auction is not in Collecting status
-    pub async fn submit_bid(&mut self, task_id: &TaskId, bid: TaskBid) -> Result<()> {
-        let auction = self.active_auctions
-            .get_mut(task_id)
+    /// - The bid task ID doesn't match
+    /// - The bid is invalid
+    /// - The drone has already bid
+    /// - The auction deadline has passed
+    pub async fn submit_bid(&self, task_id: &TaskId, bid: TaskBid) -> Result<()> {
+        let mut auctions = self.active_auctions.write().await;
+        let auction = auctions.get_mut(task_id)
             .context("Auction not found")?;
 
         if auction.status != AuctionStatus::Collecting {
-            anyhow::bail!("Auction not accepting bids");
+            anyhow::bail!("Auction not accepting bids (status: {:?})", auction.status);
+        }
+
+        // Validate bid task ID matches
+        if bid.task_id != *task_id {
+            anyhow::bail!("Bid task ID mismatch: expected {}, got {}", task_id, bid.task_id);
+        }
+
+        // Validate bid is valid
+        if !bid.is_valid() {
+            anyhow::bail!("Invalid bid: {:?}", bid);
+        }
+
+        // Check for duplicate bids
+        if auction.bids.contains_key(&bid.drone_id) {
+            anyhow::bail!("Drone {} has already submitted a bid", bid.drone_id);
+        }
+
+        // Check deadline
+        if let Some(deadline) = auction.deadline {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs();
+            if now > deadline {
+                anyhow::bail!("Auction {} deadline has passed (now: {}, deadline: {})", task_id, now, deadline);
+            }
         }
 
         auction.bids.insert(bid.drone_id.clone(), bid);
@@ -152,13 +210,13 @@ impl Auctioneer {
     /// - The auction is not found
     /// - No bids were received
     /// - Winner cannot be determined
-    pub async fn evaluate_bids(&mut self, task_id: &TaskId) -> Result<AuctionResult> {
-        let auction = self.active_auctions
-            .get_mut(task_id)
+    pub async fn evaluate_bids(&self, task_id: &TaskId) -> Result<AuctionResult> {
+        let mut auctions = self.active_auctions.write().await;
+        let auction = auctions.get_mut(task_id)
             .context("Auction not found")?;
 
         if auction.bids.is_empty() {
-            anyhow::bail!("No bids received");
+            anyhow::bail!("No bids received for task {}", task_id);
         }
 
         auction.status = AuctionStatus::Evaluating;
@@ -172,12 +230,12 @@ impl Auctioneer {
             utility_scores.insert(drone_id.clone(), utility);
         }
 
-        // Find winner (highest utility)
+        // Find winner (highest utility) - safe comparison
         let winner = utility_scores
             .iter()
-            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(id, _)| id.clone())
-            .ok_or_else(|| anyhow::anyhow!("Failed to determine winner"))?;
+            .ok_or_else(|| anyhow::anyhow!("Failed to determine winner for task {}", task_id))?;
 
         let winning_bid = auction.bids
             .get(&winner)
@@ -188,9 +246,10 @@ impl Auctioneer {
         let mut vote_weights: HashMap<AuctioneerId, f32> = HashMap::new();
         let task_location = task.zone.center();
 
-        for (peer_id, _peer) in &self.consensus_state.peers {
-            // For now, use peer address as proxy for location
-            // In real implementation, peer would have position field
+        let consensus = self.consensus_state.read().await;
+        for (peer_id, _peer) in &consensus.peers {
+            // TODO: Use actual peer position when AuctioneerPeer has position field
+            // For now, use uniform weighting (all peers equally distant)
             let peer_position = glam::Vec3::new(0.0, 0.0, 0.0);
             let base_distance = 100.0;
             let weight = compute_vote_weight(peer_position, task_location, base_distance);
@@ -219,7 +278,7 @@ impl Auctioneer {
     /// # Arguments
     ///
     /// * `result` - The auction result to reach consensus on
-    pub async fn initiate_consensus(&mut self, result: AuctionResult) -> Result<()> {
+    pub async fn initiate_consensus(&self, result: AuctionResult) -> Result<()> {
         let proposal = Proposal {
             task_id: result.task_id.clone(),
             proposed_winner: result.winner.clone(),
@@ -228,10 +287,14 @@ impl Auctioneer {
             proposal_status: ProposalStatus::Pending,
         };
 
-        self.consensus_state.submit_proposal(proposal);
+        {
+            let mut consensus = self.consensus_state.write().await;
+            consensus.submit_proposal(proposal);
+        }
 
         // Transition auction to consensus phase
-        if let Some(auction) = self.active_auctions.get_mut(&result.task_id) {
+        let mut auctions = self.active_auctions.write().await;
+        if let Some(auction) = auctions.get_mut(&result.task_id) {
             auction.status = AuctionStatus::Consensus;
         }
 
@@ -248,11 +311,11 @@ impl Auctioneer {
     /// # Errors
     ///
     /// Returns an error if the proposal is not found.
-    pub async fn record_vote(&mut self, task_id: &TaskId, vote: Vote) -> Result<()> {
-        let proposal = self.consensus_state
-            .pending_proposals
+    pub async fn record_vote(&self, task_id: &TaskId, vote: Vote) -> Result<()> {
+        let mut consensus = self.consensus_state.write().await;
+        let proposal = consensus.pending_proposals
             .get_mut(task_id)
-            .context("Proposal not found")?;
+            .with_context(|| format!("Proposal not found for task {}", task_id))?;
 
         proposal.votes.insert(vote.auctioneer_id.clone(), vote);
 
@@ -272,11 +335,11 @@ impl Auctioneer {
     /// # Errors
     ///
     /// Returns an error if the proposal is not found.
-    pub async fn check_consensus(&mut self, task_id: &TaskId) -> Result<bool> {
-        let proposal = self.consensus_state
-            .pending_proposals
+    pub async fn check_consensus(&self, task_id: &TaskId) -> Result<bool> {
+        let consensus = self.consensus_state.read().await;
+        let proposal = consensus.pending_proposals
             .get(task_id)
-            .context("Proposal not found")?;
+            .with_context(|| format!("Proposal not found for task {}", task_id))?;
 
         if proposal.votes.is_empty() {
             return Ok(false);
@@ -313,23 +376,31 @@ impl Auctioneer {
     /// # Errors
     ///
     /// Returns an error if the proposal is not found.
-    pub async fn finalize_auction(&mut self, task_id: &TaskId) -> Result<()> {
-        let proposal = self.consensus_state
-            .pending_proposals
-            .get(task_id)
-            .context("Proposal not found")?;
+    pub async fn finalize_auction(&self, task_id: &TaskId) -> Result<()> {
+        let winner = {
+            let consensus = self.consensus_state.read().await;
+            let proposal = consensus.pending_proposals
+                .get(task_id)
+                .with_context(|| format!("Proposal not found for task {}", task_id))?;
+
+            proposal.proposed_winner.clone()
+        };
 
         let decision = crate::consensus::TaskDecision {
             task_id: task_id.clone(),
-            winner: proposal.proposed_winner.clone(),
+            winner,
             decided_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs(),
         };
 
-        self.consensus_state.record_decision(decision);
+        {
+            let mut consensus = self.consensus_state.write().await;
+            consensus.record_decision(decision);
+        }
 
-        if let Some(auction) = self.active_auctions.get_mut(task_id) {
+        let mut auctions = self.active_auctions.write().await;
+        if let Some(auction) = auctions.get_mut(task_id) {
             auction.status = AuctionStatus::Completed;
         }
 
@@ -371,14 +442,21 @@ mod tests {
         let auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Primary);
 
         assert_eq!(auctioneer.id, "auctioneer_1");
-        assert_eq!(auctioneer.consensus_state.auctioneer_role, AuctioneerRole::Primary);
-        assert_eq!(auctioneer.pending_tasks.len(), 0);
-        assert_eq!(auctioneer.active_auctions.len(), 0);
+
+        // Check consensus state role through RwLock
+        let consensus = auctioneer.consensus_state.read().await;
+        assert_eq!(consensus.auctioneer_role, AuctioneerRole::Primary);
+
+        // Check empty collections through RwLock
+        let pending = auctioneer.pending_tasks.read().await;
+        let auctions = auctioneer.active_auctions.read().await;
+        assert_eq!(pending.len(), 0);
+        assert_eq!(auctions.len(), 0);
     }
 
     #[tokio::test]
     async fn test_task_announcement() {
-        let mut auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Redundant);
+        let auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Redundant);
 
         let task = Task {
             id: "task_1".to_string(),
@@ -395,16 +473,19 @@ mod tests {
 
         auctioneer.announce_task(task).await.unwrap();
 
-        assert_eq!(auctioneer.active_auctions.len(), 1);
-        assert_eq!(auctioneer.pending_tasks.len(), 1);
+        let auctions = auctioneer.active_auctions.read().await;
+        let pending = auctioneer.pending_tasks.read().await;
 
-        let auction = auctioneer.active_auctions.get("task_1").unwrap();
+        assert_eq!(auctions.len(), 1);
+        assert_eq!(pending.len(), 1);
+
+        let auction = auctions.get("task_1").unwrap();
         assert_eq!(auction.status, AuctionStatus::Announcing);
     }
 
     #[tokio::test]
     async fn test_bid_submission() {
-        let mut auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Primary);
+        let auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Primary);
 
         let task = Task {
             id: "task_1".to_string(),
@@ -421,8 +502,12 @@ mod tests {
 
         auctioneer.announce_task(task).await.unwrap();
 
-        let auction = auctioneer.active_auctions.get_mut("task_1").unwrap();
-        auction.status = AuctionStatus::Collecting;
+        // Manually transition to Collecting status
+        {
+            let mut auctions = auctioneer.active_auctions.write().await;
+            let auction = auctions.get_mut("task_1").unwrap();
+            auction.status = AuctionStatus::Collecting;
+        }
 
         let bid = TaskBid::new(
             "task_1".to_string(),
@@ -438,13 +523,14 @@ mod tests {
 
         auctioneer.submit_bid(&"task_1".to_string(), bid).await.unwrap();
 
-        let auction = auctioneer.active_auctions.get("task_1").unwrap();
+        let auctions = auctioneer.active_auctions.read().await;
+        let auction = auctions.get("task_1").unwrap();
         assert_eq!(auction.bids.len(), 1);
     }
 
     #[tokio::test]
     async fn test_bid_evaluation() {
-        let mut auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Redundant);
+        let auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Redundant);
 
         let task = Task {
             id: "task_1".to_string(),
@@ -461,8 +547,12 @@ mod tests {
 
         auctioneer.announce_task(task).await.unwrap();
 
-        let auction = auctioneer.active_auctions.get_mut("task_1").unwrap();
-        auction.status = AuctionStatus::Collecting;
+        // Manually transition to Collecting status
+        {
+            let mut auctions = auctioneer.active_auctions.write().await;
+            let auction = auctions.get_mut("task_1").unwrap();
+            auction.status = AuctionStatus::Collecting;
+        }
 
         // Submit multiple bids
         let bid1 = TaskBid::new(
@@ -504,7 +594,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_consensus_workflow() {
-        let mut auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Primary);
+        let auctioneer = Auctioneer::new("auctioneer_1".to_string(), AuctioneerRole::Primary);
 
         let task = Task {
             id: "task_1".to_string(),
@@ -521,8 +611,12 @@ mod tests {
 
         auctioneer.announce_task(task).await.unwrap();
 
-        let auction = auctioneer.active_auctions.get_mut("task_1").unwrap();
-        auction.status = AuctionStatus::Collecting;
+        // Manually transition to Collecting status
+        {
+            let mut auctions = auctioneer.active_auctions.write().await;
+            let auction = auctions.get_mut("task_1").unwrap();
+            auction.status = AuctionStatus::Collecting;
+        }
 
         let bid = TaskBid::new(
             "task_1".to_string(),
@@ -541,10 +635,16 @@ mod tests {
         let result = auctioneer.evaluate_bids(&"task_1".to_string()).await.unwrap();
         auctioneer.initiate_consensus(result).await.unwrap();
 
-        assert!(auctioneer.consensus_state.pending_proposals.contains_key("task_1"));
+        {
+            let consensus = auctioneer.consensus_state.read().await;
+            assert!(consensus.pending_proposals.contains_key("task_1"));
+        }
 
-        let auction = auctioneer.active_auctions.get("task_1").unwrap();
-        assert_eq!(auction.status, AuctionStatus::Consensus);
+        {
+            let auctions = auctioneer.active_auctions.read().await;
+            let auction = auctions.get("task_1").unwrap();
+            assert_eq!(auction.status, AuctionStatus::Consensus);
+        }
 
         // Add vote
         let vote = Vote {
@@ -561,9 +661,15 @@ mod tests {
 
         auctioneer.finalize_auction(&"task_1".to_string()).await.unwrap();
 
-        let auction = auctioneer.active_auctions.get("task_1").unwrap();
-        assert_eq!(auction.status, AuctionStatus::Completed);
+        {
+            let auctions = auctioneer.active_auctions.read().await;
+            let auction = auctions.get("task_1").unwrap();
+            assert_eq!(auction.status, AuctionStatus::Completed);
+        }
 
-        assert_eq!(auctioneer.consensus_state.decided_log.len(), 1);
+        {
+            let consensus = auctioneer.consensus_state.read().await;
+            assert_eq!(consensus.decided_log.len(), 1);
+        }
     }
 }
