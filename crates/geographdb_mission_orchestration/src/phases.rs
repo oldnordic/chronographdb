@@ -9,9 +9,10 @@ pub struct Phase {
     pub phase_type: PhaseType,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum PhaseType {
     Survey,
     Recharge,
     Transit,
+    Completed,
 }
