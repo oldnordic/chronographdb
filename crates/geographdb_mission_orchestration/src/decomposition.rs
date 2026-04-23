@@ -1,7 +1,6 @@
-use crate::{MissionId, PhaseId};
-use crate::mission::{Mission, MissionSpec, MissionGoal, SurveyResolution, SpatialZone};
-use crate::phases::TaskId;
-use anyhow::{Result, Context};
+use crate::MissionId;
+use crate::mission::{Mission, MissionGoal, SurveyResolution, SpatialZone};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -107,7 +106,7 @@ impl MissionDecomposer {
         let mut tasks = Vec::new();
 
         match zone {
-            SpatialZone::Point { x, y, z } => {
+            SpatialZone::Point { x: _, y: _, z: _ } => {
                 let task = DecomposedTask {
                     id: format!("{}_survey_point", mission_id),
                     task_type: DecomposedTaskType::Survey { resolution: spacing },
@@ -145,15 +144,15 @@ impl MissionDecomposer {
             SpatialZone::Region { min_x, min_y, min_z, max_x, max_y, max_z } => {
                 // Generate grid points in region
                 let mut count = 0;
-                let mut x = *min_x;
-                while x < *max_x {
-                    let mut y = *min_y;
-                    while y < *max_y {
-                        let mut z = *min_z;
-                        while z < *max_z {
-                            let task_zone = SpatialZone::Point { x, y, z };
+                let mut current_x = *min_x;
+                while current_x < *max_x {
+                    let mut current_y = *min_y;
+                    while current_y < *max_y {
+                        let mut current_z = *min_z;
+                        while current_z < *max_z {
+                            let task_zone = SpatialZone::Point { x: current_x, y: current_y, z: current_z };
                             let task = DecomposedTask {
-                                id: format!("{}_survey_{}_{}_{}_{}", mission_id, count, x, y, z),
+                                id: format!("{}_survey_{}_{}_{}_{}", mission_id, count, current_x, current_y, current_z),
                                 task_type: DecomposedTaskType::Survey { resolution: spacing },
                                 zone: task_zone,
                                 priority: TaskPriority::Medium,
@@ -164,11 +163,11 @@ impl MissionDecomposer {
                             };
                             tasks.push(task);
                             count += 1;
-                            z += spacing;
+                            current_z += spacing;
                         }
-                        y += spacing;
+                        current_y += spacing;
                     }
-                    x += spacing;
+                    current_x += spacing;
                 }
             },
         }
