@@ -6,7 +6,7 @@ pub mod decomposition;
 
 // Re-exports will be added in Tasks 8-11 when modules are implemented
 pub use mission::{Mission, MissionSpec, MissionState, MissionGoal, MissionConstraints, MissionProgress, MissionEvent, MissionEventType};
-// pub use phases::{Phase, PhaseType, PhaseTransition};
+pub use phases::{Phase, PhaseType, PhaseStatus, PhaseTransition, TaskId};
 // pub use completion::{CompletionTracker, CompletionCriteria};
 // pub use decomposition::{MissionDecomposer, TaskGranularity};
 

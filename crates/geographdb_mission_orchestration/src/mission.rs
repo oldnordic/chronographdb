@@ -329,19 +329,21 @@ mod tests {
         let mut mission = Mission::new(spec);
 
         // Add phases
-        let phase1 = Phase {
-            id: "phase_1".to_string(),
-            phase_type: PhaseType::Survey,
-        };
+        let phase1 = Phase::new(
+            "phase_1".to_string(),
+            "mission_1".to_string(),
+            PhaseType::Survey,
+        );
 
         mission.add_phase(phase1).unwrap();
         assert_eq!(mission.phases.len(), 1);
 
         // Try to add duplicate
-        let phase1_dup = Phase {
-            id: "phase_1".to_string(),
-            phase_type: PhaseType::Survey,
-        };
+        let phase1_dup = Phase::new(
+            "phase_1".to_string(),
+            "mission_1".to_string(),
+            PhaseType::Survey,
+        );
         assert!(mission.add_phase(phase1_dup).is_err());
     }
 
@@ -368,15 +370,17 @@ mod tests {
 
         let mut mission = Mission::new(spec);
 
-        let phase1 = Phase {
-            id: "phase_1".to_string(),
-            phase_type: PhaseType::Survey,
-        };
+        let phase1 = Phase::new(
+            "phase_1".to_string(),
+            "mission_1".to_string(),
+            PhaseType::Survey,
+        );
 
-        let phase2 = Phase {
-            id: "phase_2".to_string(),
-            phase_type: PhaseType::Recharge,
-        };
+        let phase2 = Phase::new(
+            "phase_2".to_string(),
+            "mission_1".to_string(),
+            PhaseType::Recharge,
+        );
 
         mission.add_phase(phase1).unwrap();
         mission.add_phase(phase2).unwrap();
@@ -419,15 +423,17 @@ mod tests {
 
         let mut mission = Mission::new(spec);
 
-        let phase1 = Phase {
-            id: "phase_1".to_string(),
-            phase_type: PhaseType::Survey,
-        };
+        let phase1 = Phase::new(
+            "phase_1".to_string(),
+            "mission_1".to_string(),
+            PhaseType::Survey,
+        );
 
-        let phase2 = Phase {
-            id: "phase_2".to_string(),
-            phase_type: PhaseType::Completed,
-        };
+        let phase2 = Phase::new(
+            "phase_2".to_string(),
+            "mission_1".to_string(),
+            PhaseType::Completed,
+        );
 
         mission.add_phase(phase1).unwrap();
         mission.add_phase(phase2).unwrap();
@@ -460,10 +466,11 @@ mod tests {
 
         let mut mission = Mission::new(spec);
 
-        let phase1 = Phase {
-            id: "phase_1".to_string(),
-            phase_type: PhaseType::Survey,
-        };
+        let phase1 = Phase::new(
+            "phase_1".to_string(),
+            "mission_1".to_string(),
+            PhaseType::Survey,
+        );
 
         mission.add_phase(phase1).unwrap();
         mission.start().unwrap();
