@@ -8,7 +8,7 @@ pub mod decomposition;
 pub use mission::{Mission, MissionSpec, MissionState, MissionGoal, MissionConstraints, MissionProgress, MissionEvent, MissionEventType};
 pub use phases::{Phase, PhaseType, PhaseStatus, PhaseTransition, TaskId};
 pub use completion::{CompletionTracker, CompletionCriterion};
-// pub use decomposition::{MissionDecomposer, TaskGranularity};
+pub use decomposition::{MissionDecomposer, TaskGranularity, DecomposedTask, DecomposedTaskType, TaskPriority};
 
 // Type aliases
 pub type MissionId = String;
