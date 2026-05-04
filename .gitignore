@@ -46,6 +46,8 @@ test_history.json
 benchmark_*.log
 results/
 **/results/
+test_results/
+**/test_results/
 
 # Session logs
 2026-*.txt
