@@ -1,15 +1,21 @@
 # Rust build artifacts
 /target/
+**/target/
 Cargo.lock
+**/Cargo.lock
 
 # Database data directories
 /data/
+**/data/
+**/bench_data/
 *.db
 *.db-shm
 *.db-wal
 *.db_cache/
 syncore.db*
 test_history.json
+test_history*.json
+test_validation*.json
 *.mmap
 
 # IDE and editor files
@@ -30,12 +36,85 @@ test_history.json
 # Backup files
 *.bak
 *.backup
+Cargo.toml.backup
+*.orig
+*.rej
+
+# Test and benchmark data
+test_history.json
+*.csv
+benchmark_*.log
+results/
+**/results/
+
+# Session logs
+2026-*.txt
+*_session_*.txt
+gemini_*.txt
+
+# Audit archives
+*.zip
+geometridb_*.zip
+
+# Memory maps and temporary files
+*.mmap
+*.tmp
+
+# Planning directories (internal working docs)
+.planning/
+**/planning/
+
+# Non-standard build artifact directories
+target_storage_verify/
 
 # Documentation builds
 /book/
+
+# Test files and databases
+*.geo
+debug_test.rs
+temp_mod.rs
+test_code
+test_coord_conversion
+
+# Environment files
+.env
+.env.local
+.phase-status
+.fastembed_cache/
+.taskmaster/
+.claude/
+.magellan/
+.mcp.json
+
+# Dependency files
+*.d
+*.d.*
 
 # Test coverage
 *.profraw
 *.profdata
 lcov.info
 .cargo_local/
+
+# Internal documentation (private, never exposed to GitHub)
+/internal/
+.remember/
+research/
+**/research/
+docs/*PLAN*.md
+docs/*SUMMARY*.md
+docs/*ANALYSIS*.md
+docs/*REPORT*.md
+docs/*PUBLICATION*.md
+docs/README-TEMPLATE.md
+**/docs/*PLAN*.md
+**/docs/*SUMMARY*.md
+**/docs/*ANALYSIS*.md
+**/docs/*REPORT*.md
+**/docs/*AUDIT*.md
+**/docs/*COMPLETE*.md
+**/docs/*STATUS*.md
+**/docs/*FIX*.md
+**/docs/*TASK*.md
+**/docs/Archive.zip
