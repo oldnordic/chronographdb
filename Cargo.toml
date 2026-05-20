@@ -1,6 +1,6 @@
 [workspace]
 members = [
-    "crates/geographdb_prototype",
+    "crates/geographdb",
     "crates/memoria_spatial_core",
     "crates/memoria_geodb_core",
     "crates/geometridb_swarm_infrastructure",
